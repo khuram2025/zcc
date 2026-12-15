@@ -317,7 +317,7 @@ paths:
         required: true
         content: { application/json: { schema: { type: object, required: [off], properties: { off: { type: array, items: { type: string } } } } } }
       responses:
-        "200": { description: Saved; takes effect within 5 seconds on every gateway, at once on this one, content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
+        "200": { description: "Saved; takes effect within 5 seconds on every gateway, at once on this one", content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { description: No database (no_database) or the save failed (save_failed) }
   /api/v1/ai/platform/features:

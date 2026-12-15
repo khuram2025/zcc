@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Contract checks across services (build plan P0-09). Run from anywhere:   ci/check-contracts.sh
+#   openapi     every services/*/openapi.yaml is a valid OpenAPI document (Redocly, minimal rules:
+#               errors fail, style warnings do not). Unquoted commas in YAML flow maps silently turn a
+#               description into extra keys; this catches that and every other structural error.
+#   migrations  deploy/compose/migrations/NNN_name.sql, each number used once, drafts in
+#               docs/migrations-draft/ do not reuse an applied number
+#   identity    ADR 0025: no shared static AI gateway token anywhere; every service that calls the
+#               gateway on its own has a signing key wired in the stack file
+# Needs node (npx) and python3 with PyYAML (installed into a throw-away venv when missing).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+REDOCLY=@redocly/cli@1.34.25
+failed=0
+ok() { echo "ok    $1"; }
+bad() { echo "::error::$1"; echo "FAIL  $1"; failed=1; }
+
+# --- openapi ---------------------------------------------------------------------------------
+n=0
+for f in services/*/openapi.yaml; do
+  n=$((n + 1))
+  out=$(npx --yes "$REDOCLY" lint "$f" --extends=minimal --format=stylish 2>&1)
+  errs=$(grep -cE '^\s+[0-9]+:[0-9]+\s+error' <<<"$out" || true)
+  if [ "$errs" != 0 ]; then
+    bad "openapi: $f has $errs error(s)"; grep -E '^\s+[0-9]+:[0-9]+\s+error' <<<"$out" | head -20
+  fi
+done
+[ $failed = 0 ] && ok "openapi: $n service specs are valid"
+
+# --- migrations ------------------------------------------------------------------------------
+mig_failed=0
+for f in deploy/compose/migrations/*.sql; do
+  b=$(basename "$f")
+  [[ "$b" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]] || { bad "migrations: $b is not named NNN_lower_case.sql"; mig_failed=1; }
+done
+dups=$(ls deploy/compose/migrations | cut -c1-3 | sort | uniq -d)
+[ -z "$dups" ] || { bad "migrations: number(s) used twice: $dups"; mig_failed=1; }
+if [ -d docs/migrations-draft ]; then
+  for f in docs/migrations-draft/*.sql; do
+    [ -e "$f" ] || continue
+    num=$(basename "$f" | cut -c1-3)
+    compgen -G "deploy/compose/migrations/${num}_*.sql" >/dev/null && { bad "migrations: draft $(basename "$f") reuses applied number $num"; mig_failed=1; }
+  done
+fi
+[ $mig_failed = 0 ] && ok "migrations: $(ls deploy/compose/migrations | wc -l) files, numbers unique, drafts do not collide"
+
+# --- service identity (ADR 0025) -------------------------------------------------------------
+id_failed=0
+hits=$(git grep -n 'AI_GATEWAY_TOKEN' -- services deploy tests ':!*.md' ':!tests/phase1o_test.sh' 2>/dev/null || true)  # phase1o checks for it
+[ -z "$hits" ] || { bad "identity: a static AI gateway token is referenced:"; echo "$hits"; id_failed=1; }
+py=python3
+python3 -c 'import yaml' 2>/dev/null || {
+  python3 -m venv /tmp/zc-contracts-venv >/dev/null && /tmp/zc-contracts-venv/bin/pip install -q pyyaml >/dev/null && py=/tmp/zc-contracts-venv/bin/python
+}
+if ! "$py" - <<'PY'
+import re, sys, yaml
+doc = yaml.safe_load(open("deploy/compose/docker-compose.yml"))
+svcs = doc["services"]
+callers = re.search(r'^CALLER_SERVICES="([^"]+)"', open("deploy/compose/service-keys.sh").read(), re.M).group(1).split()
+problems = []
+for name, s in svcs.items():
+    env = s.get("environment") or {}
+    if isinstance(env, list):
+        env = dict(e.split("=", 1) if "=" in e else (e, "") for e in env)
+    if "AI_GATEWAY_TOKEN" in env:
+        problems.append(f"{name}: sets AI_GATEWAY_TOKEN")
+    if "AI_GATEWAY_URL" in env and name not in callers and name != "voice-agent":
+        problems.append(f"{name}: calls the gateway but has no signing key in service-keys.sh CALLER_SERVICES")
+for name in callers:
+    s = svcs.get(name)
+    if not s:
+        problems.append(f"{name}: in CALLER_SERVICES but not in the stack file"); continue
+    files = [f["path"] if isinstance(f, dict) else f for f in (s.get("env_file") or [])]
+    if not any(f.startswith("./secrets/") for f in files):
+        problems.append(f"{name}: has no secrets env file for its signing key")
+    if (s.get("environment") or {}).get("AI_GATEWAY_SIGNING_KID"):
+        problems.append(f"{name}: AI_GATEWAY_SIGNING_KID in the stack file would override a rotated key id")
+gw = svcs["ai-gateway"]["environment"]
+if "voice-agent=service:voice-agent" not in str(gw.get("AUTH_BOUND_KEYS", "")):
+    problems.append("ai-gateway: AUTH_BOUND_KEYS does not bind the voice agent's key")
+for p in problems:
+    print(p)
+sys.exit(1 if problems else 0)
+PY
+then bad "identity: stack file breaks ADR 0025 (see above)"; id_failed=1; fi
+[ $id_failed = 0 ] && ok "identity: no static gateway token; signing keys wired for every gateway caller"
+
+exit $failed

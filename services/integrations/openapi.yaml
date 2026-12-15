@@ -469,7 +469,7 @@ components:
         attempts: { type: integer }
         next_attempt_at: { type: [string, "null"], format: date-time }
         last_error: { type: string }
-        external_id: { type: string, description: The record created remotely (Task id, Call id) }
+        external_id: { type: string, description: "The record created remotely (Task id, Call id)" }
         record: { type: object }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

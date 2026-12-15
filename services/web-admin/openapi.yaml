@@ -126,7 +126,7 @@ paths:
     post:
       summary: "Appliance first run (system admin only): create the one company and its first admin, then continue signed in as that admin. 409 once a company exists or with ZC_DEPLOYMENT=multi"
       requestBody: { content: { application/json: { schema: { type: object, required: [name, slug, sip_domain, admin], properties: { name: { type: string }, slug: { type: string }, sip_domain: { type: string }, admin: { type: object, required: [email, display_name, password], properties: { email: { type: string }, display_name: { type: string }, password: { type: string, minLength: 5 } } } } } } } }
-      responses: { "201": { description: "{company, admin}; sets the session cookie" }, "409": { description: Already set up, or not an appliance }, "422": { description: Field errors } }
+      responses: { "201": { description: "{company, admin}; sets the session cookie" }, "409": { description: "Already set up, or not an appliance" }, "422": { description: Field errors } }
   /auth/password:
     post:
       summary: "Change own password (new one 5 to 256 characters)"
@@ -223,7 +223,7 @@ paths:
       responses: { "200": { description: OK }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/cdrs:
     parameters: [{ $ref: "#/components/parameters/tid" }, { $ref: "#/components/parameters/limit" }, { $ref: "#/components/parameters/cursor" }, { name: q, in: query, schema: { type: string } }]
-    get: { summary: Call detail records, newest first (read-only), responses: { "200": { description: OK } } }
+    get: { summary: "Call detail records, newest first (read-only)", responses: { "200": { description: OK } } }
   /tenants/{tid}/cdrs/{id}/recording:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: id, in: path, required: true, schema: { type: string } }, { name: download, in: query, schema: { type: string, enum: ["1"] } }]
     get:
@@ -254,7 +254,7 @@ paths:
     get: { summary: Audit log (tenant admin), responses: { "200": { description: OK } } }
   /tenants/{tid}/live/snapshot:
     parameters: [{ $ref: "#/components/parameters/tid" }]
-    get: { summary: Live calls, agents, queues and AI alerts, responses: { "200": { description: OK } } }
+    get: { summary: "Live calls, agents, queues and AI alerts", responses: { "200": { description: OK } } }
   /tenants/{tid}/live/stream:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Server-sent events: `snapshot` event, then every zc.<tid>.(call|agent|ai).* CloudEvent", responses: { "200": { description: text/event-stream } } }

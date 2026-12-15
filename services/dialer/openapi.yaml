@@ -354,7 +354,7 @@ components:
     Pacing:
       type: object
       properties:
-        lines_per_agent: {type: number, description: power mode, e.g. 1.5}
+        lines_per_agent: {type: number, description: "power mode, e.g. 1.5"}
         max_lines: {type: integer, description: dials in flight (0 = 10 per agent)}
         target_abandon_pct: {type: number, description: predictive target (default 75% of the pack limit)}
         wrap_seconds: {type: number}

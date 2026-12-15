@@ -165,7 +165,7 @@ paths:
     get:
       summary: Colleagues (enabled people), favourites first, with presence
       parameters:
-        - { name: q, in: query, schema: { type: string, maxLength: 80 }, description: name, email, extension prefix, title or department }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 }, description: "name, email, extension prefix, title or department" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Person" } }, next_cursor: { type: "null" } } } } } }
@@ -328,7 +328,7 @@ components:
         message_until: { type: [string, "null"], format: date-time }
         agent_state: { type: [string, "null"], description: "ACD state: available, reserved, on_call, wrap_up, away" }
         agent_reason: { type: [string, "null"] }
-        clients: { type: array, items: { type: string }, description: apps open now (web, desktop, chrome, android) }
+        clients: { type: array, items: { type: string }, description: "apps open now (web, desktop, chrome, android)" }
         on_call_since: { type: [string, "null"], format: date-time }
         phone_online: { type: [boolean, "null"], description: "a phone is registered on the person's extension (null: no extension, unknown, or appearing offline). With no app open this makes the person available (label Available on phone)" }
         since: { type: string, format: date-time, description: when the dot or activity last changed }

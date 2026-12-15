@@ -70,7 +70,7 @@ paths:
                   ok: { const: true }
                   session_id: { type: string }
                   url: { type: string, description: Media WebSocket URL }
-                  token: { type: string, description: Single-use media token, 60 s }
+                  token: { type: string, description: "Single-use media token, 60 s" }
                   sample_rate: { enum: [8000, 16000] }
                   fallback:
                     type: object
@@ -236,7 +236,7 @@ components:
         flow_id: { type: string }
         sample_rate: { enum: [8000, 16000] }
         inputs: { type: object, description: Values collected earlier in the IVR }
-        facts: { type: object, description: Trusted facts for tool authorisation, e.g. identity.verified }
+        facts: { type: object, description: "Trusted facts for tool authorisation, e.g. identity.verified" }
         node:
           type: object
           description: IVR ai_agent node overrides

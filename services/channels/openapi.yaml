@@ -352,7 +352,7 @@ paths:
       summary: Meta subscription handshake (hub.mode, hub.verify_token, hub.challenge)
       security: []
       responses:
-        "200": { description: The challenge, as text }
+        "200": { description: "The challenge, as text" }
         "403": { description: Wrong verify token }
     post:
       summary: Meta webhook (messages and statuses), signed with X-Hub-Signature-256

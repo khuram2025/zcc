@@ -88,13 +88,17 @@ try {
       } else {
         const a = PNG.sync.read(readFileSync(basePath));
         const b = PNG.sync.read(shot);
-        if (a.width !== b.width || a.height !== b.height) {
+        if (a.width !== b.width) {
           writeFileSync(join(OUT, `${name}.actual.png`), shot);
-          fail(`${name}: size changed ${a.width}x${a.height} -> ${b.width}x${b.height}`);
+          fail(`${name}: width changed ${a.width} -> ${b.width}`);
         } else {
-          const diff = new PNG({ width: a.width, height: a.height });
-          const n = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.1 });
-          const share = n / (a.width * a.height);
+          // A browser build with other font metrics can make the page a few pixels taller or shorter:
+          // compare the common height and count the rows only one image has as changed.
+          const w = a.width, h = Math.min(a.height, b.height);
+          const crop = (p: PNG) => p.data.subarray(0, w * h * 4);
+          const diff = new PNG({ width: w, height: h });
+          const n = pixelmatch(crop(a), crop(b), diff.data, w, h, { threshold: 0.1 }) + Math.abs(a.height - b.height) * w;
+          const share = n / (w * Math.max(a.height, b.height));
           if (share > MAX_DIFF) {
             writeFileSync(join(OUT, `${name}.actual.png`), shot);
             writeFileSync(join(OUT, `${name}.diff.png`), PNG.sync.write(diff));

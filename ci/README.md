@@ -9,15 +9,14 @@ by hand.
 |----------|------|------|
 | `.github/workflows/ci.yml` | every pull request, pushes to `main`, `integration/**`, `claude/**` | `discover, secrets scan, lint` (one job, which also runs the contract check below), `service <name>` for each service the change touches, `phase 0 data plane` when the data plane, its tests or CI files change, and `ci-ok` (passes only when all of them pass or were skipped) |
 | `.github/workflows/telephony.yml` | PRs touching `deploy/compose/` (not migrations), `services/pbx-provisioner`, `services/pbx-control`, the phase 1 tests or SIPp tools; weekly; by hand | Phase 1 telephony checks on a full compose stack (about 8 minutes); the WebRTC check runs weekly or on request |
-| `.github/workflows/nightly.yml` | every night at 01:41 UTC (from the default branch); by hand on any branch | the whole stack with mock AI models, then phase 0, 1, 1g, 1l (AI voice agent), 1m (AI actions), 1n (AI off switches), 1o (service identity); a results table on the run's summary page and logs as an artifact |
+| `.github/workflows/nightly.yml` | every night at 01:41 UTC and by hand (both only once the file is on the default branch); on any push that changes the file | the whole stack with mock AI models, then phase 0, 1, 1g, 1l (AI voice agent), 1m (AI actions), 1n (AI off switches), 1o (service identity); a results table on the run's summary page and logs as an artifact |
 | `.github/workflows/appliance.yml` | PRs touching `deploy/appliance/`, the compose file or its setup scripts; weekly; by hand | packages the real stack, installs it, runs the phase checks, backs up, wipes, restores (about 15 minutes) |
 | `.github/workflows/zenctl.yml` | PRs touching zenctl, its tests or `build-bundle.sh`; by hand | zenctl unit tests and the end-to-end test on a small test stack |
 
 Superseded runs of the same PR are cancelled. Telephony and appliance no longer run again on
-`main` after a merge; their weekly run and "Run workflow" cover `main`. GitHub runs scheduled
-workflows only from the default branch, so the nightly run starts on its own once
-`nightly.yml` is on `main`; until then start it by hand (Actions -> nightly -> Run workflow, or
-`POST /repos/{owner}/{repo}/actions/workflows/nightly.yml/dispatches` with `ref`).
+`main` after a merge; their weekly run and "Run workflow" cover `main`. GitHub runs scheduled and hand-started
+workflows only from the default branch, so until `nightly.yml` is on `main` it runs when a push
+changes the file.
 
 `ci-ok` is the one check to require if branch protection is switched on.
 

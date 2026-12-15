@@ -5,6 +5,11 @@
 name: nightly
 
 on:
+  # A change to this file runs it once, so a new version is proven before it is relied on
+  # (GitHub runs schedules and "Run workflow" only for files on the default branch).
+  push:
+    paths:
+      - .github/workflows/nightly.yml
   schedule:
     - cron: '41 1 * * *'
   workflow_dispatch:

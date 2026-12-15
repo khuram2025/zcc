@@ -107,6 +107,5 @@ No AI or speech API key exists and there is no GPU, so:
 
 - Azure and Google speech adapters; speaker diarisation for mono recordings.
 - Supervisor features: live "join this call" ranking, coaching plans, QA sampling rules.
-- Service-to-service token for the AI gateway (ADR 0003 has none yet; dev uses `AI_GATEWAY_TOKEN` or a signing key registered in the gateway's JWKS).
 - Embedding search for knowledge (full-text only today); URL / PDF / Confluence import.
 - Mid-call recording stops: `recording_ready` then arrives while the call is live and is retried for about 25 s only.

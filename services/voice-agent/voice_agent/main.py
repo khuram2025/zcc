@@ -36,9 +36,12 @@ async def amain() -> None:
     catalog = AgentCatalog.load(env("VOICE_AGENT_AGENTS_FILE", DEV_AGENTS))
 
     if env("SERVICE_SIGNING_KEY_FILE"):
+        # own 60 s tokens (ADR 0025); the gateway binds this key to service:voice-agent
         tokens: Any = Ed25519Minter.from_file(env("SERVICE_SIGNING_KEY_FILE"), kid=env("SERVICE_SIGNING_KEY_ID", "dev"))
+    elif env("AI_GATEWAY_URL"):
+        raise SystemExit("AI_GATEWAY_URL is set but SERVICE_SIGNING_KEY_FILE is not: the voice agent signs its own tokens")
     else:
-        tokens = StaticToken(env("AI_GATEWAY_TOKEN"))
+        tokens = StaticToken(None)  # no gateway: offline demo brain, nothing to sign for
 
     gate = None
     if env("AI_GATEWAY_URL"):

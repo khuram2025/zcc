@@ -117,8 +117,8 @@ server; there are none for this project yet. Before a customer relies on it:
 - **Email**: tested with an in-memory IMAP server and an SMTP sink, using
   username and password. Microsoft 365 and Gmail need OAuth2 (XOAUTH2) for IMAP
   and SMTP; that is not built.
-- **Service token for the bot**: like ivr-studio, the call to ai-gateway uses
-  `AI_GATEWAY_TOKEN` from the environment until web-admin issues
-  service-to-service tokens (ADR 0003 tokens live 5 minutes).
+- **Service token for the bot**: channels signs its own 60 s token per call
+  with `AI_GATEWAY_SIGNING_KEY` (ADR 0025); the gateway accepts that key only
+  for `service:channels`.
 - **CRM**: conversations are not logged to CRMs yet. integrations can consume
   `conversation.ended` the way it consumes `call.ended`.

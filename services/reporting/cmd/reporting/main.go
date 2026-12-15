@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -113,9 +114,16 @@ func run(log *slog.Logger) error {
 
 	var asker *nlq.Asker
 	if u := os.Getenv("AI_GATEWAY_URL"); u != "" {
+		gw := &nlq.HTTPGateway{BaseURL: u, Client: &http.Client{Timeout: 90 * time.Second}}
+		if k := os.Getenv("AI_GATEWAY_SIGNING_KEY"); k != "" {
+			sign, err := auth.ServiceSigner(k, env("AI_GATEWAY_SIGNING_KID", "reporting"), "reporting", "ai-gateway")
+			if err != nil {
+				return fmt.Errorf("AI_GATEWAY_SIGNING_KEY: %w", err)
+			}
+			gw.Sign = sign
+		}
 		asker = &nlq.Asker{Engine: eng, Store: st, Log: log, Route: env("AI_GATEWAY_ROUTE", "analytics"),
-			Narrate: os.Getenv("ANALYTICS_NARRATE") == "true",
-			GW:      &nlq.HTTPGateway{BaseURL: u, Token: os.Getenv("AI_GATEWAY_TOKEN"), Client: &http.Client{Timeout: 90 * time.Second}}}
+			Narrate: os.Getenv("ANALYTICS_NARRATE") == "true", GW: gw}
 	} else {
 		log.Warn("AI_GATEWAY_URL not set: plain-language analytics is off")
 	}

@@ -286,7 +286,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		if t := guard.MatchTopic(last, tenant.DenyTopics); t != "" {
 			gr.TopicBlocked = t
 			resp.OutputText, resp.StopReason = tenant.RefusalMessage, "blocked"
-			s.publishTurn(r.Context(), tid, corr, tenant, &resp, msgs)
+			s.publishTurn(r.Context(), tid, corr, callerOf(r), tenant, &resp, msgs)
 			s.respond(w, req.Stream, &resp)
 			return
 		}
@@ -349,7 +349,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.Events.Publish(r.Context(), tid, "turn.failed", corr, "conversation/"+req.ConversationID, map[string]any{
-			"conversation_id": req.ConversationID, "route": routeName, "attempts": attempts, "error": err.Error(), "fallback": route.Fallback,
+			"caller": callerOf(r), "conversation_id": req.ConversationID, "route": routeName, "attempts": attempts, "error": err.Error(), "fallback": route.Fallback,
 		})
 		status, code := 503, "providers_unavailable"
 		if errors.Is(err, router.ErrStreamBroken) {
@@ -385,7 +385,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		s.publishDecision(r.Context(), tid, corr, req.ConversationID, "proposal", tc, d)
 	}
 	s.turns.Add(1)
-	s.publishTurn(r.Context(), tid, corr, tenant, &resp, msgs)
+	s.publishTurn(r.Context(), tid, corr, callerOf(r), tenant, &resp, msgs)
 	if sse != nil {
 		sse.send("completion", resp)
 		return
@@ -512,10 +512,19 @@ func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+// callerOf is the verified token subject (service:<name> or the user), for the audit trail.
+func callerOf(r *http.Request) string {
+	if c := claimsFrom(r.Context()); c != nil {
+		return c.Subject
+	}
+	return ""
+}
+
 // publishTurn emits zc.<tid>.ai.turn.completed. Content is fully redacted
 // (every category) or left out, per the tenant's audit_content setting.
-func (s *Server) publishTurn(ctx context.Context, tid, corr string, t *config.Tenant, resp *ChatResponse, msgs []ai.Message) {
+func (s *Server) publishTurn(ctx context.Context, tid, corr, caller string, t *config.Tenant, resp *ChatResponse, msgs []ai.Message) {
 	data := map[string]any{
+		"caller":  caller,
 		"turn_id": resp.ID, "conversation_id": resp.ConversationID, "route": resp.Route,
 		"provider": resp.Provider, "model": resp.Model, "stop_reason": resp.StopReason,
 		"usage": resp.Usage, "cost_usd": resp.CostUSD, "attempts": resp.Attempts, "guardrails": resp.Guardrails,

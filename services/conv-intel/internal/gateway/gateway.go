@@ -24,7 +24,8 @@ import (
 // TokenSource returns a bearer token for a tenant.
 type TokenSource func(tenantID string) (string, error)
 
-// StaticToken always returns the same token (dev: AI_GATEWAY_TOKEN).
+// StaticToken always returns the same token (tests only: the service signs its
+// own short-lived tokens, ADR 0025).
 func StaticToken(tok string) TokenSource {
 	return func(string) (string, error) { return tok, nil }
 }

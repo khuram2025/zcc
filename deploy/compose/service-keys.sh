@@ -6,8 +6,10 @@
 #                             (hex Ed25519 seed that signs action grants, ADR 0023); its public JWKS is
 #                             secrets/action-grant-jwks.json (644), mounted only into integrations
 #   secrets/ai-gateway-callers/  public JWKS files of services that sign their own AI gateway tokens
-#   secrets/conv-intel.env    AI_GATEWAY_SIGNING_KEY: conv-intel's own Ed25519 key (hex seed) for calling the AI
-#                             gateway; its public JWKS goes to secrets/ai-gateway-callers/conv-intel.json (644)
+#   secrets/{conv-intel,ivr-studio,reporting}.env and channels.env
+#                             AI_GATEWAY_SIGNING_KEY/_KID: each service's own Ed25519 key (hex seed) for its 60 s
+#                             AI gateway tokens (ADR 0025); public keys in secrets/ai-gateway-callers/<service>.json
+#                             (644), accepted only for service:<service>. Rotate: ./service-keys.sh rotate <service>
 #   secrets/voice-agent/      signing.seed (voice agent's Ed25519 seed for AI gateway and conv-intel speech tokens) and
 #                             media.env (VOICE_MEDIA_SECRET); its public key goes into service-jwks.json, which the AI
 #                             gateway and conv-intel both trust (a second copy in ai-gateway-callers/ would clash)
@@ -15,6 +17,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
+if [ "${1:-}" = rotate ] || [ "${1:-}" = retire ] || [ "${1:-}" = show ]; then
+  case "${2:-}" in
+    conv-intel) envf=secrets/conv-intel.env ;; channels) envf=secrets/channels.env ;;
+    ivr-studio) envf=secrets/ivr-studio.env ;; reporting) envf=secrets/reporting.env ;;
+    *) echo "usage: $0 rotate|retire|show conv-intel|channels|ivr-studio|reporting" >&2; exit 2 ;;
+  esac
+  exec python3 caller-keys.py "$1" "$2" "$envf"
+fi
 mkdir -p secrets
 chmod 700 secrets
 key() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
@@ -55,26 +65,23 @@ PY
 mkdir -p secrets/ai-gateway-callers
 chmod 755 secrets/ai-gateway-callers
 chmod 600 secrets/integrations.env secrets/channels.env secrets/ai-gateway.env
-if [ ! -s secrets/conv-intel.env ]; then
-  der=$(openssl genpkey -algorithm ed25519 -outform DER 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
-  printf 'AI_GATEWAY_SIGNING_KEY=%s\n' "${der: -64}" > secrets/conv-intel.env
-  echo "created secrets/conv-intel.env"
-fi
-chmod 600 secrets/conv-intel.env
-python3 - secrets/conv-intel.env secrets/ai-gateway-callers/conv-intel.json <<'PY'
-import base64, json, os, subprocess, sys
-src, out = sys.argv[1:3]
-seed = bytes.fromhex(open(src).read().split("=", 1)[1].strip())
-der = bytes.fromhex("302e020100300506032b657004220420") + seed  # PKCS#8 Ed25519 private key
-pub = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=der, check=True,
-                     capture_output=True).stdout[-32:]
-x = base64.urlsafe_b64encode(pub).rstrip(b"=").decode()
-tmp = out + ".tmp"
-with open(tmp, "w") as f:
-    json.dump({"keys": [{"kty": "OKP", "crv": "Ed25519", "x": x, "kid": "conv-intel", "alg": "EdDSA", "use": "sig"}]}, f)
-os.chmod(tmp, 0o644)
-os.replace(tmp, out)
-PY
+# Services that sign their own short-lived AI gateway tokens (ADR 0025): key in the service's env file,
+# public key in secrets/ai-gateway-callers/<service>.json, accepted for service:<service> only.
+# Rotate with: ./service-keys.sh rotate <service>, restart it, then ./service-keys.sh retire <service>.
+caller_env() {
+  case "$1" in
+    conv-intel) echo secrets/conv-intel.env ;;
+    channels) echo secrets/channels.env ;;
+    ivr-studio) echo secrets/ivr-studio.env ;;
+    reporting) echo secrets/reporting.env ;;
+    *) return 1 ;;
+  esac
+}
+CALLER_SERVICES="conv-intel channels ivr-studio reporting"
+for s in $CALLER_SERVICES; do
+  python3 caller-keys.py ensure "$s" "$(caller_env "$s")"
+  chmod 600 "$(caller_env "$s")"
+done
 
 # Voice agent (P0-10): its own signing key, trusted through service-jwks.json by the AI gateway and conv-intel.
 # Run after web-admin-keys.sh, which rewrites service-jwks.json.

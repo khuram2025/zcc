@@ -394,6 +394,10 @@ services:
     build: ../../services/ivr-studio
     image: zenconnect/ivr-studio:dev
     restart: unless-stopped
+    env_file:
+      # AI_GATEWAY_SIGNING_KEY/_KID: the IVR builder's own key for AI gateway tokens (service-keys.sh, 600, git-ignored)
+      - path: ./secrets/ivr-studio.env
+        required: false   # service-keys.sh creates it before every start; optional for `compose config` lint
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -403,6 +407,9 @@ services:
       NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER must be set in .env}
       NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD must be set in .env}
       AUTH_JWKS_FILE: /keys/jwks.json
+      # AI builder through the gateway; without model keys it falls back to the built-in rule-based builder.
+      IVR_GENERATOR: ${IVR_GENERATOR:-gateway}
+      AI_GATEWAY_URL: http://ai-gateway:8091
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
     ports:
@@ -483,7 +490,11 @@ services:
       # Works without the database; company and site switches are set in the console.
       AI_GATEWAY_FEATURES_OFF: ${AI_GATEWAY_FEATURES_OFF:-}
       AUTH_JWKS_FILE: /keys/jwks.json
+      # One <service>.json per service that signs its own 60 s tokens; each key signs only for
+      # service:<service>, and the directory is re-read on change (key rotation, ADR 0025).
       AUTH_JWKS_DIR: /keys/callers
+      # Keys in the shared JWKS that belong to one service (ADR 0025).
+      AUTH_BOUND_KEYS: voice-agent=service:voice-agent
       # Optional keys for the built-in policy file's chain (console keys need none of these).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -543,7 +554,7 @@ services:
     image: zenconnect/channels:dev
     restart: unless-stopped
     env_file:
-      # CHANNELS_SECRET_KEYS, CHANNELS_VISITOR_KEY (service-keys.sh, 600, git-ignored)
+      # CHANNELS_SECRET_KEYS, CHANNELS_VISITOR_KEY and AI_GATEWAY_SIGNING_KEY/_KID (service-keys.sh, 600, git-ignored)
       - path: ./secrets/channels.env
         required: false   # service-keys.sh creates it before every start; optional for `compose config` lint
     environment:
@@ -557,6 +568,8 @@ services:
       AUTH_ISSUER: zenconnect
       AUTH_AUDIENCE: channels
       AUTH_JWKS_FILE: /keys/jwks.json
+      # Chat bots (only where a routing rule turns one on) call the AI gateway with channels' own tokens.
+      AI_GATEWAY_URL: http://ai-gateway:8091
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
     ports:
@@ -605,6 +618,10 @@ services:
     build: ../../services/reporting
     image: zenconnect/reporting:dev
     restart: unless-stopped
+    env_file:
+      # AI_GATEWAY_SIGNING_KEY/_KID: reporting's own key for AI gateway tokens (service-keys.sh, 600, git-ignored)
+      - path: ./secrets/reporting.env
+        required: false   # service-keys.sh creates it before every start; optional for `compose config` lint
     environment:
       REPORTING_ADDR: ":8104"
       DATABASE_URL: postgres://${APP_DB_USER:-zen_app}:${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-zenconnect}
@@ -614,6 +631,8 @@ services:
       AUTH_ISSUER: zenconnect
       AUTH_AUDIENCE: reporting
       AUTH_JWKS_FILE: /keys/jwks.json
+      # "Ask your reports": web-admin forwards a 60 s token for the asking user; reporting signs its own otherwise.
+      AI_GATEWAY_URL: http://ai-gateway:8091
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
     ports:
@@ -696,7 +715,6 @@ services:
       SPEECH_MOCK_SCRIPT: /speech-mock/script.json
       # summaries, call insights and AI QA questions; without a reachable gateway they fall back to rules
       AI_GATEWAY_URL: ${CONV_INTEL_AI_GATEWAY_URL:-http://ai-gateway:8091}
-      AI_GATEWAY_SIGNING_KID: conv-intel
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
       - ./secrets/speech-mock:/speech-mock:ro

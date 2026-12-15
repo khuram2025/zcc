@@ -145,8 +145,8 @@ func run(log *slog.Logger) error {
 				return fmt.Errorf("AI_GATEWAY_SIGNING_KEY_FILE: %w", err)
 			}
 			gw.Token = ts
-		case os.Getenv("AI_GATEWAY_TOKEN") != "":
-			gw.Token = gateway.StaticToken(os.Getenv("AI_GATEWAY_TOKEN"))
+		default:
+			log.Warn("AI_GATEWAY_URL is set but no AI_GATEWAY_SIGNING_KEY: model calls will be refused (service-keys.sh writes the key)")
 		}
 		eng.Gateway = gw
 		// Speech keys picked in the console (AI settings) come first; tenants without

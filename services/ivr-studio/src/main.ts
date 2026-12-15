@@ -1,6 +1,7 @@
 // Entry point. Configuration comes from the environment (see .env.example).
 
 import { CachedJwks } from "./auth/jwt.js";
+import { serviceSigner } from "./auth/signer.js";
 import { MemoryPublisher, NatsPublisher, type EventPublisher } from "./events/index.js";
 import { GatewayFlowGenerator, MockFlowGenerator, type FlowGenerator } from "./generator/index.js";
 import type { AssistantModel } from "./receptionist/assistant.js";
@@ -43,11 +44,17 @@ async function main() {
   let assistantModel: AssistantModel | undefined;
   if ((env.IVR_GENERATOR ?? "mock") === "gateway") {
     if (!env.AI_GATEWAY_URL) throw new Error("IVR_GENERATOR=gateway needs AI_GATEWAY_URL");
+    if (!env.AI_GATEWAY_SIGNING_KEY) throw new Error("IVR_GENERATOR=gateway needs AI_GATEWAY_SIGNING_KEY (service-keys.sh)");
     const gw = {
       baseUrl: env.AI_GATEWAY_URL,
       route: env.AI_GATEWAY_ROUTE || "ivr-author",
-      // Until web-admin defines service-to-service tokens, a dev token can come from the environment.
-      token: () => env.AI_GATEWAY_TOKEN || undefined,
+      // Own 60 s tokens (ADR 0025); the gateway trusts ai-gateway-callers/ivr-studio.json for service:ivr-studio only.
+      token: serviceSigner({
+        seedHex: env.AI_GATEWAY_SIGNING_KEY ?? "",
+        kid: env.AI_GATEWAY_SIGNING_KID || "ivr-studio",
+        service: "ivr-studio",
+        audience: "ai-gateway",
+      }),
     };
     generator = new GatewayFlowGenerator(gw);
     assistantModel = new GatewayAssistantModel(gw);

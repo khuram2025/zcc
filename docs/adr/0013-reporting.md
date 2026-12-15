@@ -94,9 +94,8 @@ spec schema. The model never sees the database and never writes SQL.
   tenant's `tid`, a 60-second lifetime and an `act: {sub: <user id>}` claim
   for the gateway's audit) in `X-AI-Gateway-Token`, minted only for callers who
   are supervisors or tenant admins of that tenant. Reporting uses it for that
-  one request and never stores or logs it. This is an interim: reporting
-  should get its own service credential when ADR 0003's per-service keys
-  exist. `AI_GATEWAY_TOKEN` is a dev fallback.
+  one request and never stores or logs it. Without it, reporting signs its
+  own 60 s token (ADR 0025).
 - Every question is recorded in `rpt_questions` (who, what, query, outcome).
 
 ### 5. API

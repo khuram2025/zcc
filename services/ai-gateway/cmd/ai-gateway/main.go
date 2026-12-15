@@ -78,20 +78,34 @@ func run(log *slog.Logger) error {
 	} else {
 		keys = &auth.RemoteJWKS{URL: env("AUTH_JWKS_URL", "http://127.0.0.1:8090/api/v1/auth/jwks.json")}
 	}
-	// Internal callers that sign their own service tokens (conv-intel, ...).
-	if dir := os.Getenv("AUTH_JWKS_DIR"); dir != "" {
-		callers, err := auth.LoadJWKSDir(dir, nil)
+	_, remote := keys.(*auth.RemoteJWKS)
+	// Keys in the shared JWKS that belong to one service (ADR 0025), e.g. voice-agent=service:voice-agent.
+	if b := os.Getenv("AUTH_BOUND_KEYS"); b != "" {
+		subjects, err := auth.ParseBoundKeys(b)
 		if err != nil {
-			return err
+			return fmt.Errorf("AUTH_BOUND_KEYS: %w", err)
 		}
-		if static, ok := keys.(auth.StaticKeys); ok {
-			if keys, err = auth.LoadJWKSDir(dir, static); err != nil {
+		keys = auth.Bound{KeySource: keys, Subjects: subjects}
+	}
+	// Internal callers that sign their own service tokens, one <service>.json per service; each key
+	// signs only for service:<service>. Re-read on change, so key rotation needs no restart.
+	if dir := os.Getenv("AUTH_JWKS_DIR"); dir != "" {
+		callers := &auth.CallerDir{Dir: dir, OnError: func(err error) { log.Error("caller keys: reload failed, keeping the last good set", "err", err) }}
+		if err := callers.Load(); err != nil {
+			return fmt.Errorf("AUTH_JWKS_DIR: %w", err)
+		}
+		if !remote {
+			dup, err := auth.Overlap(ctx, keys, callers)
+			if err != nil {
 				return err
 			}
-		} else {
-			keys = auth.Merged{keys, callers}
+			if len(dup) > 0 {
+				return fmt.Errorf("AUTH_JWKS_DIR: key ids %v are also in the shared JWKS", dup)
+			}
 		}
-		log.Info("caller keys loaded", "dir", dir, "keys", len(callers))
+		n, _ := callers.Keys(ctx)
+		keys = auth.Merged{keys, callers}
+		log.Info("caller keys loaded", "dir", dir, "keys", len(n))
 	}
 
 	var pub events.Publisher = &events.LogPublisher{Log: log}

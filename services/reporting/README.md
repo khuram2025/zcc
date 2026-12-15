@@ -65,7 +65,8 @@ event twice changes nothing.
 
 The gateway's chat endpoint does not take supervisor tokens, so web-admin must
 forward a service token in `X-AI-Gateway-Token` (sub `service:reporting`, aud
-`ai-gateway`, the tenant's `tid`). `AI_GATEWAY_TOKEN` is a dev fallback.
+`ai-gateway`, the tenant's `tid`, 60 s). Without one, reporting signs its own
+60 s token with `AI_GATEWAY_SIGNING_KEY` (ADR 0025).
 
 ## Run it
 

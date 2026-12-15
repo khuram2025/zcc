@@ -105,6 +105,17 @@ the database). A call for a feature that is off gets 503 `ai_feature_off` before
 with the caller's usual `fallback`, so the work goes to people. `GET .../ai/features` tells callers and
 screens what is on.
 
+## Service identity (ADR 0025)
+
+Services call the gateway with tokens they sign themselves: one per call,
+60 seconds, `sub=service:<name>`. Their public keys sit in `AUTH_JWKS_DIR`, one
+`<service>.json` per service, and a key from that file is accepted only for
+`service:<service>`. `AUTH_BOUND_KEYS` does the same for keys in the shared
+JWKS (the voice agent's). The directory is re-read within about 10 seconds of a
+change, so `deploy/compose/service-keys.sh rotate <service>` and `retire` need no
+gateway restart. There is no static-token option. `ai.turn.completed` and
+`ai.turn.failed` name the `caller`.
+
 ## Configuration
 
 `AI_GATEWAY_POLICY_FILE` (JSON, unknown fields rejected) holds providers,

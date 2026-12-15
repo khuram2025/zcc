@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -113,8 +114,13 @@ func run(log *slog.Logger) error {
 		},
 	}
 	if u := os.Getenv("AI_GATEWAY_URL"); u != "" {
-		tok := os.Getenv("AI_GATEWAY_TOKEN")
-		svc.Bot = &bot.Client{BaseURL: u, Token: func(context.Context, string) (string, error) { return tok, nil }}
+		// Own short-lived tokens (ADR 0025): service-keys.sh writes the key; the gateway trusts
+		// secrets/ai-gateway-callers/channels.json for subject service:channels only.
+		sign, err := auth.ServiceSigner(os.Getenv("AI_GATEWAY_SIGNING_KEY"), env("AI_GATEWAY_SIGNING_KID", "channels"), "channels", "ai-gateway")
+		if err != nil {
+			return fmt.Errorf("AI_GATEWAY_URL is set but AI_GATEWAY_SIGNING_KEY is not usable: %w", err)
+		}
+		svc.Bot = &bot.Client{BaseURL: u, Token: sign}
 	} else {
 		log.Info("no AI_GATEWAY_URL: bots are off; conversations go straight to agents")
 	}

@@ -9,8 +9,9 @@ P1E_CHECKS  ?=
 P1L_CHECKS  ?=
 P1M_CHECKS  ?=
 P1N_CHECKS  ?=
+P1O_CHECKS  ?=
 
-.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n ps logs env migrate provision
+.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o ps logs env migrate provision
 
 env:
 	bash $(COMPOSE_DIR)/gen-env.sh
@@ -67,6 +68,10 @@ test-phase1m:
 
 test-phase1n:
 	bash tests/phase1n_test.sh $(P1N_CHECKS)
+
+# Service identity (ADR 0025): own short-lived tokens, subject binding, rotation without a gateway restart.
+test-phase1o:
+	bash tests/phase1o_test.sh $(P1O_CHECKS)
 
 test-phase1b:
 	bash tests/phase1b_test.sh $(P1B_CHECKS)

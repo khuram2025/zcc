@@ -6,6 +6,9 @@
 #   secrets/ai-gateway-callers/  public JWKS files of services that sign their own AI gateway tokens
 #   secrets/conv-intel.env    AI_GATEWAY_SIGNING_KEY: conv-intel's own Ed25519 key (hex seed) for calling the AI
 #                             gateway; its public JWKS goes to secrets/ai-gateway-callers/conv-intel.json (644)
+#   secrets/voice-agent/      signing.seed (voice agent's Ed25519 seed for AI gateway and conv-intel speech tokens) and
+#                             media.env (VOICE_MEDIA_SECRET); its public key goes into service-jwks.json, which the AI
+#                             gateway and conv-intel both trust (a second copy in ai-gateway-callers/ would clash)
 # Losing these makes the stored credentials unreadable: back them up with the rest of secrets/.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -48,3 +51,48 @@ with open(tmp, "w") as f:
 os.chmod(tmp, 0o644)
 os.replace(tmp, out)
 PY
+
+# Voice agent (P0-10): its own signing key, trusted through service-jwks.json by the AI gateway and conv-intel.
+# Run after web-admin-keys.sh, which rewrites service-jwks.json.
+VA=secrets/voice-agent
+mkdir -p "$VA"
+chmod 700 "$VA"
+if [ ! -s "$VA/signing.seed" ]; then
+  der=$(openssl genpkey -algorithm ed25519 -outform DER 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+  printf '%s\n' "${der: -64}" > "$VA/signing.seed"
+  echo "created $VA/signing.seed"
+fi
+if [ ! -s "$VA/media.env" ]; then
+  printf 'VOICE_MEDIA_SECRET=%s\n' "$(key)" > "$VA/media.env"
+  echo "created $VA/media.env"
+fi
+chmod 600 "$VA/signing.seed" "$VA/media.env"   # the container runs as HOST_UID, the owner
+rm -f secrets/ai-gateway-callers/voice-agent.json
+python3 - "$VA/signing.seed" secrets/service-jwks.json <<'PY'
+import base64, json, os, subprocess, sys
+src, shared = sys.argv[1:3]
+seed = bytes.fromhex(open(src).read().strip())
+der = bytes.fromhex("302e020100300506032b657004220420") + seed  # PKCS#8 Ed25519 private key
+pub = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=der, check=True,
+                     capture_output=True).stdout[-32:]
+jwk = {"kty": "OKP", "crv": "Ed25519", "x": base64.urlsafe_b64encode(pub).rstrip(b"=").decode(), "kid": "voice-agent",
+       "alg": "EdDSA", "use": "sig"}
+
+
+def write(path, doc):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+if os.path.exists(shared):
+    doc = json.load(open(shared))
+    doc["keys"] = [k for k in doc.get("keys", []) if k.get("kid") != "voice-agent"] + [jwk]
+    write(shared, doc)
+PY
+
+# conv-intel's offline speech mock reads a test script from here (SPEECH_MOCK_SCRIPT); empty = placeholders.
+mkdir -p secrets/speech-mock
+chmod 755 secrets/speech-mock

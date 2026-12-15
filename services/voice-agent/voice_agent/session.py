@@ -173,6 +173,12 @@ class VoiceSession:
         self._collector: _DigitCollector | None = None
         self._loose_digits = ""
         self._loose_digit_task: asyncio.Task[None] | None = None
+        # stage timings for each caller turn (ms): end of speech -> final text -> model's first text -> first audio
+        self._eot_at: float | None = None
+        self._endpoint_ms: float | None = None  # caller silence before the turn was judged finished
+        self._turn_t: dict[str, float] = {}
+        self._turn_endpoint: int | None = None
+        self.latencies: list[dict[str, Any]] = []
         self._approval_futs: dict[str, asyncio.Future[tuple[bool, dict[str, Any]]]] = {}
         self._pending_end: tuple[str, str] | None = None
         self._pending_handoff: tuple[str, str] | None = None
@@ -250,7 +256,25 @@ class VoiceSession:
         spoken = speakable(text, lang, self._lexicon(lang), self.agent.date_order)
         voice = self.agent.voices.get(lang)
         audio = self.d.synthesizer.synthesize(spoken, lang=lang, voice=voice, sample_rate=self.t.sample_rate)
+        if self._turn_t and "audio" not in self._turn_t:
+            self._turn_t["audio"] = time.monotonic()
+            self._log_latency()
         return self.speaker.enqueue(text, audio, interruptible=interruptible)
+
+    def _log_latency(self) -> None:
+        """Record how long each stage of the current turn took, once its first reply audio is queued."""
+        t = self._turn_t
+
+        def ms(a: str, b: str) -> int | None:
+            return round((t[b] - t[a]) * 1000) if a in t and b in t else None
+        lat = {"turn": self.turns, "endpoint_ms": self._turn_endpoint, "stt_final_ms": ms("eot", "text"),
+               "model_first_text_ms": ms("text", "model"), "tts_ms": ms("model", "audio"),
+               "eot_to_first_audio_ms": ms("eot", "audio")}
+        self.latencies.append(lat)
+        log.info("session %s turn %d latency: endpoint=%sms stt_final=%sms model_first_text=%sms tts=%sms "
+                 "after_endpoint=%sms", self.info.session_id, self.turns, lat["endpoint_ms"], lat["stt_final_ms"],
+                 lat["model_first_text_ms"], lat["tts_ms"], lat["eot_to_first_audio_ms"])
+        self._bg(self._publish("turn_latency", lat))
 
     async def _say_and_wait(self, text: str, *, interruptible: bool = True) -> PlayResult | None:
         seg = self._say(text, interruptible=interruptible)
@@ -392,6 +416,7 @@ class VoiceSession:
             "barge_ins": self.barge_ins,
             "ai_profile": self.profile.name,
             "outputs": r.outputs,
+            "latency_ms": self.latencies,
         }
 
     async def _finish(self, outcome: str, flow_outcome: str, *, reason: str | None = None, queue: str | None = None,
@@ -609,6 +634,8 @@ class VoiceSession:
             self._bg(self.stt.set_languages(self._lang_hints()))
 
     async def _end_of_turn(self) -> None:
+        self._eot_at = time.monotonic()
+        self._endpoint_ms = self.audio_ms - self.last_speech_end_ms
         try:
             if self.stt is not None and (self.partial or not self.turn_text):
                 self._finals.clear()
@@ -682,6 +709,12 @@ class VoiceSession:
                     await self._responder
         self._stop_after_tools = False
         self.turns += 1
+        now = time.monotonic()
+        eot = self._eot_at if self._eot_at is not None and not keypad else now
+        self._eot_at = None
+        self._turn_t = {"eot": eot, "text": now}
+        self._turn_endpoint = None if keypad or self._endpoint_ms is None else round(self._endpoint_ms)
+        self._endpoint_ms = None
         if self.turns > self.agent.max_turns:
             await self._handoff("other", "The AI conversation reached its turn limit.", from_responder=False)
             return
@@ -734,6 +767,7 @@ class VoiceSession:
                     self.info.tenant_id, self.info.call_id, system=self._system_prompt(), messages=self.history,
                     tools=self._tool_wires(), context=self._context(), route=self.profile.route):
                 if ev.kind == "delta":
+                    self._turn_t.setdefault("model", time.monotonic())
                     parts.append(ev.text)
                     for s in chunker.push(ev.text):
                         seg = self._say(s)
@@ -806,6 +840,7 @@ class VoiceSession:
                                                  messages=recent, tools=[], context={},
                                                  route=self.profile.fast_route, max_output_tokens=40):
                 if ev.kind == "delta":
+                    self._turn_t.setdefault("model", time.monotonic())
                     parts.append(ev.text)
             text = " ".join("".join(parts).split()[:10])
         except BrainUnavailable:
@@ -868,6 +903,7 @@ class VoiceSession:
         if spec is None:
             return {"error": "unknown_tool"}
         self.tools_called += 1
+        t0 = time.monotonic()
         task = asyncio.ensure_future(self.d.tools.run(spec, args, tenant_id=self.info.tenant_id,
                                                       call_id=self.info.call_id))
         try:
@@ -885,6 +921,10 @@ class VoiceSession:
         except ToolExecutionError as e:
             await self._publish("tool_failed", {"tool": name, "error": str(e)[:200]})
             return {"error": "tool_failed"}
+        ms = round((time.monotonic() - t0) * 1000)
+        log.info("session %s tool %s done in %dms", self.info.session_id, name, ms)
+        # names and timing only: arguments and results can hold customer data
+        self._bg(self._publish("tool_called", {"tool": name, "ms": ms, "turn": self.turns}))
         merge_facts(self.facts, facts_from_result(spec, result))
         if spec.name.startswith("classify") and isinstance(result, dict) and result.get("intent"):
             self.intent = str(result["intent"])

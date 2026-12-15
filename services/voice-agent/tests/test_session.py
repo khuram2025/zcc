@@ -44,6 +44,12 @@ async def test_question_answer_and_end_call():
         assert ended["_subject"].endswith(".voice.ended")
         d = ended["data"]
         assert d["outcome"] == "contained" and d["turns"] == 2 and d["channel"] == "voice"
+        # each caller turn logs its stage timings: end of speech -> final text -> model text -> first reply audio
+        lat = d["latency_ms"]
+        assert [x["turn"] for x in lat] == [1, 2]
+        assert all(isinstance(x["eot_to_first_audio_ms"], int) and x["eot_to_first_audio_ms"] >= 0 for x in lat)
+        assert all(x["endpoint_ms"] >= 300 for x in lat)  # trailing silence that ended each turn
+        assert [e["data"]["turn"] for e in c.events.of("turn_latency")] == [1, 2]
         assert ended["correlationid"] == "call-1"
         roles = [e["data"]["role"] for e in c.events.of("utterance")]
         assert roles == ["agent", "caller", "agent", "caller", "agent"]
@@ -203,6 +209,9 @@ async def test_trusted_tool_result_sets_facts_and_slow_tool_gets_holding_phrase(
         assert any(s in c.spoken() for s in ("One moment while I check that.", "Just a second, please."))
         assert c.session.facts == {"identity": {"verified": True}}
         assert brain.requests[-1]["context"]["facts"] == {"identity": {"verified": True}}
+        await c.caller.wait_until(lambda: c.events.of("tool_called"))
+        tc = c.events.of("tool_called")[0]["data"]
+        assert tc["tool"] == "verify_identity" and tc["ms"] >= 1200 and "result" not in tc and "arguments" not in tc
     finally:
         await c.close()
 

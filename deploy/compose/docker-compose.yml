@@ -476,6 +476,9 @@ services:
       NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD must be set in .env}
       AUTH_ISSUER: zenconnect
       AUTH_AUDIENCE: ai-gateway
+      # dev and test appliances without model keys: 1 turns on the gateway's mock models (fake answers; never in
+      # production). tests/phase1l_test.sh needs it for its scripted AI call.
+      AI_GATEWAY_ENABLE_MOCK_PROVIDER: ${AI_GATEWAY_ENABLE_MOCK_PROVIDER:-0}
       AUTH_JWKS_FILE: /keys/jwks.json
       AUTH_JWKS_DIR: /keys/callers
       # Optional keys for the built-in policy file's chain (console keys need none of these).
@@ -678,11 +681,15 @@ services:
       WHISPER_API_KEY: ${WHISPER_API_KEY:-}
       WHISPER_LOCALITY: ${WHISPER_LOCALITY:-local}
       DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      # offline mock only: what the "caller" says to an AI voice agent, {label: [lines]} (tests/phase1l_test.sh
+      # writes it; no file = "(speech, 1.4 s)" placeholders)
+      SPEECH_MOCK_SCRIPT: /speech-mock/script.json
       # summaries, call insights and AI QA questions; without a reachable gateway they fall back to rules
       AI_GATEWAY_URL: ${CONV_INTEL_AI_GATEWAY_URL:-http://ai-gateway:8091}
       AI_GATEWAY_SIGNING_KID: conv-intel
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
+      - ./secrets/speech-mock:/speech-mock:ro
       # recordings, read-only (FreeSWITCH writes them as gid 101, directories 750)
       - zc_recordings:/recordings:ro
     group_add: ["101"]
@@ -694,6 +701,50 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
+
+  # AI voice agent runtime (services/voice-agent, ADR 0011; build plan task P0-10). pbx-control asks it for a
+  # session (zc.<tid>.voice.cmd.session_open on NATS) when a call reaches an ai_agent target or IVR node; the media
+  # gateway (host network) then streams the caller's audio to ws://127.0.0.1:8101/media/v1/streams. Speech comes
+  # from conv-intel (on-site recognizer) and replies from the AI gateway; both trust its own key (service-keys.sh).
+  # Agents: ./voice-agent/agents.json (profile "appliance" needs no API keys; "cascade_cloud" uses OPENAI_API_KEY).
+  voice-agent:
+    build: ../../services/voice-agent
+    image: zenconnect/voice-agent:dev
+    restart: unless-stopped
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    env_file:
+      # VOICE_MEDIA_SECRET (service-keys.sh, 600, git-ignored)
+      - path: ./secrets/voice-agent/media.env
+        required: false
+    environment:
+      VOICE_AGENT_ADDR: 0.0.0.0:8101
+      VOICE_AGENT_MEDIA_URL: ws://127.0.0.1:8101/media/v1/streams
+      VOICE_AGENT_AGENTS_FILE: /config/agents.json
+      VOICE_AGENT_SAMPLE_RATE: "16000"
+      VOICE_AGENT_MAX_SESSIONS: ${VOICE_AGENT_MAX_SESSIONS:-20}
+      AI_GATEWAY_URL: http://ai-gateway:8091
+      SERVICE_SIGNING_KEY_FILE: /keys/signing.seed
+      SERVICE_SIGNING_KEY_ID: voice-agent
+      AUTH_JWKS_FILE: /keys/jwks.json
+      NATS_URL: nats://nats:4222
+      NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER must be set in .env}
+      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD must be set in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LOG_LEVEL: ${VOICE_AGENT_LOG_LEVEL:-INFO}
+    volumes:
+      - ./voice-agent/agents.json:/config/agents.json:ro
+      - ./secrets/voice-agent/signing.seed:/keys/signing.seed:ro
+      - ./secrets/service-jwks.json:/keys/jwks.json:ro
+    ports:
+      - "127.0.0.1:8101:8101"
+    mem_limit: 256m
+    depends_on:
+      nats:
+        condition: service_healthy
+      ai-gateway:
+        condition: service_started
+      conv-intel:
+        condition: service_started
 
   # Meetings SFU (LiveKit, Apache-2.0). Browsers reach signalling through the console proxy
   # (wss://SIP_IP:9443/lk -> 127.0.0.1:7880) and send media to SIP_IP:7882/udp (TCP 7881 fallback).

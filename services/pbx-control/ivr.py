@@ -33,6 +33,7 @@ MAX_STEPS = 500
 DIRECT_RE = re.compile(r"^[0-9]{3,6}$")
 VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]{0,63})\s*\}\}")
 NODE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")  # AI agent id, as pbx_control.TOKEN_RE
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SILENCE = "silence_stream://20"
@@ -371,8 +372,7 @@ class Session:
         if t == "http_tool":
             return await self.http(n)
         if t == "ai_agent":
-            log.info("flow %s: ai_agent %s not available (voice agent not deployed), on_error", self.flow_id, n.get("id"))
-            return n.get("on_error")
+            return await self.ai_agent(n)
         log.error("flow %s: unknown node type %r", self.flow_id, t)
         return None
 
@@ -542,6 +542,38 @@ class Session:
             return None
         log.error("flow %s: bad route target", self.flow_id)
         return fail
+
+    async def ai_agent(self, n):
+        """Hand the call to an AI voice agent (ADR 0011). The voice runtime owns the call from here; if it cannot
+        take it, the flow continues at on_error. The node's outcomes are not followed yet: when the session ends,
+        pbx-control uses the runtime's fallback (a queue or voicemail), as for any ai_agent target."""
+        agent = str(n.get("agent") or "")
+        if not TOKEN_RE.match(agent):
+            log.error("flow %s: ai_agent node %s has a bad agent id", self.flow_id, n.get("id"))
+            return n.get("on_error")
+        await self.ensure_answered()
+        target = {"type": "ai_agent", "value": agent, "flow_id": self.flow_id,
+                  "node": {"id": str(n.get("id") or ""), "max_turns": int(n.get("max_turns") or 20),
+                           "timeout_s": int(n.get("timeout_s") or 600)}}
+        lang = n.get("language") or self.vars.get("language")
+        if lang:
+            target["language"] = str(lang)[:8]
+        inputs = {k: self.vars[k] for k in (n.get("inputs") or []) if self.vars.get(k) is not None}
+        if inputs:
+            target["inputs"] = inputs
+        err = n.get("on_error")
+        if err and NODE_RE.match(str(err)):
+            # the session could not start or broke without an end frame: come back to this flow
+            target["fallback"] = {"type": "ivr", "value": f"{self.flow_id}:{err}"}
+        rep = await self.ctl.ai_agent(self.tid, self.u, target)
+        if rep.get("ok"):
+            self.outcome, self.target = "routed", f"ai_agent:{agent}"
+            return None
+        if rep.get("fallback"):  # pbx-control already moved the call to target["fallback"]
+            self.outcome, self.target = "routed", f"ivr:{err}"
+            return None
+        log.info("flow %s: ai_agent %s not available (%s), on_error", self.flow_id, agent, rep.get("message"))
+        return err
 
     async def transfer(self, n):
         to = str(n.get("to") or "")

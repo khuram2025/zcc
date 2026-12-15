@@ -116,7 +116,9 @@ func run(log *slog.Logger) error {
 				log.Warn("whisper listed in SPEECH_PROVIDERS but WHISPER_URL is not set: skipped")
 			}
 		case "mock":
-			router.Providers = append(router.Providers, speech.NewMock(nil))
+			mock := speech.NewMock(nil)
+			mock.ScriptFile = os.Getenv("SPEECH_MOCK_SCRIPT")
+			router.Providers = append(router.Providers, mock)
 		case "":
 		default:
 			return fmt.Errorf("SPEECH_PROVIDERS: unknown provider %q", name)

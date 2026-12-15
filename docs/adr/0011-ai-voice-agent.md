@@ -97,12 +97,15 @@ Events, in the CloudEvents envelope of ADR 0003:
 | `voice.handoff_requested` | the brief for the human agent (section 5) |
 | `voice.taken_over` | a supervisor took the call |
 | `voice.tool_denied`, `voice.tool_failed`, `voice.provider_failed` | for reporting and alerts |
+| `voice.tool_called` | a tool finished: `tool`, `ms`, `turn` (no arguments or results: they can hold customer data) |
+| `voice.turn_latency` | the first reply audio of a caller turn was queued: `turn`, `endpoint_ms` (caller silence before the turn was judged over), `stt_final_ms` (end of turn to final text), `model_first_text_ms`, `tts_ms`, `eot_to_first_audio_ms` |
 | `voice.ended` | once per session, with the reporting payload |
 
 `voice.ended` data: `channel`, `agent_id`, `agent_name`, `flow_id`, `language`,
 `languages_used`, `intent`, `started_at`, `ended_at`, `duration_sec`, `turns`, `outcome`
 (`contained | handoff | abandoned | error`), `flow_outcome`, `handoff_reason`,
-`handoff_queue`, `contact_id`, `tools_called`, `barge_ins`, `ai_profile`, `outputs`.
+`handoff_queue`, `contact_id`, `tools_called`, `barge_ins`, `ai_profile`, `outputs`, `latency_ms` (the
+`voice.turn_latency` data of each turn).
 
 Commands, request/reply, queue group `voice-agent`:
 `zc.<tid>.voice.cmd.{session_open,takeover,whisper,approve,end}`. The same actions are on

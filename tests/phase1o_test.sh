@@ -57,7 +57,7 @@ wait_http() {  # url seconds
 ask() {  # reporting "Ask your reports" without a forwarded gateway token -> reporting signs its own
   curl -s -m 60 -X POST -H "Authorization: Bearer $(tok tenant_admin,supervisor reporting zc-test-admin)" \
     -H 'Content-Type: application/json' -H 'X-Requested-With: zenconnect' \
-    -d '{"question":"How many calls did we answer today?","time_zone":"UTC"}' "http://127.0.0.1:8104/api/v1/tenants/$TA/analytics/ask"
+    -d '{"question":"How many calls did we answer today?","time_zone":"UTC"}' "http://127.0.0.1:8104/api/v1/tenants/$TA/reporting/analytics/ask"
 }
 generate() {
   curl -s -m 120 -X POST -H "Authorization: Bearer $(tok tenant_admin ivr-studio zc-test-admin)" \

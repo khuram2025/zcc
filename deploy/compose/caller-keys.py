@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-CALLERS = "secrets/ai-gateway-callers"
+CALLERS = "secrets/ai-gateway-callers"  # beside the env files; set from the env file's folder in main()
 PKCS8 = bytes.fromhex("302e020100300506032b657004220420")
 
 
@@ -76,6 +76,8 @@ def main():
     if len(sys.argv) != 4 or sys.argv[1] not in ("ensure", "rotate", "retire", "show"):
         sys.exit(__doc__)
     cmd, service, envf = sys.argv[1:]
+    global CALLERS
+    CALLERS = os.path.join(os.path.dirname(os.path.abspath(envf)), "ai-gateway-callers")
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", service):
         sys.exit("service name: lower case letters, digits and -")
     lines = read_env(envf)

@@ -4,6 +4,7 @@
     python3 deploy/demo/northwind.py reset     wipe the demo company and seed it again (default)
     python3 deploy/demo/northwind.py remove    delete the demo company and everything it owns
     python3 deploy/demo/northwind.py status    row counts of the demo company
+    python3 deploy/demo/northwind.py connect   (re)connect the mock order system to integrations
 
 Seeds one made-up company ("Northwind Demo", tenants.demo = true, fixed id in northwind_data.py):
 6 queues in Arabic and English, 38 agents, 3 supervisors and an admin who can sign in, 4 AI agents,
@@ -850,7 +851,8 @@ def connect_orders():
     if not devtoken.exists():
         print("northwind: no dev token tool (run make up first); order system not connected")
         return
-    tok = subprocess.run([str(devtoken), "-keys", str(devtoken.parent), "-tid", TID, "-sub", "service:northwind-seed",
+    # A person-like subject: integrations gives service subjects no admin role.
+    tok = subprocess.run([str(devtoken), "-keys", str(devtoken.parent), "-tid", TID, "-sub", "northwind-seed",
                           "-roles", "tenant_admin", "-aud", "integrations"], capture_output=True, text=True).stdout.strip()
 
     def call(method, path, body=None):
@@ -873,7 +875,7 @@ def connect_orders():
             "secrets": {"signing_secret": "whsec_" + secrets.token_urlsafe(32)}})
         print(f"northwind: order system connected to integrations (connection {made.get('id')})")
     except (urllib.error.URLError, OSError, ValueError) as e:
-        print(f"northwind: could not connect the order system to integrations ({e}); run `make demo` again once the stack is up")
+        print(f"northwind: could not connect the order system to integrations ({e}); run `python3 deploy/demo/northwind.py connect` once the stack is up")
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -895,7 +897,7 @@ def status(env):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="reset", choices=["reset", "remove", "status"])
+    ap.add_argument("command", nargs="?", default="reset", choices=["reset", "remove", "status", "connect"])
     ap.add_argument("--days", type=int, default=182, help="days of history (default 182, about six months)")
     ap.add_argument("--seed", type=int, default=7, help="random seed (same seed, same company)")
     ap.add_argument("--no-connect", action="store_true", help="skip connecting the mock order system to integrations")
@@ -903,6 +905,8 @@ def main():
     env = load_env()
     if a.command == "status":
         return status(env)
+    if a.command == "connect":
+        return connect_orders()
     if a.command == "remove":
         psql(env, "BEGIN;" + WIPE_SQL + "COMMIT;")
         print("northwind: removed")

@@ -1,0 +1,922 @@
+#!/usr/bin/env python3
+"""Northwind Demo company: seed, reset and remove (build plan P0-04).
+
+    python3 deploy/demo/northwind.py reset     wipe the demo company and seed it again (default)
+    python3 deploy/demo/northwind.py remove    delete the demo company and everything it owns
+    python3 deploy/demo/northwind.py status    row counts of the demo company
+
+Seeds one made-up company ("Northwind Demo", tenants.demo = true, fixed id in northwind_data.py):
+6 queues in Arabic and English, 38 agents, 3 supervisors and an admin who can sign in, 4 AI agents,
+about 6,000 customers with orders in a mock order system, a knowledge base, chat / WhatsApp / e-mail
+conversations, and six months of call history (CDRs, queue legs, offers, agent states, AI sessions,
+QA evaluations, call summaries) up to the minute the seed runs. History comes from a small
+discrete-event simulation (arrivals by hour and weekday, AI containment, agents on shifts with breaks,
+patience and abandonment), so the numbers add up across every report.
+
+Deterministic for a given --seed, apart from "now". Talks to Postgres through `docker compose exec`
+(same as provision.py) and loads the history with COPY in one transaction. Run from anywhere; needs
+docker access (on ZCC: `sg docker -c 'make demo'`). Stdlib only.
+
+Writes, git-ignored:
+  deploy/compose/secrets/northwind-logins.txt (600)  web sign-in for every Northwind person (one demo
+                                                      password, kept across resets) and SIP passwords
+  deploy/demo/out/orders.json                         the mock order system's data (deploy/demo/orders)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import math
+import os
+import random
+import secrets
+import string
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import northwind_data as D  # noqa: E402
+
+ROOT = HERE.parent.parent
+COMPOSE_DIR = ROOT / "deploy" / "compose"
+LOGINS = COMPOSE_DIR / "secrets" / "northwind-logins.txt"
+OUT = HERE / "out"
+TID = D.TENANT_ID
+LOCAL = timezone(timedelta(hours=D.UTC_OFFSET_H))
+
+# ----------------------------------------------------------------------------------- database access
+
+
+def load_env() -> dict[str, str]:
+    env = {}
+    if not (COMPOSE_DIR / ".env").exists():
+        return env
+    for line in (COMPOSE_DIR / ".env").read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def compose(*args: str) -> list[str]:
+    return ["docker", "compose", "-f", str(COMPOSE_DIR / "docker-compose.yml"), *args]
+
+
+def psql_cmd(env) -> list[str]:
+    return compose("exec", "-T", "postgres", "psql", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
+                   "-v", "ON_ERROR_STOP=1", "-qtAX")
+
+
+def psql_cmd_any(env) -> list[str]:
+    # NORTHWIND_PSQL: a psql command line to use instead of the compose container (tests, other hosts).
+    alt = os.environ.get("NORTHWIND_PSQL")
+    return alt.split() + ["-v", "ON_ERROR_STOP=1", "-qtAX"] if alt else psql_cmd(env)
+
+
+def psql(env, sql: str) -> str:
+    r = subprocess.run(psql_cmd_any(env), input=sql, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"psql failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def q(v) -> str:
+    """SQL literal."""
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, (list, tuple)):
+        return "ARRAY[" + ",".join(q(x) for x in v) + "]::text[]" if v else "'{}'::text[]"
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def copy_val(v) -> str:
+    """COPY text-format field."""
+    if v is None:
+        return "\\N"
+    if isinstance(v, bool):
+        return "t" if v else "f"
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, (list, tuple)):
+        return "{" + ",".join('"' + str(x).replace("\\", "\\\\").replace('"', '\\"') + '"' for x in v) + "}"
+    if isinstance(v, dict):
+        v = json.dumps(v, ensure_ascii=False)
+    s = str(v)
+    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
+class Copy:
+    """Rows for one table, written as a COPY block."""
+
+    def __init__(self, table: str, cols: list[str]):
+        self.table, self.cols, self.buf, self.n = table, cols, io.StringIO(), 0
+
+    def add(self, *vals):
+        self.buf.write("\t".join(copy_val(v) for v in vals))
+        self.buf.write("\n")
+        self.n += 1
+
+    def sql(self) -> str:
+        if not self.n:
+            return ""
+        return f"COPY {self.table} ({', '.join(self.cols)}) FROM STDIN;\n{self.buf.getvalue()}\\.\n"
+
+
+# ------------------------------------------------------------------------------------------- remove
+
+WIPE_SQL = f"""
+-- Every table with a tenant_id column, so nothing of the demo company is left behind, whatever
+-- migrations added. FK triggers are off for this transaction only (session_replication_role), so
+-- the order does not matter; every row removed belongs to the demo company.
+SET session_replication_role = replica;
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT c.table_schema, c.table_name FROM information_schema.columns c
+             JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name
+            WHERE c.column_name = 'tenant_id' AND c.table_schema = 'public' AND x.table_type = 'BASE TABLE'
+  LOOP
+    EXECUTE format('DELETE FROM %I.%I WHERE tenant_id = %L', t.table_schema, t.table_name, '{TID}');
+  END LOOP;
+END $$;
+DELETE FROM tenants WHERE id = '{TID}';
+SET session_replication_role = origin;
+"""
+
+# ------------------------------------------------------------------------------------------- helpers
+
+
+class Rnd(random.Random):
+    def uuid(self) -> str:
+        return str(uuid.UUID(int=self.getrandbits(128), version=4))
+
+    def lognorm(self, mean: float, sigma: float = 0.55) -> float:
+        mu = math.log(mean) - sigma * sigma / 2
+        return self.lognormvariate(mu, sigma)
+
+    def weighted(self, items, weights):
+        return self.choices(items, weights=weights, k=1)[0]
+
+
+def md5(s: str) -> str:
+    return hashlib.md5(s.encode()).hexdigest()
+
+
+def email_of(name: str) -> str:
+    parts = [p for p in name.lower().replace("'", "").split() if p]
+    return f"{parts[0]}.{''.join(parts[1:])}@{D.MAIL_DOMAIN}" if len(parts) > 1 else f"{parts[0]}@{D.MAIL_DOMAIN}"
+
+
+def password(n=14) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+
+def argon2_hash(env, plain: str) -> str:
+    """Hash with web-admin's own Argon2id settings, inside the web-admin container (no Python argon2 needed)."""
+    if os.environ.get("NORTHWIND_HASH_CMD"):  # tests: a local command that prints the hash of stdin
+        r = subprocess.run(os.environ["NORTHWIND_HASH_CMD"], shell=True, input=plain, capture_output=True, text=True)
+        return r.stdout.strip()
+    js = ("const {hash,Algorithm}=require('@node-rs/argon2');let s='';process.stdin.on('data',d=>s+=d)"
+          ".on('end',()=>hash(s.trim(),{algorithm:Algorithm.Argon2id,memoryCost:19456,timeCost:2,parallelism:1})"
+          ".then(h=>console.log(h)))")
+    r = subprocess.run(compose("exec", "-T", "web-admin", "node", "-e", js), input=plain, capture_output=True, text=True)
+    h = r.stdout.strip()
+    if r.returncode != 0 or not h.startswith("$argon2id$"):
+        raise SystemExit(f"could not hash the demo password in the web-admin container: {r.stderr.strip()[:300]}")
+    return h
+
+
+def read_logins() -> dict[str, str]:
+    """Kept across resets: the demo password and SIP passwords people may have typed into phones."""
+    got = {}
+    if LOGINS.exists():
+        for line in LOGINS.read_text().splitlines():
+            if line.startswith("#") or "\t" not in line:
+                continue
+            k, v = line.split("\t", 1)
+            got[k] = v
+    return got
+
+
+# ---------------------------------------------------------------------------------------- the seed
+
+
+class Seed:
+    def __init__(self, env, rng_seed: int, days: int, now: datetime):
+        self.env, self.r, self.days, self.now = env, Rnd(rng_seed), days, now
+        self.sql: list[str] = []
+
+    # -- people, queues, skills ---------------------------------------------------------------
+    def org(self):
+        r = self.r
+        kept = read_logins()
+        self.demo_password = kept.get("web_password") or password()
+        pw_hash = argon2_hash(self.env, self.demo_password)
+        self.sip_pw: dict[str, str] = {}
+        s = self.sql
+        s.append(f"INSERT INTO tenants (id, slug, name, sip_domain, demo, created_at) VALUES ({q(TID)}, {q(D.SLUG)}, "
+                 f"{q(D.NAME)}, {q(D.SIP_DOMAIN)}, true, {q((self.now - timedelta(days=self.days + 30)).isoformat())});")
+        s.append(f"INSERT INTO rpt_settings (tenant_id, time_zone) VALUES ({q(TID)}, {q(D.TIME_ZONE)});")
+
+        self.skills = {k: r.uuid() for k in D.SKILLS}
+        for k, desc in D.SKILLS.items():
+            s.append(f"INSERT INTO acd_skills (id, tenant_id, name, description) VALUES ({q(self.skills[k])}, {q(TID)}, {q(k)}, {q(desc)});")
+        self.queues = {}
+        for key, name, disp, num, skills, sla, share, talk, patience, ai in D.QUEUES:
+            qid = r.uuid()
+            self.queues[key] = dict(id=qid, name=name, display=disp, number=num, sla=sla, share=share, talk=talk,
+                                    patience=patience, members=[])
+            chans = "{voice,chat,whatsapp,email}" if key in ("support", "orders", "arabic", "billing") else "{voice}"
+            s.append(f"INSERT INTO acd_queues (id, tenant_id, name, display_name, number, sla_seconds, ring_timeout_seconds, "
+                     f"wrap_up_seconds, channels, strategy) VALUES ({q(qid)}, {q(TID)}, {q(name)}, {q(disp)}, {q(num)}, {sla}, 20, 30, "
+                     f"'{chans}', {q('most_skilled' if key == 'vip' else 'longest_idle')});")
+            for sk in skills:
+                s.append(f"INSERT INTO acd_queue_skills (tenant_id, queue_id, skill_id) VALUES ({q(TID)}, {q(qid)}, {q(self.skills[sk])});")
+
+        people = []  # (name, ext, roles, langs, agent tuple or None)
+        for i, (name, langs, shift, queues) in enumerate(D.AGENTS):
+            people.append((name, str(2001 + i), ["agent"], langs, (shift, queues)))
+        for i, (name, langs) in enumerate(D.SUPERVISORS):
+            people.append((name, str(2101 + i), ["supervisor", "agent"], langs, None))
+        self.agents = []
+        sip_id = int(psql(self.env, "SELECT coalesce(max(id), 0) FROM sip_subscribers;")) + 1000
+        for name, ext, roles, langs, ag in people:
+            pw = kept.get(f"sip_{ext}") or password(16)
+            self.sip_pw[ext] = pw
+            ha1 = md5(f"{ext}:{D.SIP_DOMAIN}:{pw}")
+            ha1b = md5(f"{ext}@{D.SIP_DOMAIN}:{D.SIP_DOMAIN}:{pw}")
+            uid = r.uuid()
+            first, last = name.split(" ", 1)
+            s.append(f"INSERT INTO sip_subscribers (id, tenant_id, username, domain, ha1, ha1b, display_name, record_calls) OVERRIDING SYSTEM VALUE VALUES "
+                     f"({sip_id}, {q(TID)}, {q(ext)}, {q(D.SIP_DOMAIN)}, {q(ha1)}, {q(ha1b)}, {q(name)}, true);")
+            s.append(f"INSERT INTO web_users (id, tenant_id, email, display_name, password_hash, roles, sip_subscriber_id, first_name, "
+                     f"last_name, language, time_zone) VALUES ({q(uid)}, {q(TID)}, {q(email_of(name))}, {q(name)}, {q(pw_hash)}, "
+                     f"{q(roles)}, {sip_id}, {q(first)}, {q(last)}, 'en', {q(D.TIME_ZONE)});")
+            aid = r.uuid()
+            s.append(f"INSERT INTO acd_agents (id, tenant_id, sip_subscriber_id, user_id, display_name) VALUES "
+                     f"({q(aid)}, {q(TID)}, {sip_id}, {q(uid)}, {q(name)});")
+            agent_skills = {"english": 4 + (r.random() < 0.5)}
+            if "ar" in langs:
+                agent_skills["arabic"] = 5 if r.random() < 0.6 else 4
+            if ag:
+                shift, queues = ag
+                for qk in queues:
+                    if qk in ("sales", "billing", "vip"):
+                        agent_skills[qk] = r.randint(3, 5)
+                agent = dict(id=aid, user_id=uid, ext=ext, name=name, langs=langs, shift=shift, queues=queues,
+                             skill=r.uniform(0.85, 1.15), qa=r.gauss(86, 5), idx=len(self.agents))
+                self.agents.append(agent)
+                for qk in queues:
+                    self.queues[qk]["members"].append(agent)
+                    s.append(f"INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id) VALUES ({q(TID)}, {q(self.queues[qk]['id'])}, {q(aid)});")
+            else:
+                for qk in ("vip", "support"):
+                    s.append(f"INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id) VALUES ({q(TID)}, {q(self.queues[qk]['id'])}, {q(aid)});")
+            for sk, lvl in agent_skills.items():
+                s.append(f"INSERT INTO acd_agent_skills (tenant_id, agent_id, skill_id, level) VALUES ({q(TID)}, {q(aid)}, {q(self.skills[sk])}, {lvl});")
+            sip_id += 1
+        self.people = people
+        # The admin: no extension.
+        s.append(f"INSERT INTO web_users (id, tenant_id, email, display_name, password_hash, roles, language, time_zone) VALUES "
+                 f"({q(r.uuid())}, {q(TID)}, {q('admin@' + D.MAIL_DOMAIN)}, {q(D.ADMIN[0])}, {q(pw_hash)}, "
+                 f"ARRAY['tenant_admin','supervisor']::text[], 'en', {q(D.TIME_ZONE)});")
+
+    # -- knowledge base -----------------------------------------------------------------------------
+    def knowledge(self):
+        for lang, title, tags, body in D.KB:
+            self.sql.append(f"INSERT INTO insight_knowledge_articles (tenant_id, title, body, lang, tags) VALUES "
+                            f"({q(TID)}, {q(title)}, {q(body)}, {q(lang)}, {q(tags)});")
+
+    # -- customers and orders -----------------------------------------------------------------------
+    def customers(self, n=6000):
+        r = self.r
+        cust = Copy("chn_customers", ["id", "tenant_id", "display_name", "language", "created_at", "updated_at"])
+        ident = Copy("chn_customer_identities", ["tenant_id", "customer_id", "kind", "value", "created_at"])
+        self.custs = []
+        phones = set()
+        start = self.now - timedelta(days=self.days + 400)
+        for i in range(n):
+            ar = r.random() < 0.42
+            first = r.choice(D.FIRST_AR if ar else D.FIRST_EN)
+            last = r.choice(D.LAST_AR if ar else D.LAST_EN)
+            while True:
+                phone = f"+9715{r.choice('0245689')}555{r.randint(0, 9999):04d}"
+                if phone not in phones:
+                    phones.add(phone)
+                    break
+            cid = r.uuid()
+            created = start + timedelta(seconds=r.randint(0, 400 * 86400))
+            vip = r.random() < 0.06
+            c = dict(id=cid, name=f"{first} {last}", first=first, lang="ar" if ar else "en", phone=phone, vip=vip,
+                     email=f"{first.lower()}.{last.lower().replace(' ', '')}{i}@example.com", orders=[])
+            self.custs.append(c)
+            cust.add(cid, TID, c["name"], c["lang"], created, created)
+            ident.add(TID, cid, "phone", phone, created)
+            if r.random() < 0.55:
+                ident.add(TID, cid, "email", c["email"], created)
+        self.copies = [cust, ident]
+        # Orders for the mock order system.
+        orders = []
+        seq = 418200
+        for c in self.custs:
+            for _ in range(r.choices([0, 1, 2, 3, 4, 6], weights=[8, 30, 26, 18, 10, 8])[0]):
+                seq += r.randint(1, 3)
+                placed = self.now - timedelta(seconds=r.randint(3600, (self.days + 30) * 86400))
+                items = []
+                for _ in range(r.choices([1, 2, 3], weights=[70, 22, 8])[0]):
+                    sku, title, price = r.choice(D.PRODUCTS)
+                    items.append({"sku": sku, "name": title, "qty": 1, "price": price})
+                age_h = (self.now - placed).total_seconds() / 3600
+                if age_h < 24:
+                    status = r.choice(["processing", "processing", "shipped"])
+                elif age_h < 72:
+                    status = r.choice(["shipped", "out_for_delivery", "delivered", "delivered"])
+                else:
+                    status = r.weighted([s for s, _ in D.ORDER_STATUSES], [w for _, w in D.ORDER_STATUSES])
+                    if status in ("processing", "shipped", "out_for_delivery"):
+                        status = "delivered"
+                eta = placed + timedelta(days=r.randint(1, 4))
+                o = {"id": f"NW-{seq}", "customer_id": c["id"], "customer": c["name"], "phone": c["phone"],
+                     "placed_at": placed.isoformat(timespec="seconds"), "status": status, "items": items,
+                     "total": sum(it["price"] * it["qty"] for it in items), "currency": D.CURRENCY,
+                     "city": r.choice(D.CITIES), "delivery_eta": eta.date().isoformat(),
+                     "payment": r.choice(["card", "card", "card", "apple_pay", "installments", "cash_on_delivery"])}
+                orders.append(o)
+                c["orders"].append(o["id"])
+        self.orders = orders
+
+    # -- six months of history ----------------------------------------------------------------------
+    def history(self):
+        r = self.r
+        C = {}
+        C["cdrs"] = Copy("cdrs", ["tenant_id", "call_uuid", "sip_call_id", "caller_id_number", "destination_number", "context",
+                                  "start_stamp", "answer_stamp", "end_stamp", "duration", "billsec", "hangup_cause", "read_codec",
+                                  "write_codec", "direction", "sip_code", "pdd_ms", "mos", "jitter_ms", "loss_pct", "call_class",
+                                  "recording_path", "inserted_at"])
+        C["calls"] = Copy("rpt_calls", ["tenant_id", "call_id", "sip_call_id", "direction", "caller_id_number", "caller_id_name",
+                                        "destination_number", "extensions", "answered_by_extension", "contact_id", "queue_id",
+                                        "started_at", "answered_at", "ended_at", "duration_sec", "billsec", "hangup_cause", "recording"])
+        C["legs"] = Copy("rpt_queue_legs", ["tenant_id", "contact_id", "call_id", "queue_id", "channel", "leg_started_at",
+                                            "contact_enqueued_at", "priority", "language", "intent", "answered_at", "agent_id",
+                                            "extension", "wait_seconds", "within_sla", "ended_at", "outcome", "short_abandon",
+                                            "talk_seconds", "updated_at"])
+        C["offers"] = Copy("rpt_offers", ["tenant_id", "contact_id", "attempt", "queue_id", "call_id", "agent_id", "extension",
+                                          "offered_at", "result", "cause", "wait_seconds"])
+        C["states"] = Copy("rpt_agent_states", ["tenant_id", "agent_id", "extension", "display_name", "state", "reason",
+                                                "started_at", "ended_at", "contact_id", "queue_id"])
+        C["ai"] = Copy("rpt_ai_sessions", ["tenant_id", "session_id", "call_id", "channel", "agent_name", "language", "intent",
+                                           "started_at", "ended_at", "duration_sec", "turns", "outcome", "handoff_reason",
+                                           "handoff_queue", "contact_id", "agent_id", "languages_used", "tools_called", "barge_ins",
+                                           "ai_profile"])
+        C["qa"] = Copy("rpt_qa_evaluations", ["tenant_id", "evaluation_id", "call_id", "contact_id", "agent_id", "extension",
+                                              "queue_id", "scorecard_id", "scorecard_name", "scorecard_version", "score_pct",
+                                              "passed", "auto_fail", "evaluator", "status", "evaluated_at", "sections",
+                                              "customer_sentiment"])
+        C["iconv"] = Copy("insight_conversations", ["id", "tenant_id", "call_id", "channel", "status", "agent_extension",
+                                                     "agent_id", "queue_id", "contact_id", "direction", "language", "source",
+                                                     "started_at", "ended_at", "customer_sentiment", "post_call_status",
+                                                     "created_at", "updated_at"])
+        C["isum"] = Copy("insight_summaries", ["conversation_id", "tenant_id", "summary", "disposition", "fields", "method",
+                                               "model", "status", "generated_text", "created_at", "updated_at"])
+        C["iins"] = Copy("insight_call_insights", ["tenant_id", "conversation_id", "customer_talk_ms", "agent_talk_ms",
+                                                    "silence_ms", "overtalk_ms", "longest_silence_ms", "longest_agent_monologue_ms",
+                                                    "agent_talk_ratio", "interruptions", "reason", "topics", "action_items",
+                                                    "tracker_hits", "method", "model", "computed_at"])
+        self.C = C
+        self.pending_logout: dict[str, list] = {}
+        self.stats = {"calls": 0, "answered": 0, "abandoned": 0, "ai": 0, "contained": 0, "sla_in": 0, "legs": 0}
+
+        hour_w = [0.25, 0.12, 0.08, 0.06, 0.06, 0.12, 0.35, 0.9, 3.0, 6.0, 8.0, 8.5, 7.0, 6.5, 7.0, 7.5, 7.0, 6.0, 5.0,
+                  4.5, 3.5, 2.5, 1.0, 0.5]
+        dow = [1.12, 1.0, 0.98, 1.0, 0.86, 0.66, 0.8]  # Mon..Sun
+        today = self.now.astimezone(LOCAL).date()
+        first = today - timedelta(days=self.days - 1)
+        insight_from = self.now - timedelta(days=30)
+        for d in range(self.days):
+            day = first + timedelta(days=d)
+            frac = d / max(1, self.days - 1)
+            day0 = datetime(day.year, day.month, day.day, tzinfo=LOCAL)
+            vol = 1250 * dow[day.weekday()] * (0.9 + 0.2 * frac) * r.uniform(0.92, 1.08)
+            if self.days - d <= 21 and self.days - d > 14:
+                vol *= 1.22  # winter sale week
+            n = int(vol)
+            secs = sorted(self._arrival_second(hour_w) for _ in range(n))
+            self._day(day0, d, frac, secs, insight_from)
+        for rows in self.pending_logout.values():
+            C["states"].add(*rows)
+        self.copies += list(C.values())
+
+    @staticmethod
+    def _arrival_second(hour_w) -> int:
+        h = random.choices(range(24), weights=hour_w)[0]
+        return h * 3600 + random.randint(0, 3599)
+
+    def _shift_plan(self, day0: datetime, dnum: int):
+        """Who works today, from when to when, and their breaks."""
+        r = self.r
+        plan = {}
+        for a in self.agents:
+            off = {(a["idx"] + k) % 7 for k in (0, 1)}  # two days off a week, rotating across agents
+            if day0.weekday() in off or r.random() < 0.03:
+                continue
+            start = day0 + {"am": timedelta(hours=8), "mid": timedelta(hours=9), "pm": timedelta(hours=13, minutes=30)}[a["shift"]]
+            start += timedelta(seconds=r.randint(-300, 420))
+            end = start + timedelta(hours=8, minutes=30) + timedelta(seconds=r.randint(-300, 600))
+            lunch = start + timedelta(hours=r.uniform(2.8, 5.4))  # staggered, so the floor never empties at noon
+            brk1 = start + timedelta(hours=r.uniform(1.2, 2.4))
+            brk2 = start + timedelta(hours=r.uniform(6.0, 7.4))
+            breaks = [[brk1, brk1 + timedelta(minutes=r.randint(10, 16)), "Break"],
+                      [lunch, lunch + timedelta(minutes=r.randint(30, 45)), "Lunch"],
+                      [brk2, brk2 + timedelta(minutes=r.randint(10, 16)), "Break"]]
+            if r.random() < 0.15:
+                t = start + timedelta(hours=r.uniform(1, 7))
+                breaks.append([t, t + timedelta(minutes=r.randint(20, 50)), "Training"])
+                breaks.sort(key=lambda b: b[0])
+            plan[a["id"]] = dict(agent=a, start=start, end=end, breaks=breaks, free=start, calls=[])
+        return plan
+
+    def _available_from(self, p, t: datetime) -> datetime:
+        s = max(p["free"], t)
+        for b in p["breaks"]:
+            if b[0] <= s < b[1]:
+                s = b[1]
+        return s
+
+    def _day(self, day0: datetime, dnum: int, frac: float, secs: list[int], insight_from: datetime):
+        r, C, st = self.r, self.C, self.stats
+        plan = self._shift_plan(day0, dnum)
+        ai_share = 0.24 + 0.18 * frac
+        human_shares = {k: v["share"] for k, v in self.queues.items() if k != "arabic"}
+        for s in secs:
+            t = day0 + timedelta(seconds=s)
+            if t > self.now:
+                break
+            cust = r.choice(self.custs)
+            lang = cust["lang"] if r.random() < 0.9 else ("en" if cust["lang"] == "ar" else "ar")
+            call_id = r.uuid()
+            st["calls"] += 1
+            open_hours = 8 <= t.astimezone(LOCAL).hour < 22
+            ai = None
+            if r.random() < ai_share or not open_hours:
+                ai = r.weighted(D.AI_AGENTS[:3], [60, 25, 15])
+            queue_key = None
+            ai_end = t
+            contact_id = None
+            if ai:
+                st["ai"] += 1
+                contain = ai["contain_start"] + (ai["contain_end"] - ai["contain_start"]) * frac
+                if not open_hours:
+                    contain = min(0.9, contain + 0.15)
+                intent = r.choice(ai["topics"])
+                roll = r.random()
+                outcome = "contained" if roll < contain else ("abandoned" if roll < contain + 0.04 or not open_hours else "handoff")
+                dur = r.lognorm(105 if outcome == "contained" else 55, 0.45)
+                ai_end = t + timedelta(seconds=dur + 1)
+                reason = None
+                if outcome == "handoff":
+                    queue_key = "arabic" if lang == "ar" and r.random() < 0.6 else ai["queue"]
+                    reason = r.weighted(["caller_request", "policy", "low_confidence", "tool_denied", "error"], [45, 25, 20, 5, 5])
+                    contact_id = r.uuid()
+                else:
+                    st["contained"] += outcome == "contained"
+                C["ai"].add(TID, r.uuid(), call_id, "voice", ai["name"], lang, intent, t + timedelta(seconds=1), ai_end,
+                            round(dur, 1), max(2, int(dur / 14)), outcome, reason,
+                            self.queues[queue_key]["name"] if queue_key else None, contact_id, ai["id"], [lang],
+                            r.choice([0, 1, 1, 2, 2, 3]), r.choice([0, 0, 0, 1]), "appliance")
+            else:
+                if lang == "ar" and r.random() < 0.7:
+                    queue_key = "arabic"
+                else:
+                    queue_key = "vip" if cust["vip"] and r.random() < 0.5 else r.weighted(list(human_shares), list(human_shares.values()))
+                contact_id = r.uuid()
+                intent = None
+            answered_by = agent = None
+            end = ai_end
+            qrow = None
+            if queue_key:
+                qd = self.queues[queue_key]
+                intent = intent if ai else r.choice(D.TOPICS[queue_key])
+                enq = ai_end if ai else t + timedelta(seconds=r.uniform(6, 14))  # after the greeting
+                best, best_at = None, None
+                for a in qd["members"]:
+                    p = plan.get(a["id"])
+                    if not p or (lang == "ar" and "ar" not in a["langs"]):
+                        continue
+                    if not (p["start"] <= enq < p["end"]) and not (p["start"] <= enq + timedelta(minutes=3) < p["end"]):
+                        continue
+                    at = self._available_from(p, enq)
+                    if at >= p["end"]:
+                        continue
+                    if best_at is None or at < best_at or (at == best_at and p["free"] < best["free"]):
+                        best, best_at = p, at
+                patience = r.lognorm(qd["patience"] * 2, 0.7)  # few callers give up in the first minute
+                ring = r.uniform(3, 9)
+                st["legs"] += 1
+                if best is None or (best_at - enq).total_seconds() + ring > patience:
+                    wait = min(patience, 900)
+                    end = enq + timedelta(seconds=wait)
+                    st["abandoned"] += 1
+                    qrow = dict(answered=None, agent=None, wait=wait, outcome="abandoned", talk=None, end=end)
+                    C["offers"].add(TID, contact_id, 1, qd["id"], call_id, None, None, enq, "cancelled", "call_gone", round(wait, 1)) if best else None
+                else:
+                    p, a = best, best["agent"]
+                    offered = best_at
+                    attempt = 1
+                    if r.random() < 0.03:  # first agent did not pick up; offer goes to the same agent again after the ring timeout
+                        C["offers"].add(TID, contact_id, 1, qd["id"], call_id, a["id"], a["ext"], offered, "failed", "no_answer",
+                                        round((offered - enq).total_seconds(), 1))
+                        attempt = 2
+                        offered += timedelta(seconds=20)
+                    answered = offered + timedelta(seconds=ring)
+                    talk = r.lognorm(qd["talk"] * a["skill"], 0.5)
+                    talk = min(max(talk, 25), 3600)
+                    end = answered + timedelta(seconds=talk)
+                    wrap = r.uniform(12, 70)
+                    free = end + timedelta(seconds=wrap)
+                    p["free"] = free
+                    for b in p["breaks"]:  # a call that runs into a break pushes the break back
+                        if b[0] < free and b[1] > offered and b[0] >= offered:
+                            ln = b[1] - b[0]
+                            b[0], b[1] = free, free + ln
+                    p["calls"].append((offered, answered, end, free, contact_id, qd["id"]))
+                    wait = (answered - enq).total_seconds()
+                    C["offers"].add(TID, contact_id, attempt, qd["id"], call_id, a["id"], a["ext"], offered, "answered", None, round(wait, 1))
+                    answered_by, agent = a["ext"], a
+                    st["answered"] += 1
+                    st["sla_in"] += wait <= qd["sla"]
+                    qrow = dict(answered=answered, agent=a, wait=wait, outcome="completed", talk=talk, end=end)
+                C["legs"].add(TID, contact_id, call_id, qd["id"], "voice", enq, enq, 5 if queue_key == "vip" else 0, lang, intent,
+                              qrow["answered"], qrow["agent"]["id"] if qrow["agent"] else None,
+                              qrow["agent"]["ext"] if qrow["agent"] else None, round(qrow["wait"], 1),
+                              qrow["outcome"] == "completed" and qrow["wait"] <= qd["sla"], qrow["end"], qrow["outcome"],
+                              qrow["outcome"] == "abandoned" and qrow["wait"] < 5,
+                              round(qrow["talk"], 1) if qrow["talk"] else None, qrow["end"])
+            # The call itself (the phone system answers at once: AI agent, greeting or queue music).
+            ans = t + timedelta(seconds=1)
+            dur = int((end - t).total_seconds())
+            recorded = agent is not None
+            C["cdrs"].add(TID, call_id, r.uuid() + "@carrier", cust["phone"], D.MAIN_NUMBER, "public", t, ans, end, dur,
+                          max(0, dur - 1), "NORMAL_CLEARING", "PCMA", "PCMA", "inbound", 200, r.randint(80, 900),
+                          round(r.uniform(4.0, 4.45), 2), round(r.uniform(2, 18), 2), round(r.uniform(0, 0.6), 2), None,
+                          f"/recordings/{TID}/{call_id}.wav" if recorded else None, end)
+            C["calls"].add(TID, call_id, None, "inbound", cust["phone"], cust["name"], D.MAIN_NUMBER,
+                           [agent["ext"]] if agent else [], answered_by, contact_id,
+                           self.queues[queue_key]["id"] if queue_key else None, t, ans, end, dur, max(0, dur - 1),
+                           "NORMAL_CLEARING", recorded)
+            if agent:
+                self._after_call(call_id, contact_id, agent, queue_key, lang, intent, qrow, insight_from)
+        self._rayan(day0, frac)
+        self._states(plan)
+
+    def _after_call(self, call_id, contact_id, a, queue_key, lang, intent, qrow, insight_from):
+        r, C = self.r, self.C
+        qd = self.queues[queue_key]
+        sent = max(-1.0, min(1.0, r.gauss(0.25 if qrow["wait"] < qd["sla"] else -0.05, 0.35)))
+        label = "positive" if sent > 0.2 else ("negative" if sent < -0.2 else "neutral")
+        if r.random() < 0.07:
+            score = max(35.0, min(100.0, r.gauss(a["qa"] + (4 if label == "positive" else -5 if label == "negative" else 0), 6)))
+            auto_fail = r.random() < 0.01
+            if auto_fail:
+                score = min(score, 45.0)
+            human = r.random() < 0.15
+            sections = [{"name": n, "score_pct": round(max(0, min(100, r.gauss(score, 7))), 1)}
+                        for n in ("Greeting and verification", "Understanding the need", "Resolution", "Empathy and tone", "Closing")]
+            C["qa"].add(TID, r.uuid(), call_id, contact_id, a["id"], a["ext"], qd["id"], "northwind-standard",
+                        "Northwind service standard", "3", round(score, 1), score >= 80 and not auto_fail, auto_fail,
+                        "human" if human else "ai", "reviewed" if human else "auto",
+                        qrow["end"] + timedelta(minutes=r.randint(2, 600)), json.dumps(sections), label)
+        if qrow["end"] < insight_from:
+            return
+        cid = r.uuid()
+        talk_ms = int(qrow["talk"] * 1000)
+        agent_ratio = max(0.2, min(0.8, r.gauss(0.46, 0.08)))
+        silence = int(talk_ms * r.uniform(0.05, 0.14))
+        speech = talk_ms - silence
+        C["iconv"].add(cid, TID, call_id, "voice", "ended", a["ext"], a["id"], qd["id"], contact_id, "inbound", lang, "live",
+                       qrow["answered"], qrow["end"], round(sent, 2), "done", qrow["answered"], qrow["end"])
+        summary = D.SUMMARY.get(intent, "Customer call handled and resolved.")
+        C["isum"].add(cid, TID, summary, "resolved" if r.random() < 0.86 else "follow_up", {"topic": intent, "language": lang},
+                      "model", "demo-model", "confirmed" if r.random() < 0.7 else "draft", summary,
+                      qrow["end"] + timedelta(seconds=40), qrow["end"] + timedelta(seconds=40))
+        C["iins"].add(TID, cid, int(speech * (1 - agent_ratio)), int(speech * agent_ratio), silence, int(talk_ms * r.uniform(0.01, 0.04)),
+                      int(r.uniform(3, 18) * 1000), int(r.uniform(15, 70) * 1000), round(agent_ratio, 3), r.randint(0, 6),
+                      intent, [intent.lower()], "[]", "[]", "model", "demo-model", qrow["end"] + timedelta(seconds=45))
+
+    def _rayan(self, day0: datetime, frac: float):
+        """Rayan's outbound payment reminders, weekdays 10:00-18:00."""
+        r, C = self.r, self.C
+        if day0.weekday() >= 5:
+            return
+        ray = D.AI_AGENTS[3]
+        for _ in range(int(r.uniform(90, 140) * (0.8 + 0.4 * frac))):
+            t = day0 + timedelta(hours=10, seconds=r.randint(0, 8 * 3600))
+            if t > self.now:
+                continue
+            cust = r.choice(self.custs)
+            call_id = r.uuid()
+            reached = r.random() < 0.68
+            dur = r.lognorm(75, 0.4) if reached else r.uniform(18, 30)
+            end = t + timedelta(seconds=dur)
+            ans = t + timedelta(seconds=r.uniform(4, 15)) if reached else None
+            C["cdrs"].add(TID, call_id, r.uuid() + "@zc", D.MAIN_NUMBER, cust["phone"], "outbound", t, ans, end, int(dur),
+                          int((end - ans).total_seconds()) if ans else 0, "NORMAL_CLEARING" if reached else "NO_ANSWER", "PCMA", "PCMA",
+                          "outbound", 200 if reached else 480, r.randint(900, 3000), round(r.uniform(4.0, 4.4), 2),
+                          round(r.uniform(2, 15), 2), round(r.uniform(0, 0.5), 2), "mobile", None, end)
+            C["calls"].add(TID, call_id, None, "outbound", D.MAIN_NUMBER, D.NAME, cust["phone"], [], None, None, None, t, ans, end,
+                           int(dur), int((end - ans).total_seconds()) if ans else 0, "NORMAL_CLEARING" if reached else "NO_ANSWER", False)
+            if reached:
+                contain = ray["contain_start"] + (ray["contain_end"] - ray["contain_start"]) * frac
+                outcome = "contained" if r.random() < contain else "handoff"
+                C["ai"].add(TID, r.uuid(), call_id, "voice", ray["name"], cust["lang"], "Payment reminder", ans, end,
+                            round((end - ans).total_seconds(), 1), r.randint(3, 9), outcome,
+                            "caller_request" if outcome == "handoff" else None,
+                            self.queues["billing"]["name"] if outcome == "handoff" else None, None, ray["id"], [cust["lang"]],
+                            1, 0, "appliance")
+
+    def _states(self, plan):
+        C = self.C
+        for aid, p in plan.items():
+            a = p["agent"]
+            last = [None]
+
+            def add(state, s, e, reason=None, contact=None, qid=None):
+                # one row per (agent, start): skip empty segments and anything that would not move time forward
+                if (e is not None and e <= s) or (last[0] is not None and s <= last[0]):
+                    return
+                last[0] = s
+                C["states"].add(TID, aid, a["ext"], a["name"], state, reason, s, e, contact, qid)
+
+            prev = self.pending_logout.pop(aid, None)
+            if prev:
+                prev[7] = p["start"]
+                C["states"].add(*prev)
+            items = [("call", c[0], c) for c in p["calls"]] + [("break", b[0], b) for b in p["breaks"] if b[0] < p["end"]]
+            items.sort(key=lambda x: x[1])
+            cur = p["start"]
+            for kind, start, it in items:
+                if start > self.now:
+                    break
+                if start < cur:  # a break overlapped by a late call: start it after the call
+                    if kind == "break":
+                        ln = it[1] - it[0]
+                        start, it = cur, (cur, cur + ln, it[2])
+                    else:
+                        start = cur
+                if start > cur:
+                    add("available", cur, start)
+                if kind == "call":
+                    offered, answered, end, free, contact, qid = it
+                    add("reserved", start, answered, None, contact, qid)
+                    add("on_call", answered, min(end, self.now) if end > self.now else end, None, contact, qid)
+                    if end < self.now:
+                        add("wrap_up", end, min(free, self.now), None, contact, qid)
+                    cur = free
+                else:
+                    add("away", start, min(it[1], self.now), it[2])
+                    cur = it[1]
+                if cur > self.now:
+                    break
+            end = max(p["end"], cur)
+            if cur < self.now:
+                if end > self.now:
+                    # still on shift now: the live simulator takes over from here
+                    add("available", cur, None)
+                    continue
+                if end > cur:
+                    add("available", cur, end)
+                self.pending_logout[aid] = [TID, aid, a["ext"], a["name"], "logged_out", None, end, None, None, None]
+
+    # -- chat, WhatsApp, e-mail ---------------------------------------------------------------------
+    def digital(self, per_day=210):
+        r = self.r
+        acc = {}
+        for kind, name, enabled in (("whatsapp", "Northwind WhatsApp", True), ("chat", "Website chat", True),
+                                    ("email", "support@northwind.demo (demo, not connected)", False)):
+            acc[kind] = r.uuid()
+            self.sql.append(f"INSERT INTO chn_accounts (id, tenant_id, kind, name, public_key, enabled, config, status) VALUES "
+                            f"({q(acc[kind])}, {q(TID)}, {q(kind)}, {q(name)}, {q('nwdemo_' + secrets.token_hex(12))}, "
+                            f"{q(enabled)}, '{{\"demo\": true}}', 'unchecked');")
+        conv = Copy("chn_conversations", ["id", "tenant_id", "account_id", "channel", "customer_id", "status", "subject", "language",
+                                          "priority", "queue_name", "queue_id", "contact_id", "agent_id", "user_id", "last_agent_id",
+                                          "last_customer_message_at", "last_message_at", "first_response_at", "assigned_at",
+                                          "closed_at", "close_reason", "disposition", "bot_turns", "created_at", "updated_at"])
+        msg = Copy("chn_messages", ["id", "tenant_id", "conversation_id", "account_id", "direction", "author", "agent_user_id",
+                                    "agent_id", "text", "status", "created_at", "sent_at", "updated_at"])
+        ai = self.C["ai"]
+        today = self.now.astimezone(LOCAL).date()
+        first = today - timedelta(days=self.days - 1)
+        for d in range(self.days):
+            day = first + timedelta(days=d)
+            day0 = datetime(day.year, day.month, day.day, tzinfo=LOCAL)
+            frac = d / max(1, self.days - 1)
+            for _ in range(int(per_day * (0.85 + 0.3 * frac) * r.uniform(0.9, 1.1))):
+                t = day0 + timedelta(seconds=self._arrival_second([0.3] * 7 + [2, 4, 6, 7, 7, 6, 6, 6, 6, 6, 6, 6, 5, 5, 4, 3, 2]))
+                if t > self.now:
+                    continue
+                channel = r.weighted(["whatsapp", "chat", "email"], [62, 28, 10])
+                cust = r.choice(self.custs)
+                lang = cust["lang"]
+                qkey = r.weighted(["orders", "support", "billing", "sales", "vip"], [35, 30, 18, 12, 5])
+                if lang == "ar" and r.random() < 0.5:
+                    qkey = "arabic"
+                topic = r.choice(D.THREAD_FOR_QUEUE[qkey])
+                lines = D.THREADS[topic]
+                order = r.choice(cust["orders"]) if cust["orders"] else "NW-" + str(r.randint(410000, 430000))
+                bot_ok = channel != "email" and any(a == "bot" for a, _, _ in lines)
+                age = (self.now - t).total_seconds()
+                cid, contact = r.uuid(), r.uuid()
+                members = [a for a in self.queues[qkey]["members"] if lang == "en" or "ar" in a["langs"]] or self.agents
+                agent = None if bot_ok else r.choice(members)
+                status, close_reason = "closed", ("bot_resolved" if bot_ok else r.choice(["closed_by_agent"] * 4 + ["closed_by_customer"]))
+                if age < 3 * 3600 and not bot_ok and r.random() < 0.5:
+                    status, close_reason = r.choice(["assigned", "assigned", "queued"]), None
+                if status == "queued":
+                    agent = None
+                gap = 3600 * r.uniform(0.5, 6) if channel == "email" else r.uniform(20, 240)
+                ts = t
+                first_resp = None
+                for author, en, ar in lines:
+                    if author == "agent" and agent is None and status == "queued":
+                        break
+                    if author == "bot" and not bot_ok:
+                        continue
+                    text = (ar if lang == "ar" else en).format(o=order, n=cust["first"])
+                    out = author != "customer"
+                    if out and first_resp is None:
+                        first_resp = ts
+                    if ts > self.now:
+                        break
+                    msg.add(r.uuid(), TID, cid, acc[channel], "out" if out else "in", author,
+                            agent["user_id"] if author == "agent" else None, agent["id"] if author == "agent" else None,
+                            text, "read" if out else "received", ts, ts if out else None, ts)
+                    last = ts
+                    ts += timedelta(seconds=gap if out else r.uniform(15, 200))
+                closed = last + timedelta(minutes=r.randint(2, 30)) if status == "closed" else None
+                if closed and closed > self.now:
+                    closed = None
+                    status = "assigned" if agent else "queued"
+                    close_reason = None
+                qd = self.queues[qkey]
+                conv.add(cid, TID, acc[channel], channel, cust["id"], status,
+                         f"{topic} ({order})" if channel == "email" else None, lang, 5 if qkey == "vip" else 0,
+                         None if bot_ok else qd["name"], None if bot_ok else qd["id"], None if bot_ok else contact,
+                         agent["id"] if agent and status != "closed" else None, agent["user_id"] if agent and status != "closed" else None,
+                         agent["id"] if agent else None, t, last, first_resp, (first_resp if agent else None), closed, close_reason,
+                         ("resolved" if status == "closed" else None), sum(1 for a, _, _ in lines if a == "bot") if bot_ok else 0, t, last)
+                if bot_ok:
+                    ai.add(TID, r.uuid(), None, channel, "Noor", lang, topic, t, last, round((last - t).total_seconds(), 1),
+                           len(lines), "contained", None, None, None, "noor", [lang], 1, 0, "appliance")
+        self.copies += [conv, msg]
+
+    # -- writing -------------------------------------------------------------------------------------
+    def run(self):
+        t0 = time.time()
+        self.org()
+        self.knowledge()
+        self.customers()
+        self.history()
+        self.digital()
+        gen = time.time() - t0
+        script = io.StringIO()
+        script.write("BEGIN;\n")
+        script.write(WIPE_SQL)
+        script.write("\n".join(self.sql) + "\n")
+        for c in self.copies:
+            script.write(c.sql())
+        script.write("ANALYZE cdrs; ANALYZE rpt_calls; ANALYZE rpt_queue_legs; ANALYZE rpt_agent_states;\nCOMMIT;\n")
+        body = script.getvalue()
+        t1 = time.time()
+        r = subprocess.run(psql_cmd_any(self.env), input=body, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit(f"loading the demo company failed: {r.stderr.strip()[:2000]}")
+        load = time.time() - t1
+        self.write_files()
+        s = self.stats
+        ans = max(1, s["answered"])
+        print(f"northwind: seeded in {gen + load:.0f} s (generate {gen:.0f} s, load {load:.0f} s, {len(body) / 1e6:.0f} MB)")
+        print(f"northwind: {len(self.agents)} agents, {len(self.custs)} customers, {len(self.orders)} orders, "
+              f"{s['calls']} inbound calls over {self.days} days; AI first {100 * s['ai'] / max(1, s['calls']):.0f}%, "
+              f"contained {100 * s['contained'] / max(1, s['ai']):.0f}% of those; queue legs {s['legs']}, answered {s['answered']}, "
+              f"abandoned {100 * s['abandoned'] / max(1, s['legs']):.1f}%, in service level {100 * s['sla_in'] / ans:.1f}%")
+        counts = ", ".join(f"{c.table} {c.n}" for c in self.copies)
+        print(f"northwind: rows: {counts}")
+
+    def write_files(self):
+        LOGINS.parent.mkdir(parents=True, exist_ok=True)
+        old = os.umask(0o077)
+        try:
+            lines = ["# Northwind Demo sign-ins (made-up people). Same web password for everyone; kept across resets.",
+                     "# Web console: https://<appliance>:9443 - sign in with the e-mail below.",
+                     f"web_password\t{self.demo_password}",
+                     f"admin\tadmin@{D.MAIL_DOMAIN}"]
+            for name, ext, roles, langs, _ in self.people:
+                lines.append(f"user_{ext}\t{email_of(name)}\t{'+'.join(roles)}\t{name}")
+            for ext, pw in self.sip_pw.items():
+                lines.append(f"sip_{ext}\t{pw}")
+            LOGINS.write_text("\n".join(lines) + "\n")
+            LOGINS.chmod(0o600)
+        finally:
+            os.umask(old)
+        OUT.mkdir(exist_ok=True)
+        custs = [{"id": c["id"], "name": c["name"], "phone": c["phone"], "email": c["email"], "language": c["lang"],
+                  "tier": "plus" if c["vip"] else "standard", "orders": c["orders"]} for c in self.custs]
+        (OUT / "orders.json").write_text(json.dumps({"company": D.NAME, "generated_at": self.now.isoformat(timespec="seconds"),
+                                                     "customers": custs, "orders": self.orders}, ensure_ascii=False))
+
+
+# ------------------------------------------------------------------------------- mock order system
+
+
+def connect_orders():
+    """Webhook connection from integrations to the mock order system: caller lookup (crm_lookup_contact,
+    screen pops) and tickets (AI agents' create_ticket). Best effort: skipped with a note when the
+    integrations service or the dev token tool is not there."""
+    import urllib.error
+    import urllib.request
+    devtoken = COMPOSE_DIR / "secrets" / "acd-dev-keys" / "devtoken"
+    base = f"http://127.0.0.1:8095/api/v1/tenants/{TID}/integrations"
+    if not devtoken.exists():
+        print("northwind: no dev token tool (run make up first); order system not connected")
+        return
+    tok = subprocess.run([str(devtoken), "-keys", str(devtoken.parent), "-tid", TID, "-sub", "service:northwind-seed",
+                          "-roles", "tenant_admin", "-aud", "integrations"], capture_output=True, text=True).stdout.strip()
+
+    def call(method, path, body=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body else None,
+                                     headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json",
+                                              "X-Requested-With": "zenconnect"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read() or b"{}")
+
+    name = "Northwind order system (demo)"
+    try:
+        for c in call("GET", "/connections?limit=200").get("items", []):
+            if c.get("name") == name:
+                call("DELETE", f"/connections/{c['id']}")
+        o = "http://demo-orders:8080"
+        made = call("POST", "/connections", {
+            "connector": "webhook", "name": name,
+            "config": {"url": f"{o}/events", "live_events": False, "log_calls": False,
+                       "lookup_url": f"{o}/lookup", "ticket_url": f"{o}/tickets"},
+            "secrets": {"signing_secret": "whsec_" + secrets.token_urlsafe(32)}})
+        print(f"northwind: order system connected to integrations (connection {made.get('id')})")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        print(f"northwind: could not connect the order system to integrations ({e}); run `make demo` again once the stack is up")
+
+
+# ------------------------------------------------------------------------------------------------ main
+
+
+def status(env):
+    tables = ["web_users", "acd_agents", "acd_queues", "chn_customers", "chn_conversations", "chn_messages", "cdrs", "rpt_calls",
+              "rpt_queue_legs", "rpt_offers", "rpt_agent_states", "rpt_ai_sessions", "rpt_qa_evaluations",
+              "insight_conversations", "insight_knowledge_articles"]
+    sql = " UNION ALL ".join(f"SELECT '{t}', count(*) FROM {t} WHERE tenant_id = '{TID}'" for t in tables)
+    out = psql(env, f"SELECT name, demo FROM tenants WHERE id = '{TID}';")
+    if not out:
+        print("northwind: not seeded")
+        return
+    print(f"northwind: {out}")
+    print(psql(env, sql + ";"))
+    print("history from-to:", psql(env, f"SELECT min(start_stamp), max(start_stamp) FROM cdrs WHERE tenant_id = '{TID}';"))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", nargs="?", default="reset", choices=["reset", "remove", "status"])
+    ap.add_argument("--days", type=int, default=182, help="days of history (default 182, about six months)")
+    ap.add_argument("--seed", type=int, default=7, help="random seed (same seed, same company)")
+    ap.add_argument("--no-connect", action="store_true", help="skip connecting the mock order system to integrations")
+    a = ap.parse_args()
+    env = load_env()
+    if a.command == "status":
+        return status(env)
+    if a.command == "remove":
+        psql(env, "BEGIN;" + WIPE_SQL + "COMMIT;")
+        print("northwind: removed")
+        return
+    random.seed(a.seed)
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    t0 = time.time()
+    Seed(env, a.seed, a.days, now).run()
+    if not a.no_connect:
+        connect_orders()
+        # the order system reads orders.json at start; restart it when it runs
+        subprocess.run(compose("--profile", "demo", "restart", "demo-orders"), capture_output=True)
+    print(f"northwind: ready in {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

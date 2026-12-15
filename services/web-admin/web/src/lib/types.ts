@@ -2,7 +2,8 @@ export type Role = "platform_admin" | "tenant_admin" | "supervisor" | "agent" | 
 
 export interface Me {
   user: { id: string; tenant_id: string | null; email: string; display_name: string; roles: Role[]; sip_subscriber_id: string | null; extension: string | null };
-  tenants: Array<{ id: string; slug: string; name: string; sip_domain: string | null }>;
+  /** demo: a made-up demo company (tenants.demo, migration 066); the console labels its pages "Demo data". */
+  tenants: Array<{ id: string; slug: string; name: string; sip_domain: string | null; demo?: boolean }>;
   /**
    * appliance (default): one company per install; its pages have no company in the URL (/phone).
    * company_id is that company (the person's own for company accounts), null before setup.

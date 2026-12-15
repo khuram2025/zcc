@@ -24,7 +24,8 @@ const app = await buildApp({ cfg, db, sessions, issuer, bus, live });
 
 if (!cfg.valkeyUrl) app.log.warn("VALKEY_URL not set: sessions are in memory (dev only)");
 if (ephemeral) app.log.warn("JWT_PRIVATE_KEY_PEM not set: using an ephemeral signing key (dev only)");
-if (cfg.liveSimulator) app.log.warn("LIVE_SIMULATOR=1: wallboard and agent desktop use simulated calls");
+if (cfg.liveSimulator === "demo") app.log.info("LIVE_SIMULATOR=demo: demo companies get simulated calls on the wallboard and agent desktop");
+else if (cfg.liveSimulator) app.log.warn("LIVE_SIMULATOR=1: wallboard and agent desktop use simulated calls");
 
 if (cfg.nats) {
   // Owned by pbx-provisioner; created here only if missing. Never pbx.cmd.* (ADR 0003 §2, ADR 0004 §1).

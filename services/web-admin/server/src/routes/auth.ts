@@ -79,14 +79,18 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     return u.id as string;
   };
 
+  /** Migration 066: a made-up demo company (deploy/demo). Read through the tenant's own RLS view of its row. */
+  const isDemo = async (tid: string) =>
+    !!(await ctx.db.tenant(tid, (c) => c.query("SELECT demo FROM tenants WHERE id = $1", [tid]))).rows[0]?.demo;
+
   /** The signed-in user (with their own extension number) and the tenants they can open. */
   const whoAmI = async (p: Principal) => {
-    let tenants: Array<{ id: string; slug: string; name: string; sip_domain: string | null }>;
+    let tenants: Array<{ id: string; slug: string; name: string; sip_domain: string | null; demo?: boolean }>;
     const site = await ctx.site.company();
     if (isPlatformAdmin(p)) {
       if (ctx.site.appliance) {
         // The system admin of an appliance sees only its company (none before setup).
-        tenants = site ? [{ id: site.id, slug: site.slug, name: site.name, sip_domain: site.sip_domain }] : [];
+        tenants = site ? [{ id: site.id, slug: site.slug, name: site.name, sip_domain: site.sip_domain, demo: await isDemo(site.id) }] : [];
       } else {
         const r = await ctx.db.platform((c) =>
           c.query("SELECT id, slug, name, sip_domain FROM platform_list_tenants($1)", [p.id]),
@@ -94,7 +98,7 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
         tenants = r.rows;
       }
     } else {
-      const r = await ctx.db.tenant(p.tenant_id!, (c) => c.query("SELECT id, slug, name, sip_domain FROM tenants"));
+      const r = await ctx.db.tenant(p.tenant_id!, (c) => c.query("SELECT id, slug, name, sip_domain, demo FROM tenants"));
       tenants = r.rows;
     }
     let extension: string | null = null;

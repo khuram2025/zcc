@@ -11,7 +11,7 @@ P1M_CHECKS  ?=
 P1N_CHECKS  ?=
 P1O_CHECKS  ?=
 
-.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o ps logs env migrate provision
+.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o ps logs env migrate provision demo demo-reset demo-remove demo-status test-demo
 
 env:
 	bash $(COMPOSE_DIR)/gen-env.sh
@@ -87,3 +87,23 @@ ps:
 
 logs:
 	$(COMPOSE) logs --tail=100
+
+# Northwind Demo company (deploy/demo, build plan P0-04): made-up people, customers, orders and six
+# months of history, for sales demos. `make demo` (first time, or after an update) applies migrations,
+# seeds the company and starts its mock order system; `make demo-reset` puts it back to a clean state
+# (under 5 minutes); `make demo-remove` deletes it. Sign-ins: deploy/compose/secrets/northwind-logins.txt.
+demo: migrate demo-reset
+	$(COMPOSE) --profile demo up -d --wait --wait-timeout 120 demo-orders
+
+demo-reset:
+	python3 deploy/demo/northwind.py reset
+
+demo-remove:
+	python3 deploy/demo/northwind.py remove
+	$(COMPOSE) --profile demo rm -sf demo-orders
+
+demo-status:
+	python3 deploy/demo/northwind.py status
+
+test-demo:
+	bash tests/demo_test.sh

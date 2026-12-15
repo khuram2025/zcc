@@ -13,7 +13,8 @@ export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 const LIVE_DOMAINS = ["call", "queue", "agent", "insight", "ai"];
 
 export interface LiveOptions {
-  simulate: boolean;
+  /** true: simulate every company; "demo": only demo companies (tenants.demo); false: none. */
+  simulate: boolean | "demo";
   /** ACD base URL for the wallboard snapshot at start (ADR 0005 §9); null to skip. */
   acdUrl?: string | null;
   issuer?: TokenIssuer;
@@ -46,8 +47,12 @@ export class LiveHub {
     this.pruneTimer = setInterval(() => this.tenants.forEach((t) => t.prune()), 10_000);
   }
 
-  get simulated() {
-    return this.sim !== null;
+  /** Demo companies seen so far (LIVE_SIMULATOR=demo). */
+  private demo = new Map<string, boolean>();
+
+  /** Whether this company's live views run on simulated calls. */
+  simulatedFor(tid: string) {
+    return this.sim !== null && (this.opts.simulate === true || this.sim.has(tid));
   }
 
   private tenant(tid: string) {
@@ -71,10 +76,23 @@ export class LiveHub {
   async ensure(tid: string) {
     if (!this.sim) return this.seedFromAcd(tid);
     if (this.sim.has(tid)) return;
+    let demo = this.demo.get(tid);
+    if (demo === undefined) {
+      const t = await this.db.tenant(tid, (c) => c.query("SELECT demo FROM tenants WHERE id = $1", [tid]));
+      demo = !!t.rows[0]?.demo;
+      this.demo.set(tid, demo);
+    }
+    if (this.opts.simulate === "demo" && !demo) return this.seedFromAcd(tid);
+    // A demo company: all its people and its own queues; otherwise the first 14 extensions and generic queues.
+    const max = demo ? 60 : 14;
     const r = await this.db.tenant(tid, (c) =>
-      c.query("SELECT username AS ext, coalesce(display_name, 'Ext ' || username) AS name FROM sip_subscribers ORDER BY username LIMIT 14"),
+      c.query("SELECT username AS ext, coalesce(display_name, 'Ext ' || username) AS name FROM sip_subscribers ORDER BY username LIMIT $1", [max]),
     );
-    this.sim.start(tid, r.rows);
+    const queues = demo
+      ? (await this.db.tenant(tid, (c) => c.query("SELECT display_name FROM acd_queues WHERE enabled AND 'voice' = ANY (channels) ORDER BY number"))).rows.map((x) => x.display_name as string)
+      : [];
+    // A demo company runs a little below the dev load, so its wallboard shows a well-staffed floor.
+    this.sim.start(tid, r.rows, { queues, maxAgents: max, load: demo ? 0.85 : 1 });
   }
 
   private async seedFromAcd(tid: string) {
@@ -98,7 +116,7 @@ export class LiveHub {
 
   async snapshot(tid: string) {
     await this.ensure(tid);
-    return { simulated: this.simulated, ...this.tenant(tid).snapshot() };
+    return { simulated: this.simulatedFor(tid), ...this.tenant(tid).snapshot() };
   }
 
   callDetail(tid: string, uuid: string) {
@@ -117,7 +135,7 @@ export class LiveHub {
   }
 
   async control(tid: string, ext: string, name: string, actorId: string, action: ControlAction, arg: Record<string, string | undefined>): Promise<boolean> {
-    if (this.sim) return this.sim.control(tid, ext, name, action, arg);
+    if (this.simulatedFor(tid)) return this.sim!.control(tid, ext, name, action, arg);
     // Real PBX: publish a command (ADR 0004 "Agent desktop commands"); pbx-control executes it.
     const data = { agent_extension: ext, actor_user_id: actorId, ...arg, ...(arg.call_uuid ? { call_id: arg.call_uuid } : {}) };
     const ev = makeEvent({ tenantId: tid, domain: "pbx", event: `cmd.${action}`, correlationId: arg.call_uuid, data });

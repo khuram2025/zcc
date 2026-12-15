@@ -358,7 +358,8 @@ services:
       NATS_URL: nats://nats:4222
       NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER must be set in .env}
       NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD must be set in .env}
-      LIVE_SIMULATOR: "0"
+      # demo: only demo companies (deploy/demo, tenants.demo) get simulated live calls; 1 = every company (dev)
+      LIVE_SIMULATOR: ${LIVE_SIMULATOR:-demo}
       # one company per install (appliance, default) or several (multi); ZC_SITE_COMPANY picks the
       # company when the database holds more than one (services/web-admin/README.md)
       ZC_DEPLOYMENT: ${ZC_DEPLOYMENT:-appliance}
@@ -781,6 +782,29 @@ services:
   # (wss://SIP_IP:9443/lk -> 127.0.0.1:7880) and send media to SIP_IP:7882/udp (TCP 7881 fallback).
   # web-admin mints join tokens and calls the room API at http://livekit:7880; LiveKit posts room
   # webhooks back to web-admin. API key "zenconnect" + secret come from web-admin-keys.sh (git-ignored).
+  # Mock order system of the Northwind Demo company (deploy/demo, build plan P0-04): made-up
+  # orders and customers that deploy/demo/northwind.py writes to deploy/demo/out/orders.json, a
+  # caller lookup and a ticket endpoint for the integrations webhook connector. Only with
+  # `--profile demo` (make demo); reachable on the compose network only.
+  demo-orders:
+    profiles: [demo]
+    image: python:3.13-alpine
+    restart: unless-stopped
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: ["python", "/app/server.py"]
+    environment:
+      ORDERS_FILE: /data/orders.json
+      ORDERS_PUBLIC_URL: http://demo-orders:8080
+    volumes:
+      - ../demo/orders/server.py:/app/server.py:ro
+      - ../demo/out:/data:ro
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
   livekit:
     image: livekit/livekit-server:v1.13.11
     restart: unless-stopped

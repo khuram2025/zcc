@@ -1,3 +1,4 @@
+import { DemoDataPill } from "../components/ds/StatusPill";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import {
@@ -238,6 +239,7 @@ export function AppShell({ me }: { me: Me }) {
               <>
                 <span className="font-medium text-fg">{tenant.name}</span>
                 {tenant.sip_domain && <span className="ml-2 hidden font-mono text-[12px] sm:inline">{tenant.sip_domain}</span>}
+                {tenant.demo && <span className="ml-2 align-middle"><DemoDataPill /></span>}
               </>
             ) : (
               <span className="font-medium text-fg">Platform</span>

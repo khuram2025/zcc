@@ -87,19 +87,36 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)]!;
 
 interface SimAgent { ext: string; name: string; state: string; until: number; call: string | null; human: boolean }
-interface SimCall { id: string; script: Script; state: "queued" | "ringing" | "talking" | "held"; agent: string | null; queuedAt: number; patience: number; ringUntil: number; line: number; nextLineAt: number; alerted: boolean }
+interface SimCall { id: string; script: Script; queue: string; state: "queued" | "ringing" | "talking" | "held"; agent: string | null; queuedAt: number; patience: number; ringUntil: number; line: number; nextLineAt: number; alerted: boolean }
 
 class TenantSim {
   agents = new Map<string, SimAgent>();
   calls = new Map<string, SimCall>();
   private clock = Date.now();
 
-  constructor(private tid: string, private bus: Bus, agents: Array<{ ext: string; name: string }>) {
-    const list = agents.length >= 3 ? agents.slice(0, 14) : DEMO_AGENTS.map(([ext, name]) => ({ ext: ext!, name: name! }));
+  /**
+   * queues: the company's own queue names (a demo company's), so simulated calls land in its queues;
+   * empty = the scripts' generic names. maxAgents: how many of its people take simulated calls.
+   */
+  constructor(private tid: string, private bus: Bus, agents: Array<{ ext: string; name: string }>, private queues: string[] = [], maxAgents = 14, private load = 1) {
+    const list = agents.length >= 3 ? agents.slice(0, maxAgents) : DEMO_AGENTS.map(([ext, name]) => ({ ext: ext!, name: name! }));
     list.forEach((a, i) => {
       const state = i % 7 === 6 ? "away" : "available";
       this.agents.set(a.ext, { ext: a.ext, name: a.name, state, until: 0, call: null, human: false });
     });
+  }
+
+  /** The company queue for a script: an Arabic line for Arabic calls when there is one, else by name. */
+  private queueFor(script: Script): string {
+    if (!this.queues.length) return script.queue;
+    const arabic = this.queues.find((q) => /arabic/i.test(q));
+    if (script.lang === "ar" && arabic && Math.random() < 0.7) return arabic;
+    // Smaller queues that no script names (order tracking, a VIP line) still get some calls.
+    const extra = this.queues.filter((q) => q !== arabic && !SCRIPTS.some((x) => q.toLowerCase().includes(x.queue.toLowerCase())));
+    if (extra.length && Math.random() < 0.08 * extra.length) return pick(extra);
+    const want = script.queue.toLowerCase();
+    const others = this.queues.filter((q) => q !== arabic);
+    return this.queues.find((q) => q.toLowerCase().includes(want)) ?? pick(others.length ? others : this.queues);
   }
 
   private emit(domain: string, event: string, data: Record<string, unknown>, correlationId?: string) {
@@ -133,7 +150,7 @@ class TenantSim {
     const now = this.clock;
     const staffed = [...this.agents.values()].filter((a) => a.state !== "away" && a.state !== "offline").length;
     // Arrivals: a gentle daily wave, sized so occupancy stays around 70-85%.
-    const rate = Math.max(0.03, staffed * 0.0135 * (1 + 0.45 * Math.sin(now / 240_000)));
+    const rate = Math.max(0.03, staffed * 0.0135 * this.load * (1 + 0.45 * Math.sin(now / 240_000)));
     if (Math.random() < rate) this.newCall();
 
     for (const c of this.calls.values()) {
@@ -149,7 +166,7 @@ class TenantSim {
           c.state = "queued";
           c.agent = null;
           if (a) this.setAgent(a, "away", null);
-          this.emit("call", "queued", { call_uuid: c.id, queue: c.script.queue, reason: "ring_no_answer" }, c.id);
+          this.emit("call", "queued", { call_uuid: c.id, queue: c.queue, reason: "ring_no_answer" }, c.id);
         } else if (a) {
           this.answer(c, a);
         }
@@ -166,7 +183,7 @@ class TenantSim {
       c.state = "ringing";
       c.agent = a.ext;
       c.ringUntil = now + (a.human ? 25_000 : rnd(2000, 5000));
-      this.emit("call", "offered", { call_uuid: c.id, agent_extension: a.ext, queue: c.script.queue }, c.id);
+      this.emit("call", "offered", { call_uuid: c.id, agent_extension: a.ext, queue: c.queue }, c.id);
       this.setAgent(a, "ringing", c.id);
     }
 
@@ -184,10 +201,10 @@ class TenantSim {
     const script = pick(SCRIPTS);
     const [name, number] = script.lang === "ar" ? pick(CALLERS.filter((c) => c[1].startsWith("+9") || c[1].startsWith("+20"))) : pick(CALLERS);
     const id = randomUUID();
-    const c: SimCall = { id, script, state: "queued", agent: null, queuedAt: this.clock, patience: rnd(25, 120), ringUntil: 0, line: 0, nextLineAt: 0, alerted: false };
+    const c: SimCall = { id, script, queue: this.queueFor(script), state: "queued", agent: null, queuedAt: this.clock, patience: rnd(25, 120), ringUntil: 0, line: 0, nextLineAt: 0, alerted: false };
     this.calls.set(id, c);
-    this.emit("call", "started", { call_uuid: id, direction: "inbound", caller_id_number: number, caller_name: name, queue: script.queue, language: script.lang, topic: script.topic }, id);
-    this.emit("call", "queued", { call_uuid: id, queue: script.queue }, id);
+    this.emit("call", "started", { call_uuid: id, direction: "inbound", caller_id_number: number, caller_name: name, queue: c.queue, language: script.lang, topic: script.topic }, id);
+    this.emit("call", "queued", { call_uuid: id, queue: c.queue }, id);
   }
 
   private answer(c: SimCall, a: SimAgent) {
@@ -214,7 +231,7 @@ class TenantSim {
     if (line.alert && !c.alerted && Math.random() < 0.5) {
       c.alerted = true;
       const a = this.agents.get(c.agent!);
-      this.emit("ai", "alert_raised", { call_uuid: c.id, agent_extension: c.agent, severity: line.alert.severity, message: `${line.alert.message} (${a?.name ?? c.agent}, ${c.script.queue})` }, c.id);
+      this.emit("ai", "alert_raised", { call_uuid: c.id, agent_extension: c.agent, severity: line.alert.severity, message: `${line.alert.message} (${a?.name ?? c.agent}, ${c.queue})` }, c.id);
     }
   }
 
@@ -283,7 +300,7 @@ class TenantSim {
         } else {
           c.state = "queued";
           c.agent = null;
-          this.emit("call", "queued", { call_uuid: c.id, queue: c.script.queue, reason: "transfer" }, c.id);
+          this.emit("call", "queued", { call_uuid: c.id, queue: c.queue, reason: "transfer" }, c.id);
         }
         a.until = 0;
         this.setAgent(a, "wrap_up", c.id);
@@ -304,9 +321,9 @@ export class Simulator {
     return this.tenants.has(tid);
   }
 
-  start(tid: string, agents: Array<{ ext: string; name: string }>) {
+  start(tid: string, agents: Array<{ ext: string; name: string }>, opts: { queues?: string[]; maxAgents?: number; load?: number } = {}) {
     if (this.tenants.has(tid)) return;
-    const t = new TenantSim(tid, this.bus, agents);
+    const t = new TenantSim(tid, this.bus, agents, opts.queues, opts.maxAgents, opts.load);
     this.tenants.set(tid, t);
     t.announce();
     t.warmUp(20);

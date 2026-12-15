@@ -148,17 +148,17 @@ export async function liveRoutes(api: FastifyInstance, ctx: Ctx) {
     if (!call || call.state === "ended") throw notFound("Call");
     const ev = makeEvent({
       tenantId: tid,
-      domain: ctx.live.simulated ? "ai" : "pbx",
-      event: ctx.live.simulated ? "alert_raised" : `cmd.monitor`,
+      domain: ctx.live.simulatedFor(tid) ? "ai" : "pbx",
+      event: ctx.live.simulatedFor(tid) ? "alert_raised" : `cmd.monitor`,
       correlationId: b.call_uuid,
-      data: ctx.live.simulated
+      data: ctx.live.simulatedFor(tid)
         ? { severity: "info", call_uuid: b.call_uuid, agent_extension: call.agent_extension, message: `${principal.display_name} started ${b.mode === "listen" ? "listening to" : b.mode === "whisper" ? "whispering on" : "barging into"} the call with ${call.caller_name ?? call.caller_id_number}` }
         : { call_uuid: b.call_uuid, mode: b.mode, supervisor_user_id: principal.id },
     });
-    if (ctx.live.simulated) ctx.bus.publishLocal(ev.subject, ev.envelope);
+    if (ctx.live.simulatedFor(tid)) ctx.bus.publishLocal(ev.subject, ev.envelope);
     else await ctx.bus.publish(ev.subject, ev.envelope);
     reply.status(202);
-    return { accepted: true, mode: b.mode, simulated: ctx.live.simulated };
+    return { accepted: true, mode: b.mode, simulated: ctx.live.simulatedFor(tid) };
   });
 }
 

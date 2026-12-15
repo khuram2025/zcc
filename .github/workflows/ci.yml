@@ -141,6 +141,16 @@ jobs:
           python-version: '3.12'
       - name: tests
         run: ci/check-service.sh "${{ matrix.service }}"
+      # Screen checks (web-admin design-system e2e) write the screenshots that differ from the
+      # baselines here; download them to review a change or to refresh the baselines.
+      - name: upload screen differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-${{ steps.tc.outputs.slug }}-${{ github.run_id }}
+          path: ${{ steps.tc.outputs.dir }}/e2e/visual/.actual
+          retention-days: 7
+          if-no-files-found: ignore
       - if: steps.tc.outputs.docker == 'true'
         uses: docker/setup-buildx-action@v3
       - if: steps.tc.outputs.docker == 'true'

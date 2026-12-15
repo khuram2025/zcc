@@ -14,7 +14,7 @@ export interface Config {
   /** Idle lifetime of bearer tokens for native clients (extension, Android, desktop); sliding. */
   clientTokenTtlSeconds: number;
   bootstrapAdmin: { email: string; password: string; name: string } | null;
-  liveSimulator: boolean;
+  liveSimulator: boolean | "demo";
   /** ACD base URL; the live screens load its wallboard snapshot on first use. */
   acdUrl: string | null;
   /** Browser softphone WebSocket URL; null = wss://<console host>/sip/ws (proxied to Kamailio). */
@@ -82,7 +82,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             name: env.ZC_BOOTSTRAP_ADMIN_NAME ?? "Platform admin",
           }
         : null,
-    liveSimulator: env.LIVE_SIMULATOR === "1" || env.LIVE_SIMULATOR === "true",
+    // 1/true: every company gets simulated live traffic (dev). demo: only demo companies (migration 066);
+    // the others follow the real phone system and ACD.
+    liveSimulator: env.LIVE_SIMULATOR === "demo" ? "demo" : env.LIVE_SIMULATOR === "1" || env.LIVE_SIMULATOR === "true",
     // In the compose stack the ACD is reachable by service name.
     acdUrl: env.ACD_URL ? env.ACD_URL : env.ACD_URL === "" ? null : production ? "http://acd:8093" : null,
     sipWssUrl: env.SIP_WSS_URL || null,

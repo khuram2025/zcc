@@ -92,7 +92,7 @@ export function DesignSystemPage() {
       </header>
 
       <main className="mx-auto max-w-[1240px] space-y-10 px-4 py-6 sm:px-6">
-        <Section id="tokens" title="Tokens" doc="Colours are CSS variables with a light and a dark value (styles.css, ds.css). Series colours keep their order on every chart, so a series keeps its colour wherever it appears. Agent states match desk-phone lamps. Type is Inter, Arabic is IBM Plex Sans Arabic; numbers use tabular figures.">
+        <Section id="tokens" title="Tokens" doc="Colours are CSS variables with a light and a dark value (styles.css, ds.css). Series colours keep their order on every chart, so a series keeps its colour wherever it appears. Agent states match desk-phone lamps. Type is Inter, Arabic is Noto Sans Arabic and tool calls JetBrains Mono, all bundled with the console; numbers use tabular figures.">
           <Card className="grid gap-5 p-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-2">
               <h3 className="text-[12px] font-semibold text-muted-fg">Meaning</h3>

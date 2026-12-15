@@ -5,7 +5,7 @@ module.exports = {
   content: [__dirname + "/index.html", __dirname + "/src/**/*.{ts,tsx}"],
   theme: {
     extend: {
-      fontFamily: { sans: ["'Inter Variable'", "ui-sans-serif", "system-ui", "sans-serif"], mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"] },
+      fontFamily: { sans: ["'Inter Variable'", "'Noto Sans Arabic Variable'", "ui-sans-serif", "system-ui", "sans-serif"], mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"] },
       colors: {
         bg: v("bg"), fg: v("fg"), muted: v("muted"), "muted-fg": v("muted-fg"), subtle: v("subtle"),
         card: v("card"), border: v("border"), ring: v("ring"), input: v("input"),

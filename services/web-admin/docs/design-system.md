@@ -27,7 +27,7 @@ Rules:
 - Values and labels are text colours. Colour marks identity or state and never carries meaning alone.
 - Text on a 10% tint uses the lighter shade in dark mode (`dark:text-red-300` and so on). The base
   tokens are tuned for solid fills.
-- Type: Inter; Arabic is IBM Plex Sans Arabic (`.lang-ar`, `dir="rtl"`). Numbers use tabular figures
+- Type: Inter; Arabic is Noto Sans Arabic (`.lang-ar`, `dir="rtl"`, and the sans stack); tool calls use JetBrains Mono (`.ds-mono`). All three are bundled (`@fontsource-variable/*`), so screens and screenshot checks look the same on every computer. Numbers use tabular figures
   (`tabular`). Sizes: page title 22, screen title 19, KPI 26, card title 13, body 12.5 to 13.5,
   table header 10.5 small caps.
 

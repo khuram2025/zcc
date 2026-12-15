@@ -21,7 +21,7 @@ export function ToolCallChip({ name, args, state = "done", ms, system, className
   const s = STATE[state];
   const Icon = s.icon;
   return (
-    <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-lg border border-dashed border-ai/40 bg-ai/5 px-2 py-1 font-mono text-[11px] text-fg", className)}>
+    <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-lg border border-dashed border-ai/40 bg-ai/5 px-2 py-1 ds-mono text-[11px] text-fg", className)}>
       <Wrench className="h-3 w-3 shrink-0 text-ai" aria-hidden />
       <span className="truncate"><span className="font-semibold text-ai">{name}</span>{args !== undefined && <span className="text-muted-fg">({args})</span>}</span>
       {system && <span className="hidden font-sans text-muted-fg sm:inline">· {system}</span>}

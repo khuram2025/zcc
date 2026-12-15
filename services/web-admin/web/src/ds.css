@@ -19,4 +19,6 @@
   --series-7: #8d74ef; --series-8: #f26b6c;
   --shadow-segment: 0 1px 2px rgb(0 0 0 / 0.5);
 }
-[dir="rtl"], .lang-ar { font-family: "IBM Plex Sans Arabic", "Noto Sans Arabic", "Inter Variable", ui-sans-serif, system-ui, sans-serif; }
+/* Arabic and code in bundled fonts (main.tsx), so they look the same on every computer and in screenshot checks. */
+[dir="rtl"], .lang-ar { font-family: "Noto Sans Arabic Variable", "IBM Plex Sans Arabic", "Noto Sans Arabic", "Inter Variable", ui-sans-serif, system-ui, sans-serif; }
+.ds-mono { font-family: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace; }

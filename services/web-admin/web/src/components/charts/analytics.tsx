@@ -339,7 +339,7 @@ export function Heatmap({ rows, cols, value, unit, rowLabel = (r) => r, colLabel
               const v = value(r, c);
               const on = hover?.[0] === r && hover?.[1] === c;
               return (
-                <div key={c} className={cn("relative h-6 rounded-[3px]", on && "ring-2 ring-fg/60")} style={{ background: heat(v, max, pctScale) }}
+                <div key={c} role="img" className={cn("relative h-6 rounded-[3px]", on && "ring-2 ring-fg/60")} style={{ background: heat(v, max, pctScale) }}
                   onMouseEnter={() => setHover([r, c])} onMouseLeave={() => setHover(null)} aria-label={`${rowLabel(r)} ${colLabel(c)}: ${v === null ? "no calls" : formatValue(v, unit)}`}>
                   {on && (
                     <div className={cn("pointer-events-none absolute bottom-full z-20 mb-1 whitespace-nowrap rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12px] shadow-pop", cols.indexOf(c) > cols.length / 2 ? "right-0" : "left-0")}>
@@ -410,7 +410,7 @@ export function SegmentedBar({ parts, unit }: { parts: Part[]; unit?: string }) 
             <div key={p.key} className="relative flex min-w-[3px] items-center overflow-visible rounded-[4px] px-2 text-[11.5px] font-semibold text-white transition-opacity"
               style={{ flexGrow: p.value, flexBasis: 0, background: p.color, opacity: hover === null || hover === p.key ? 1 : 0.5 }}
               onMouseEnter={() => setHover(p.key)} onMouseLeave={() => setHover(null)}>
-              {share >= 0.09 && <span className="tabular [text-shadow:0_0_2px_rgb(0_0_0/0.25)]">{Math.round(share * 100)}%</span>}
+              {share >= 0.09 && <span className="rounded-[3px] bg-card/90 px-1 leading-4 text-fg tabular">{Math.round(share * 100)}%</span>}
               {hover === p.key && (
                 <div className="pointer-events-none absolute bottom-full left-0 z-20 mb-1 whitespace-nowrap rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12px] font-normal text-fg shadow-pop">
                   {p.label}: <span className="font-semibold tabular">{formatValue(p.value, unit)}</span> <span className="text-muted-fg">({(share * 100).toFixed(1)}%)</span>

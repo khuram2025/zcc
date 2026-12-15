@@ -8,6 +8,7 @@ import { initTheme } from "@/lib/theme";
 import { setUnauthorizedHandler } from "@/lib/api";
 import { App } from "./App";
 import "./styles.css";
+import "./ds.css";
 
 initTheme();
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });

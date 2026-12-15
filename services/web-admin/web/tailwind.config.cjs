@@ -10,6 +10,7 @@ module.exports = {
         bg: v("bg"), fg: v("fg"), muted: v("muted"), "muted-fg": v("muted-fg"), subtle: v("subtle"),
         card: v("card"), border: v("border"), ring: v("ring"), input: v("input"),
         primary: v("primary"), "primary-fg": v("primary-fg"), accent: v("accent"),
+        ai: v("ai"), "ai-fg": v("ai-fg"), live: v("live"), demo: v("demo"),
         danger: v("danger"), success: v("success"), warning: v("warning"), info: v("info"),
         sidebar: v("sidebar"), "sidebar-fg": v("sidebar-fg"), "sidebar-muted": v("sidebar-muted"), "sidebar-active": v("sidebar-active"),
         st: { available: v("st-available"), ringing: v("st-ringing"), busy: v("st-busy"), wrap: v("st-wrap"), away: v("st-away"), offline: v("st-offline") },

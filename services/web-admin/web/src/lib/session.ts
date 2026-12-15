@@ -45,7 +45,7 @@ export function rolesIn(me: Me | null | undefined): Set<Role> {
  */
 export const RESERVED_SLUGS = new Set([
   "account", "admin", "api", "app", "assets", "auth", "favicon", "healthz", "help", "login", "logout",
-  "platform", "readyz", "settings", "setup", "static", "svc", "t",
+  "platform", "readyz", "settings", "setup", "static", "svc", "t", "design-system",
 ]);
 
 /**

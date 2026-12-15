@@ -15,6 +15,7 @@ import { SetupPage } from "@/pages/SetupPage";
 
 // Pages load on first visit, so the sign-in and first screen stay small.
 const named = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
+const DesignSystemPage = named(() => import("@/pages/DesignSystemPage"), "DesignSystemPage");
 const DepartmentsPage = named(() => import("@/pages/admin/DepartmentsPage"), "DepartmentsPage");
 const DepartmentPage = named(() => import("@/pages/admin/DepartmentsPage"), "DepartmentPage");
 const QueuesPage = named(() => import("@/pages/admin/QueuesPage"), "QueuesPage");
@@ -101,6 +102,13 @@ function companyPages() {
 }
 
 export function App() {
+  const loc = useLocation();
+  // The design-system gallery (P0-02) holds only demo data and needs no sign-in.
+  if (loc.pathname === "/design-system") return <Suspense fallback={null}><DesignSystemPage /></Suspense>;
+  return <SignedInApp />;
+}
+
+function SignedInApp() {
   const { data: me, isLoading } = useMe();
   const loc = useLocation();
 

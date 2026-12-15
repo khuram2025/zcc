@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { useMe, useTenantId, rolesIn } from "@/lib/session";
 import { useLive, useNow, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
+import { useAiFeature } from "@/lib/ai-features";
 import { segmentFrom, suggestionFrom } from "@server/live/projection";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -212,6 +213,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
 }) {
   const [segs, setSegs] = useState<Segment[]>([]);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
+  const assist = useAiFeature(tid, "copilot");
   const [muted, setMuted] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [disposition, setDisposition] = useState<string | null>(null);
@@ -424,7 +426,13 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
         <Card>
           <CardHeader title="AI assist" description="Next best actions and knowledge for this call." action={<Sparkles className="h-4 w-4 text-primary" />} />
           <CardBody className="space-y-2.5">
-            {sugs.length === 0 && <p className="py-4 text-center text-[12.5px] text-muted-fg">Listening for something to help with…</p>}
+            {sugs.length === 0 && (
+              <p className="py-4 text-center text-[12.5px] text-muted-fg">
+                {assist.state === "off" ? "AI assist is turned off. The call works as usual."
+                  : assist.state === "unavailable" ? "AI assist is not available right now. The call works as usual."
+                  : "Listening for something to help with…"}
+              </p>
+            )}
             {sugs.map((s, i) => (
               <div key={s.id} className={cn("rounded-xl border p-3 animate-slide-up", i === 0 ? "border-primary/30 bg-primary/[0.04]" : "border-border")}>
                 <div className="flex items-center gap-2 text-[12.5px] font-semibold">

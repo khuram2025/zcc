@@ -479,6 +479,9 @@ services:
       # dev and test appliances without model keys: 1 turns on the gateway's mock models (fake answers; never in
       # production). tests/phase1l_test.sh needs it for its scripted AI call.
       AI_GATEWAY_ENABLE_MOCK_PROVIDER: ${AI_GATEWAY_ENABLE_MOCK_PROVIDER:-0}
+      # AI off switches for the whole appliance (ADR 0024), e.g. "voice_agent,copilot" or "all".
+      # Works without the database; company and site switches are set in the console.
+      AI_GATEWAY_FEATURES_OFF: ${AI_GATEWAY_FEATURES_OFF:-}
       AUTH_JWKS_FILE: /keys/jwks.json
       AUTH_JWKS_DIR: /keys/callers
       # Optional keys for the built-in policy file's chain (console keys need none of these).
@@ -730,6 +733,9 @@ services:
       VOICE_AGENT_SAMPLE_RATE: "16000"
       VOICE_AGENT_MAX_SESSIONS: ${VOICE_AGENT_MAX_SESSIONS:-20}
       AI_GATEWAY_URL: http://ai-gateway:8091
+      # ADR 0024: ask the gateway's off switch before taking a call; when it is off or the gateway
+      # does not answer within this time, the caller goes straight to the agent's handover queue.
+      VOICE_AGENT_FEATURE_CHECK_TIMEOUT_S: ${VOICE_AGENT_FEATURE_CHECK_TIMEOUT_S:-1.5}
       SERVICE_SIGNING_KEY_FILE: /keys/signing.seed
       SERVICE_SIGNING_KEY_ID: voice-agent
       AUTH_JWKS_FILE: /keys/jwks.json

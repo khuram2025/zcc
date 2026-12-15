@@ -131,6 +131,8 @@ func (a *Asker) Ask(ctx context.Context, tid, user, token, question, tz string) 
 			var ge *GatewayError
 			if errors.As(err, &ge) && ge.Status == http403 {
 				ans.Message = "This service is not allowed to use the AI gateway for your tenant."
+			} else if errors.As(err, &ge) && ge.Code == "ai_feature_off" {
+				ans.Message = "Ask your reports is turned off by your admin. You can still use the report builder and dashboards."
 			}
 			return ans, err
 		}

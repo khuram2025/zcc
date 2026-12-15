@@ -78,7 +78,11 @@ paths:
           description: A limit was reached (budget_exceeded, conversation_cost_exceeded, conversation_turns_exceeded). Carries `fallback`.
           content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
         "503":
-          description: Every provider failed (providers_unavailable) or a stream broke (stream_interrupted). Carries `fallback` and `attempts`.
+          description: |
+            Every provider failed (providers_unavailable) or a stream broke (stream_interrupted); carries `fallback`
+            and `attempts`. Or the call's AI feature is switched off (ai_feature_off, ADR 0024; also on
+            tool_authorizations), checked before any model is called; carries `feature`, `off_by`
+            (appliance | site | company) and `fallback`.
           content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   /api/v1/tenants/{tenant_id}/ai/tool_authorizations:
     parameters:
@@ -295,6 +299,39 @@ paths:
         content: { application/json: { schema: { type: object, properties: { tasks: { $ref: "#/components/schemas/AITasks" } } } } }
       responses:
         "200": { description: Saved }
+  /api/v1/tenants/{tenant_id}/ai/features:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: The AI off switches for this company (any signed-in user or service of the company; ADR 0024)
+      description: |
+        A call belongs to a feature by its caller (service:voice-agent -> voice_agent, service:channels ->
+        chat_bot, service:reporting -> analytics) or else its route (voice-fast, chat-fast, copilot,
+        call-summary, call-insights, qa-score, analytics, ivr-author). "all" turns every call off.
+        `switches_unavailable` means the database could not be read, so only the appliance list applies.
+      responses:
+        "200": { description: Switches, content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
+    put:
+      summary: Set which features are off for this company (tenant_admin; allowed even when the site manages the company's AI)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [off], properties: { off: { type: array, items: { type: string } } } } } }
+      responses:
+        "200": { description: Saved; takes effect within 5 seconds on every gateway, at once on this one, content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { description: No database (no_database) or the save failed (save_failed) }
+  /api/v1/ai/platform/features:
+    get:
+      summary: The site-wide AI off switches (platform_admin)
+      responses:
+        "200": { description: Switches, content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
+    put:
+      summary: Set which features are off for every company (platform_admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [off], properties: { off: { type: array, items: { type: string } } } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
   /api/v1/ai/platform/credentials:
     get:
       summary: Site keys (platform_admin). The same {id}, {id}/test and {id}/models routes exist as for companies.
@@ -328,6 +365,22 @@ components:
       description: RFC 9457 problem
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    AIFeatures:
+      type: object
+      properties:
+        features:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, enum: [voice_agent, chat_bot, copilot, call_summary, call_insights, qa_score, analytics, ivr_author] }
+              label: { type: string }
+              when_off: { type: string, description: What happens instead (the manual fallback) }
+              enabled: { type: boolean }
+              off_by: { type: string, enum: [appliance, site, company] }
+        can_edit: { type: boolean }
+        appliance_off: { type: array, items: { type: string }, description: AI_GATEWAY_FEATURES_OFF }
+        switches_unavailable: { type: boolean }
     AITasks:
       type: object
       description: Task id (gateway route name, or stt-live / stt-batch / tts) to up to three targets.

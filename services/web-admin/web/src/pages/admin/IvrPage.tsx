@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Bot, Copy, ExternalLink, FileText, LayoutTemplate, MoreHorizontal, Pencil, Phone, Plus, Search, Sparkles, Trash2, Workflow } from "lucide-react";
 import { errorText, patch } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
+import { OFF_BY, useAiFeature } from "@/lib/ai-features";
 import { ServiceGate } from "@/lib/svc";
 import { cn } from "@/lib/cn";
 import { relative } from "@/lib/format";
@@ -188,6 +189,9 @@ function NewIvrDialog({ tid, onClose }: { tid: string; onClose: () => void }) {
   const [mode, setMode] = useState<"pick" | "describe">("pick");
   const [name, setName] = useState("");
   const [text, setText] = useState("");
+  // ADR 0024: when the AI builder is switched off (or the AI gateway is down) only the blank start is offered.
+  const builder = useAiFeature(tid, "ivr_author");
+  const aiOff = builder.state === "off" || builder.state === "unavailable";
   const generate = useMutation({
     mutationFn: (prompt: string) =>
       ivr<{ flow: FlowDef; notes: string[] }>(tid, "generate", {
@@ -210,11 +214,11 @@ function NewIvrDialog({ tid, onClose }: { tid: string; onClose: () => void }) {
       {mode === "pick" ? (
         <div className="space-y-4">
           <div className="grid gap-2 sm:grid-cols-3">
-            <button className={card} onClick={() => navigate(tenantPath(tid, `receptionist?new=1`))}>
+            <button className={card} disabled={aiOff} onClick={() => navigate(tenantPath(tid, `receptionist?new=1`))}>
               <Bot className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
               <span><span className="block text-[13.5px] font-medium">Receptionist by chat</span><span className="text-[12.5px] text-muted-fg">Answer a few questions; easiest for a main number.</span></span>
             </button>
-            <button className={card} onClick={() => setMode("describe")}>
+            <button className={card} disabled={aiOff} onClick={() => setMode("describe")}>
               <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
               <span><span className="block text-[13.5px] font-medium">Describe it</span><span className="text-[12.5px] text-muted-fg">Write what callers should get; we draft the steps.</span></span>
             </button>
@@ -227,7 +231,7 @@ function NewIvrDialog({ tid, onClose }: { tid: string; onClose: () => void }) {
             <div className="mb-2 flex items-center gap-1.5 text-[13px] font-medium"><LayoutTemplate className="h-4 w-4" />Templates</div>
             <div className="grid gap-2 sm:grid-cols-2">
               {TEMPLATES.map((t) => (
-                <button key={t.id} className={card} disabled={generate.isPending} onClick={() => { setName(t.title); generate.mutate(t.prompt); }}>
+                <button key={t.id} className={card} disabled={aiOff || generate.isPending} onClick={() => { setName(t.title); generate.mutate(t.prompt); }}>
                   <span>
                     <span className="block text-[13.5px] font-medium">{t.title}</span>
                     <span className="text-[12.5px] text-muted-fg">{t.text}</span>
@@ -236,6 +240,13 @@ function NewIvrDialog({ tid, onClose }: { tid: string; onClose: () => void }) {
               ))}
             </div>
             {generate.isPending && <p className="mt-2 text-[12.5px] text-muted-fg">Drafting the steps…</p>}
+            {aiOff && (
+              <p className="mt-2 text-[12.5px] text-muted-fg">
+                {builder.state === "off"
+                  ? `The AI builder is turned off${builder.feature?.off_by ? ` (${OFF_BY[builder.feature.off_by].toLowerCase()})` : ""}. Start from Blank and build the steps yourself.`
+                  : "The AI builder is not available right now. Start from Blank and build the steps yourself."}
+              </p>
+            )}
           </div>
         </div>
       ) : (

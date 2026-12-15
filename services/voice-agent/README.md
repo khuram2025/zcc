@@ -80,3 +80,12 @@ Profiles in [config/agents.dev.json](config/agents.dev.json):
 
 See [.env.example](.env.example). Secrets (media secret, signing key, provider keys) go
 only in the git-ignored `.env` or files it points to.
+
+## When the AI is off or down (ADR 0024)
+
+Before a session takes a call, the runtime asks the AI gateway's off switches
+(`GET /api/v1/tenants/{tid}/ai/features`, cached 5 s). If `voice_agent` is off, or the gateway
+does not answer within `VOICE_AGENT_FEATURE_CHECK_TIMEOUT_S` (default 1.5 s, below pbx-control's
+2 s), `session_open` is refused with `ai_off` or `ai_unavailable` and the agent's handover queue as
+`fallback`, and pbx-control sends the caller straight there. A gateway without the endpoint (404)
+counts as on. `VOICE_AGENT_FEATURE_CHECK=0` skips the check.

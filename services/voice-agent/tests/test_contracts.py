@@ -420,3 +420,75 @@ async def test_knowledge_search_tool_uses_conv_intel():
     finally:
         await runner.close()
         await srv.close()
+
+
+# --- ADR 0024: the AI off switch is checked before a session takes a call ------------------------------
+
+
+async def test_feature_gate_sends_callers_to_people_when_ai_is_off_or_down():
+    from voice_agent.features import FeatureGate
+
+    state = {"status": 200, "enabled": True, "hits": 0}
+
+    async def features(req: web.Request) -> web.Response:
+        state["hits"] += 1
+        assert req.headers.get("Authorization") == "Bearer tok"
+        if state["status"] != 200:
+            return web.json_response({"code": "x"}, status=state["status"])
+        return web.json_response({"features": [
+            {"id": "copilot", "enabled": False, "off_by": "site"},
+            {"id": "voice_agent", "enabled": state["enabled"], "off_by": None if state["enabled"] else "company"}]})
+
+    gw = web.Application()
+    gw.router.add_get("/api/v1/tenants/{tid}/ai/features", features)
+    srv = await start(gw)
+    gate = FeatureGate(str(srv.make_url("")), StaticToken("tok"), ttl_s=0, fail_ttl_s=0)
+    brain, calls, sink = ScriptedBrain(), RecordingCallControl(), MemorySink()
+    m = make_manager(brain, calls, sink)
+    m.gate = gate
+    try:
+        # on: a session opens as before (copilot being off does not matter)
+        ok = await m.open_gated(TENANT, {"call_id": "g1", "agent_id": "support", "language": "ar"})
+        assert ok["ok"]
+        # off: refused, with the agent's handover queue (and its Arabic skill) as the fallback
+        state["enabled"] = False
+        reply = await handle_nats_command(m, f"zc.{TENANT}.voice.cmd.session_open",
+                                          json.dumps({"call_id": "g2", "agent_id": "support", "language": "ar"}).encode())
+        assert reply["ok"] is False and reply["code"] == "ai_off", reply
+        assert reply["fallback"]["type"] == "queue" and reply["fallback"]["value"] == "support"
+        assert reply["fallback"]["enqueue"]["required_skills"] == ["lang_ar"]
+        assert "company" in reply["message"]
+        # a call this runtime already holds keeps its session (pbx-control retries the open)
+        again = await m.open_gated(TENANT, {"call_id": "g1", "agent_id": "support"})
+        assert again["session_id"] == ok["session_id"]
+        # the gateway fails: refused as unavailable, same fallback
+        state["status"] = 500
+        reply = await handle_nats_command(m, f"zc.{TENANT}.voice.cmd.session_open",
+                                          json.dumps({"call_id": "g3", "agent_id": "reception"}).encode())
+        assert reply["code"] == "ai_unavailable" and reply["fallback"]["value"] == "reception", reply
+        # an older gateway without the switches: on
+        state["status"] = 404
+        assert (await m.open_gated(TENANT, {"call_id": "g4", "agent_id": "reception"}))["ok"]
+        # REST callers get the same refusal as a problem with the fallback
+        state["status"], state["enabled"] = 200, False
+        app = App(m, verifier=None, dev_insecure_auth=True)
+        api = await start(app.app)
+        try:
+            async with aiohttp.ClientSession() as http:
+                r = await http.post(f"{str(api.make_url('')).rstrip('/')}/api/v1/tenants/{TENANT}/voice/sessions",
+                                    json={"call_id": "g5", "agent_id": "reception"})
+                body = await r.json(content_type=None)
+                assert r.status == 503 and body["code"] == "ai_off" and body["fallback"]["value"] == "reception", body
+        finally:
+            await api.close()
+    finally:
+        await gate.close()
+        await srv.close()
+    # the gateway is not running at all
+    dead = FeatureGate("http://127.0.0.1:9", StaticToken(None), timeout_s=0.5)
+    try:
+        code, _ = await dead(TENANT)
+        assert code == "ai_unavailable"
+        assert await dead(TENANT) == (code, _)  # cached briefly, no second wait
+    finally:
+        await dead.close()

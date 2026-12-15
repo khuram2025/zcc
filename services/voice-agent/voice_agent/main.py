@@ -16,6 +16,7 @@ from .agents import AgentCatalog, Profile
 from .auth import Ed25519Minter, JwtVerifier, MediaTokens, StaticToken
 from .brain import GatewayBrain, Reply, ScriptedBrain
 from .events import LogSink, NatsCallControl, NatsSink, RecordingCallControl
+from .features import FeatureGate
 from .manager import SessionManager
 from .providers import ProviderRegistry
 from .server import App, subscribe_commands
@@ -39,8 +40,13 @@ async def amain() -> None:
     else:
         tokens = StaticToken(env("AI_GATEWAY_TOKEN"))
 
+    gate = None
     if env("AI_GATEWAY_URL"):
         brain: Any = GatewayBrain(env("AI_GATEWAY_URL"), tokens)
+        if env("VOICE_AGENT_FEATURE_CHECK", "1") != "0":
+            # ADR 0024: no AI session when the switch is off or the gateway is down; callers go to people
+            gate = FeatureGate(env("AI_GATEWAY_URL"), tokens,
+                               timeout_s=float(env("VOICE_AGENT_FEATURE_CHECK_TIMEOUT_S", "1.5")))
     else:
         log.warning("AI_GATEWAY_URL is not set: using a scripted stand-in model (development only)")
         brain = ScriptedBrain(default="This is a test agent without an AI model. I'll connect you to a colleague.",
@@ -80,7 +86,7 @@ async def amain() -> None:
     manager = SessionManager(catalog, deps_for, media_tokens,
                              media_url=env("VOICE_AGENT_MEDIA_URL", f"ws://{host or '127.0.0.1'}:{port}/media/v1/streams"),
                              max_sessions=int(env("VOICE_AGENT_MAX_SESSIONS", "50")),
-                             default_sample_rate=int(env("VOICE_AGENT_SAMPLE_RATE", "8000")))
+                             default_sample_rate=int(env("VOICE_AGENT_SAMPLE_RATE", "8000")), gate=gate)
     verifier = None
     if env("AUTH_JWKS_FILE") or env("AUTH_JWKS_URL"):
         verifier = JwtVerifier("voice-agent", jwks_file=env("AUTH_JWKS_FILE") or None,

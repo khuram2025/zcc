@@ -95,7 +95,13 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
+        "503":
+          description: |
+            at_capacity; or (ADR 0024, checked before anything is reserved) ai_off (the voice_agent switch is off)
+            or ai_unavailable (the AI gateway did not answer within VOICE_AGENT_FEATURE_CHECK_TIMEOUT_S). Those two
+            carry `fallback`, the agent's handover queue in the same shape as above, so the caller goes to people.
+            NATS session_open answers {ok: false, code, message, fallback?} the same way.
+          content: { application/problem+json: { schema: { type: object } } }
     get:
       summary: Live AI sessions (tenant_admin, supervisor)
       responses:

@@ -569,8 +569,8 @@ class Session:
         if rep.get("ok"):
             self.outcome, self.target = "routed", f"ai_agent:{agent}"
             return None
-        if rep.get("fallback"):  # pbx-control already moved the call to target["fallback"]
-            self.outcome, self.target = "routed", f"ivr:{err}"
+        if rep.get("fallback"):  # pbx-control already moved the call (the agent's handover queue or on_error)
+            self.outcome, self.target = "routed", rep.get("fallback_target") or f"ivr:{err}"
             return None
         log.info("flow %s: ai_agent %s not available (%s), on_error", self.flow_id, agent, rep.get("message"))
         return err

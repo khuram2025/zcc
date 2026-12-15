@@ -96,6 +96,15 @@ Settings tests start a throwaway PostgreSQL from the server binaries on the mach
 
 Real-NATS test: `NATS_TEST_URL=nats://127.0.0.1:4222 NATS_TEST_USER=... NATS_TEST_PASSWORD=... go test ./internal/events/`.
 
+## AI off switches (ADR 0024)
+
+Each AI feature (voice agents, chat bot, copilot, summaries, insights, auto-QA, Ask your reports,
+IVR builder) has an off switch, set per company (console: AI models and keys > On and off), for the
+site, or for the whole appliance with `AI_GATEWAY_FEATURES_OFF` (comma list or `all`; works without
+the database). A call for a feature that is off gets 503 `ai_feature_off` before any model is called,
+with the caller's usual `fallback`, so the work goes to people. `GET .../ai/features` tells callers and
+screens what is on.
+
 ## Configuration
 
 `AI_GATEWAY_POLICY_FILE` (JSON, unknown fields rejected) holds providers,

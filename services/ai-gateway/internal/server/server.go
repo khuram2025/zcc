@@ -18,6 +18,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/catalog"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/config"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/events"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/features"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/guard"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
@@ -53,6 +54,8 @@ type Server struct {
 	// Grants signs action grants for allowed tool calls (ADR 0023; nil = no
 	// grants, and integrations then refuses write actions).
 	Grants *grant.Signer
+	// Features holds the AI off switches (ADR 0024; nil = every feature on).
+	Features *features.Switches
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -73,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/tool_authorizations", s.authed(s.authorizeTool, accessRuntime))
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/redactions", s.authed(s.redact, accessRuntime))
 	mux.HandleFunc("GET /api/v1/tenants/{tenant_id}/ai/usage", s.authed(s.usage, accessUsage))
+	s.featureRoutes(mux)
 	s.settingsRoutes(mux)
 	return mux
 }
@@ -258,6 +262,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		maxOut = l
 	}
 
+	// 0. AI off switches (ADR 0024): a feature that is off never reaches a
+	// model; the caller gets its usual fallback and hands the work to people.
+	if s.featureOff(w, r, tid, req.Route, map[string]any{"fallback": route.Fallback}) {
+		return
+	}
+
 	resp := ChatResponse{ID: events.UUIDv7(), ConversationID: req.ConversationID, Route: routeName, ToolCalls: []ToolCallOut{}}
 	gr := &resp.Guardrails
 
@@ -414,6 +424,9 @@ func (s *Server) authorizeTool(w http.ResponseWriter, r *http.Request) {
 			detail = err.Error()
 		}
 		problem(w, 400, "invalid_body", "Invalid request body", detail, nil)
+		return
+	}
+	if s.featureOff(w, r, tid, "", nil) {
 		return
 	}
 	total, of := s.Meter.ToolUsage(tid, req.ConversationID, req.ToolCall.Name)

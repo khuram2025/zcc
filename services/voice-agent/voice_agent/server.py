@@ -33,10 +33,11 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 ACTIONS = ("session_open", "takeover", "whisper", "approve", "end")
 
 
-def problem(status: int, code: str, title: str, detail: str = "") -> web.Response:
+def problem(status: int, code: str, title: str, detail: str = "", **ext: Any) -> web.Response:
     body = {"type": f"https://zenconnect.dev/errors/{code}", "title": title, "status": status, "code": code}
     if detail:
         body["detail"] = detail
+    body.update(ext)
     return web.json_response(body, status=status, content_type="application/problem+json")
 
 
@@ -157,10 +158,12 @@ class App:
         if not (p.is_service or p.has("platform_admin")):
             return problem(403, "forbidden", "Only services open AI sessions")
         try:
-            reply = self.m.open(req.match_info["tid"], await self.body(req))
+            reply = await self.m.open_gated(req.match_info["tid"], await self.body(req))
         except OpenError as e:
-            status = {"at_capacity": 503, "unknown_agent": 404, "already_active": 409}.get(e.code, 400)
-            return problem(status, e.code, "Cannot open AI session", e.message)
+            status = {"at_capacity": 503, "ai_off": 503, "ai_unavailable": 503, "unknown_agent": 404,
+                      "already_active": 409}.get(e.code, 400)
+            return problem(status, e.code, "Cannot open AI session", e.message,
+                           **({"fallback": e.fallback} if e.fallback else {}))
         return web.json_response(reply, status=201)
 
     async def list_sessions(self, req: web.Request, p: Principal) -> web.Response:
@@ -221,9 +224,9 @@ async def handle_nats_command(m: SessionManager, subject: str, payload: bytes) -
             return {"ok": False, "code": "invalid", "message": "data must be an object"}
     if action == "session_open":
         try:
-            return m.open(tid, body)
+            return await m.open_gated(tid, body)
         except OpenError as e:
-            return {"ok": False, "code": e.code, "message": e.message}
+            return e.reply()
     return await m.command(tid, action, body, by=str(body.get("by") or by), role=str(body.get("role") or "supervisor"))
 
 

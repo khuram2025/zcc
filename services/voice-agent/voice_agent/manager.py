@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,16 +30,28 @@ class Pending:
 
 
 class OpenError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, fallback: dict[str, Any] | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.fallback = fallback  # where pbx-control sends the caller instead (the agent's handover queue)
+
+    def reply(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"ok": False, "code": self.code, "message": self.message}
+        if self.fallback:
+            out["fallback"] = self.fallback
+        return out
+
+
+# gate(tenant_id) -> None when AI sessions may run, else (code, message). See features.FeatureGate.
+Gate = Callable[[str], Awaitable[tuple[str, str] | None]]
 
 
 class SessionManager:
     def __init__(self, catalog: AgentCatalog, deps_for: Callable[[Profile], Deps], tokens: MediaTokens, *,
-                 media_url: str, max_sessions: int = 50, default_sample_rate: int = 8000):
+                 media_url: str, max_sessions: int = 50, default_sample_rate: int = 8000, gate: Gate | None = None):
         self.catalog = catalog
+        self.gate = gate
         self.deps_for = deps_for
         self.tokens = tokens
         self.media_url = media_url
@@ -57,6 +69,24 @@ class SessionManager:
     @property
     def load(self) -> int:
         return len(self.live) + len(self.pending)
+
+    async def open_gated(self, tenant_id: str, req: dict[str, Any]) -> dict[str, Any]:
+        """open(), after the AI off switch (ADR 0024). When the voice agent is off for the company or the AI
+        gateway does not answer, refuse with the agent's handover queue as the fallback, so the caller goes
+        straight to people. A call this runtime already holds keeps its session (pbx-control retries)."""
+        agent_id = req.get("agent_id")
+        agent = self.catalog.agent(tenant_id, agent_id) if isinstance(agent_id, str) and agent_id else None
+        if self.gate is not None and agent is not None and not self._holds(tenant_id, req.get("call_id")):
+            verdict = await self.gate(tenant_id)
+            if verdict:
+                lang = req.get("language") if req.get("language") in agent.languages else agent.default_language
+                target, enqueue = handoff_target(agent, lang)
+                raise OpenError(verdict[0], verdict[1], fallback={**target, "enqueue": enqueue})
+        return self.open(tenant_id, req)
+
+    def _holds(self, tenant_id: str, call_id: Any) -> bool:
+        infos = [p.info for p in self.pending.values()] + [s.info for s in self.live.values()]
+        return any(i.call_id == call_id and i.tenant_id == tenant_id for i in infos)
 
     def open(self, tenant_id: str, req: dict[str, Any]) -> dict[str, Any]:
         """voice.cmd.session_open: check the agent and capacity, reserve a session, mint the media token."""

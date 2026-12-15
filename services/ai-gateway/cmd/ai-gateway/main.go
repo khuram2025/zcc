@@ -19,6 +19,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/catalog"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/config"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/events"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/features"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/providers"
@@ -187,7 +188,20 @@ func run(log *slog.Logger) error {
 		log.Warn("AI_GATEWAY_GRANT_KEY not set: no action grants, so integrations refuses AI write actions")
 	}
 
-	srv := &server.Server{Grants: grants,
+	// AI off switches (ADR 0024): the appliance's own list works with no database.
+	off, unknown := features.Parse(os.Getenv("AI_GATEWAY_FEATURES_OFF"))
+	if len(unknown) > 0 {
+		return fmt.Errorf("AI_GATEWAY_FEATURES_OFF: unknown feature(s) %s", strings.Join(unknown, ", "))
+	}
+	sw := &features.Switches{Appliance: off}
+	if svc != nil {
+		sw.Source = settings.FeatureSource{Store: svc.Store}
+	}
+	if len(off) > 0 {
+		log.Warn("AI features turned off for the whole appliance", "features", strings.Join(off, ","))
+	}
+
+	srv := &server.Server{Grants: grants, Features: sw,
 		Cfg: cfg, Router: router.New(provs, missing, cfg.Providers), Meter: m, Events: pub, Log: log, Ready: ready, Settings: svc,
 		Verifier: &auth.Verifier{Keys: keys, Issuer: env("AUTH_ISSUER", "zenconnect"), Audience: env("AUTH_AUDIENCE", "ai-gateway")},
 	}

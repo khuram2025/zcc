@@ -1559,9 +1559,18 @@ class Control:
         fallback = (rep or {}).get("fallback") or target.get("fallback")
         reason = "no_reply" if rep is None else (rep.get("code") or "refused")
         log.info("ai_agent %s for %s not available (%s)%s", target["value"], call_id, reason, "; fallback" if fallback else "")
+        # ADR 0024: the AI is off or down (or the runtime refused): say so on the bus, then send the caller to
+        # people (the runtime's handover queue, else the route's or IVR node's fallback)
+        moved = None
         if fallback and fallback.get("type") != "ai_agent":
+            moved = f"{fallback.get('type')}:{fallback.get('value')}"
+        await self.publish(tid, "ai_unavailable", {"call_id": call_id, "agent_id": target["value"], "reason": reason,
+                                                   "message": str((rep or {}).get("message") or "")[:200],
+                                                   "fallback": moved}, call_id)
+        if moved:
             res = await self.transfer(tid, call_id, fallback)
-            return {"ok": False, "code": "ai_unavailable", "message": reason, "fallback": res.get("ok", False)}
+            return {"ok": False, "code": "ai_unavailable", "message": reason, "fallback": res.get("ok", False),
+                    "fallback_target": moved}
         await self.esl.api(f"uuid_transfer {call_id} zc_queue_unavailable XML {self.domain(tid)}")
         return {"ok": False, "code": "ai_unavailable", "message": reason}
 

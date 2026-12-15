@@ -68,6 +68,7 @@ type harness struct {
 	local  *providers.Mock
 	pub    *events.LogPublisher
 	grants *grant.Signer
+	s      *Server
 	mu     sync.Mutex
 	seen   map[string][]ai.Request // provider -> requests
 }
@@ -113,6 +114,7 @@ func newHarnessWith(t *testing.T, svc *settings.Service) *harness {
 	if svc != nil {
 		svc.Events = h.pub
 	}
+	h.s = s
 	h.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(h.srv.Close)
 	return h

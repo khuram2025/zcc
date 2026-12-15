@@ -250,6 +250,7 @@ func TestAskClarifyRejectAndOutage(t *testing.T) {
 		{"refusal", &nlq.ChatResponse{StopReason: "refusal"}, nil, "rejected"},
 		{"outage", nil, &nlq.GatewayError{Status: 503, Code: "providers_unavailable"}, "failed"},
 		{"forbidden", nil, &nlq.GatewayError{Status: 403, Code: "forbidden"}, "failed"},
+		{"switched off", nil, &nlq.GatewayError{Status: 503, Code: "ai_feature_off"}, "failed"},
 	}
 	for _, c := range cases {
 		gw := &standIn{reply: func(int, nlq.ChatRequest) (*nlq.ChatResponse, error) { return c.resp, c.err }}
@@ -259,6 +260,9 @@ func TestAskClarifyRejectAndOutage(t *testing.T) {
 		}
 		if ans.Status != c.status || ans.Message == "" || ans.Result != nil {
 			t.Errorf("%s: %+v", c.name, ans)
+		}
+		if c.name == "switched off" && !strings.Contains(ans.Message, "turned off by your admin") {
+			t.Errorf("switched off: message %q", ans.Message)
 		}
 	}
 }

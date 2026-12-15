@@ -41,6 +41,9 @@ export class LiveHub {
         const parts = subject.split(".");
         // Commands (request/reply) and per-word partial transcripts are not facts for the screens.
         if (parts[3] === "cmd" || subject.endsWith(".live.segment_partial")) return;
+        // A company on simulated traffic (a demo company) shows only the simulation: real ACD and
+        // phone events for its seeded queues and agents would appear next to the simulated ones.
+        if (this.sim?.has(parts[1]!) && !String((env as { source?: string }).source ?? "").startsWith("service/web-admin")) return;
         this.onEvent(parts[1]!, env);
       });
     }

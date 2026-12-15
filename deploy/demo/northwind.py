@@ -26,6 +26,7 @@ Writes, git-ignored:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -872,7 +873,7 @@ def connect_orders():
             "connector": "webhook", "name": name,
             "config": {"url": f"{o}/events", "live_events": False, "log_calls": False,
                        "lookup_url": f"{o}/lookup", "ticket_url": f"{o}/tickets"},
-            "secrets": {"signing_secret": "whsec_" + secrets.token_urlsafe(32)}})
+            "secrets": {"signing_secret": "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()}})
         print(f"northwind: order system connected to integrations (connection {made.get('id')})")
     except (urllib.error.URLError, OSError, ValueError) as e:
         print(f"northwind: could not connect the order system to integrations ({e}); run `python3 deploy/demo/northwind.py connect` once the stack is up")

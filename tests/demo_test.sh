@@ -70,7 +70,7 @@ check_data() {
   kb=$(sql "SELECT count(*) || '/' || count(*) FILTER (WHERE lang = 'ar') FROM insight_knowledge_articles WHERE tenant_id = '$TID'")
   qa=$(sql "SELECT count(*) FROM rpt_qa_evaluations WHERE tenant_id = '$TID'")
   info "company $demo; queues $q; agents $a; supervisors+admin $s; AI agents $ai; $calls calls over $days days; customers $cust; KB $kb (all/ar); QA $qa"
-  if [ "$demo" = "Northwind Demo|t" ] && [ "$q" = 6 ] && [ "$a" = 38 ] && [ "$s" = 4 ] && [ "$ai" = "Huda,Noor,Rayan,Sami" ] \
+  if [ "$demo" = "Northwind Demo|true" ] && [ "$q" = 6 ] && [ "$a" = 38 ] && [ "$s" = 4 ] && [ "$ai" = "Huda,Noor,Rayan,Sami" ] \
      && [ "${days:-0}" -ge 175 ] && [ "${calls:-0}" -ge 100000 ] && [ "$cust" -ge 5000 ] && [ "${kb%/*}" -ge 20 ] && [ "${qa:-0}" -gt 1000 ]; then
     pass data "6 queues, 38 agents, 4 AI agents, $days days of history ($calls calls), $cust customers, KB ${kb%/*}"
   else
@@ -87,7 +87,7 @@ check_signin() {
   info "Northwind supervisor $email: HTTP $code, $(jq -c '.tenants' <<<"$me" 2>/dev/null | cut -c1-200)"
   local nw_ok=0 acme_ok=0
   [ "$code" = 200 ] && [ "$(jq -r '.tenants[0].demo' <<<"$me")" = true ] && [ "$(jq -r '.tenants[0].id' <<<"$me")" = "$TID" ] && nw_ok=1
-  acme_pw=$(awk '$2 == "admin@acme.local" {print $3}' "$COMPOSE_DIR/secrets/web-admin-logins.txt" 2>/dev/null)
+  acme_pw=$(awk -v e=admin@acme.local '$0 ~ " "e" " {for (i=1;i<=NF;i++) if ($i==e) print $(i+1)}' "$COMPOSE_DIR/secrets/web-admin-logins.txt" 2>/dev/null)
   if [ -n "$acme_pw" ]; then
     code=$(login "$WORK/acme.jar" admin@acme.local "$acme_pw")
     me=$(get "$WORK/acme.jar" /auth/me)
@@ -108,6 +108,7 @@ check_live() {
   snap=$(get "$WORK/nw.jar" "/tenants/$TID/live/snapshot")
   sim=$(jq -r '.simulated' <<<"$snap")
   queues=$(jq -r '[.queues[]? | (.name // .queue)] | sort | join(",")' <<<"$snap")
+  local dups; dups=$(jq '[.queues[]? | (.name // .queue)] | length - (unique | length)' <<<"$snap")
   info "Northwind live: simulated=$sim, queues: $queues, agents $(jq '.agents | length' <<<"$snap")"
   acme_sim=skipped
   if [ -s "$WORK/acme.jar" ]; then
@@ -115,7 +116,7 @@ check_live() {
     acme_sim=$(get "$WORK/acme.jar" "/tenants/$ta/live/snapshot" | jq -r '.simulated')
     info "acme live: simulated=$acme_sim"
   fi
-  if [ "$sim" = true ] && grep -q "Arabic priority line" <<<"$queues" && grep -q "Customer support" <<<"$queues" && [ "$acme_sim" != true ]; then
+  if [ "$sim" = true ] && [ "${dups:-1}" = 0 ] && grep -q "Arabic priority line" <<<"$queues" && grep -q "Customer support" <<<"$queues" && [ "$acme_sim" != true ]; then
     pass live "demo wallboard runs simulated calls in Northwind's queues; acme stays on real events"
   else
     fail live "live simulation not as expected (LIVE_SIMULATOR must be demo)"
@@ -131,7 +132,7 @@ check_orders() {
             "http://127.0.0.1:8095/api/v1/tenants/$TID/integrations/lookup?phone=$(jq -rn --arg p "$phone" '$p|@uri')")
   info "order system: $health"
   info "integrations lookup $phone: $(cut -c1-300 <<<"$found")"
-  if grep -q '"ok": true' <<<"$health" && grep -q "Northwind" <<<"$found"; then
+  if grep -q '"ok": true' <<<"$health" && [ "$(jq '[.matches[]? | select(.phone == "'"$phone"'")] | length' <<<"$found")" -ge 1 ]; then
     pass orders "mock order system up; integrations finds the caller through it"
   else
     fail orders "order system or its integrations connection is not working"

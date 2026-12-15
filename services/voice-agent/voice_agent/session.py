@@ -886,10 +886,12 @@ class VoiceSession:
                                                   self._context(confirmed=confirmed, approvals=approvals))
             decision = policy.get("decision", "deny")
             if decision == "allow":
-                return await self._run_tool(call.name, policy.get("arguments") or call.arguments)
+                return await self._run_tool(call.name, policy.get("arguments") or call.arguments,
+                                            grant=policy.get("grant"), tool_call_id=call.id)
         return {"error": "denied", "reasons": ["authorization did not converge"]}
 
-    async def _run_tool(self, name: str, args: dict[str, Any]) -> Any:
+    async def _run_tool(self, name: str, args: dict[str, Any], *, grant: str | None = None,
+                        tool_call_id: str = "") -> Any:
         if name == END_CALL:
             self._pending_end = (str(args.get("outcome") or "resolved"), str(args.get("summary") or ""))
             return {"ok": True}
@@ -905,7 +907,8 @@ class VoiceSession:
         self.tools_called += 1
         t0 = time.monotonic()
         task = asyncio.ensure_future(self.d.tools.run(spec, args, tenant_id=self.info.tenant_id,
-                                                      call_id=self.info.call_id))
+                                                      call_id=self.info.call_id, grant=grant,
+                                                      tool_call_id=tool_call_id))
         try:
             await asyncio.wait_for(asyncio.shield(task), self._scaled(self.agent.hold_after_ms / 1000))
         except TimeoutError:

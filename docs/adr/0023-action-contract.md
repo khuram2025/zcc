@@ -1,0 +1,152 @@
+# ADR 0023: Action contract for AI agents and the copilot
+
+Status: Proposed (build plan task P0-07, 2026-12-15). Owners to approve: ai-gateway, integrations,
+voice-agent, channels (chat agent), conv-intel (copilot), web-admin (approval and audit screens).
+
+## Context
+
+The sales deck shows AI agents that do things in other systems: look up an order, open a case, book a
+callback, issue a refund, update a CRM record. Pieces of this exist but do not join up:
+
+- The AI gateway has a deterministic tool policy engine (`internal/policy`) and a binding check,
+  `POST /tenants/{tid}/ai/tool_authorizations`, that returns `allow`, `needs_confirmation`,
+  `needs_approval` or `deny` with the canonical arguments.
+- The voice agent asks the caller to confirm and a supervisor to approve, then calls the binding
+  check again before it runs a tool.
+- integrations offers one read tool (`crm_lookup_contact`) at `POST /tenants/{tid}/tools/{tool}/invoke`.
+  It accepts an `authorization_id` but does not check it: any service token can run any tool with any
+  arguments, so the policy decision is advisory once a call leaves the gateway.
+- Nothing writes an action to the audit log.
+
+A write action needs the decision to be binding where the action runs, and a record a supervisor or
+auditor can read later. The voice agent, the chat agent and the copilot must use the same path, so a rule
+written once applies to all three.
+
+## Decision
+
+### 1. Declaring an action
+
+integrations owns the action catalogue. `GET /tenants/{tid}/tools` returns each action as:
+
+| Field | Meaning |
+|-------|---------|
+| `name` | Stable id the model sees, `snake_case` (`create_ticket`). |
+| `description` | What the model is told the action does. |
+| `input_schema` | JSON Schema of the arguments (the AI gateway's supported subset). |
+| `kind` | `read` (no change anywhere) or `write` (changes something outside the conversation). |
+| `risk` | `low`, `medium`, `high`. Drives the default policy below. |
+| `reversible` | `true` when an `undo` action exists and is declared. |
+| `undo` | Name of the action that reverses it, if any. |
+| `idempotency` | `tool_call` (a retry with the same tool-call id does not repeat the change) or `none`. |
+| `capability` | The connector capability that runs it (`contact_lookup`, `ticket_create`, ...). |
+| `default_effect` | Suggested starting policy: `allow` for reads, `confirm` for low/medium writes, `approve` for high. |
+
+The tenant's AI gateway policy (`tool_policy.tools.<name>`) is what decides. The catalogue's
+`default_effect` is only a starting point the console offers when an admin turns an action on.
+An action that is not in the tenant's policy is denied and never offered to the model.
+
+### 2. Authorising one call: the action grant
+
+The binding check stays `POST /tenants/{tid}/ai/tool_authorizations`. When the decision is `allow` and the
+gateway has a grant key, the reply also carries `grant`: a compact JWS that says this exact call may run
+once, now.
+
+- Header: `alg EdDSA`, `kid ai-gateway`, `typ zc-action-grant+jwt`.
+- Claims: `iss zenconnect/ai-gateway`, `aud integrations`, `sub service:ai-gateway`, `tid`, `jti` (UUIDv7,
+  the grant id), `iat`, `exp` (60 s), `tool`, `args_sha256`, `conversation_id`, `tool_call_id`,
+  `effect` (the effect the policy required: `allow`, `confirm` or `approve`), `caller_confirmed`,
+  `approvals` (`[{role, by}]`), `source` (the caller's token subject, e.g. `service:voice-agent`).
+- `args_sha256` is the hex SHA-256 of the canonical JSON of the arguments: parse, numbers as IEEE-754
+  doubles, object keys sorted, no insignificant white space, no HTML escaping (Go `encoding/json` with
+  `SetEscapeHTML(false)`, as both services implement it). Identifiers that do not fit in a double must be
+  strings in the schema.
+- The grant key is the gateway's own Ed25519 key (`AI_GATEWAY_GRANT_KEY` in `secrets/ai-gateway.env`, made by
+  `service-keys.sh`). Its public key is in
+  `secrets/action-grant-jwks.json`, which is mounted only into integrations. It is not in
+  `service-jwks.json`, so a grant can never be used as a bearer token and no other service key can sign
+  a grant.
+
+The `tool_call.decided` event is unchanged and never carries the grant.
+
+### 3. Running it
+
+The runtime (voice agent, chat agent, copilot back end) calls
+`POST /tenants/{tid}/tools/{tool}/invoke` with its own service token and
+
+```json
+{"arguments": {...}, "grant": "<jws>", "conversation_id": "...", "tool_call_id": "..."}
+```
+
+using the gateway's canonical `policy.arguments`. integrations checks, in order: the grant's signature,
+`kid`, `typ`, `iss`, `aud`, lifetime (at most 120 s, not expired), `tid` equal to the path, `tool` equal to
+the path, `args_sha256` equal to the hash of the arguments it received, and `jti` not used before. Any
+failure is `403 grant_invalid` and nothing runs. A used `jti` is `409 grant_used`.
+
+- `write` actions always need a grant.
+- `read` actions take a grant when one is sent (and check it). Without one they run for service callers,
+  so existing callers keep working; `INTEGRATIONS_REQUIRE_GRANT_FOR_READS=1` makes the grant compulsory and
+  will be the default from release 1.0.
+- Used grant ids are kept in memory until they expire (one integrations instance per appliance). The HA
+  task (P6) moves this to Postgres with a unique key.
+
+### 4. People in the loop
+
+The policy decides whether a person must agree; the runtime asks them; the gateway records who agreed:
+
+- `confirm`: the customer agrees (voice: "press 1 or say yes"; chat: a confirm button). The runtime sends
+  `context.caller_confirmed = true` on the binding check.
+- `approve`: a person with one of the rule's `approver_roles` approves in the console (the voice agent's
+  `POST /sessions/{sid}/approvals/{aid}` today; one approvals inbox for all channels in P2). The runtime
+  sends `context.approvals = [{role, by}]`.
+- Copilot: the agent who clicks "Run" is the person; the copilot sends `approvals = [{role: "agent", by}]`
+  and policies that allow copilot use list `agent` as an approver role.
+
+Context comes only from systems the runtime trusts, never from model output (unchanged from the gateway's
+README). The grant copies `caller_confirmed` and `approvals`, so the audit row shows who agreed.
+
+### 5. Audit
+
+integrations writes one `audit_log` row (migration 003, append-only for `zen_app`) per invocation attempt
+that passed authentication: `action` = `ai.action.executed`, `ai.action.failed` or `ai.action.refused`,
+`target` = `action/<tool>`, and `detail`:
+
+`tool, kind, risk, grant_id, conversation_id, tool_call_id, args_sha256, effect, caller_confirmed,
+approvals, source, outcome, error, ms, connector, ref` (the record the action created, e.g. a ticket id).
+
+Arguments and results are not stored (they can hold customer data); the hash proves which arguments ran.
+It also publishes `zc.<tid>.integration.action.executed|failed|refused` (stream ZC_INTEGRATION) with the same detail.
+
+### 6. First actions
+
+| Action | Kind | Risk | Runs on |
+|--------|------|------|---------|
+| `crm_lookup_contact` | read | low | every connector with `contact_lookup` |
+| `create_ticket` | write | medium | the first enabled connection with `ticket_create` (the webhook connector today; Dynamics, Salesforce, Oracle in P3) |
+
+`create_ticket` sends the webhook envelope `ticket.create` with the tool-call id as the message id, and
+returns `{ticket_id, url}` from the receiver's JSON reply when it gives one.
+
+## Consequences
+
+- A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the
+  policy did not allow for those exact arguments in the last minute.
+- Every runtime must pass the grant through. The voice agent does (`executor.type = integration`); the chat
+  agent and copilot adopt it in P2-05 and P2-08.
+- The appliance gets one more key to back up with `secrets/`.
+- P3 adds actions by declaring them in integrations and adding the connector capability; no change to the
+  gateway or the runtimes.
+
+## Test
+
+`tests/phase1m_test.sh` (make test-phase1m) on the running stack, offline mocks: a voice-agent session on
+a simulated line, real AI gateway (mock model), real integrations and a webhook receiver. The caller asks
+for `crm_lookup_contact` (read, allowed) and `create_ticket` (write, needs confirmation, the caller presses
+1). Checks: both actions ran through grants, the receiver got exactly one `ticket.create`, both audit rows
+are there with the grant ids, and integrations refuses a write without a grant, a replayed grant and a
+grant for other arguments.
+
+## Open questions
+
+- Approvals inbox: one console screen for voice, chat and copilot approvals (P2).
+- Undo: who may run an `undo` action, and for how long after the original.
+- Rate limits per action across conversations (fraud), beyond the gateway's per-conversation caps.

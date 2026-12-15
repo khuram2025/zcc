@@ -20,6 +20,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connector"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/engine"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/events"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/grant"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/secrets"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/store"
 )
@@ -34,6 +35,11 @@ type Server struct {
 	Log      *slog.Logger
 	// Ready reports dependency health for /readyz (nil = always ready).
 	Ready func(ctx context.Context) error
+	// Grants checks AI gateway action grants (ADR 0023). Nil: write actions
+	// are refused.
+	Grants *grant.Verifier
+	// RequireGrantForReads makes a grant compulsory for read actions too.
+	RequireGrantForReads bool
 }
 
 // Handler returns the routes.
@@ -815,61 +821,4 @@ func (s *Server) retryCallLog(w http.ResponseWriter, r *http.Request) {
 		s.Engine.Kick()
 		writeJSON(w, 200, logJSON(l))
 	}
-}
-
-// ---- AI tools ------------------------------------------------------------------------
-
-// Tools are offered to AI agents through the agent runtime. The runtime
-// must get an "allow" from the AI gateway's tool_authorizations before
-// invoking, and then call with the gateway's canonical arguments; only
-// service tokens may invoke. Only read-only tools exist so far.
-var tools = []map[string]any{{
-	"name":        "crm_lookup_contact",
-	"description": "Find the caller's record in the connected CRMs by phone number. Returns names, companies and record links.",
-	"input_schema": map[string]any{
-		"type": "object", "additionalProperties": false, "required": []string{"phone"},
-		"properties": map[string]any{"phone": map[string]any{"type": "string", "description": "Phone number, ideally E.164"}},
-	},
-	"side_effects": "none",
-}}
-
-func (s *Server) listTools(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, 200, map[string]any{"items": tools, "next_cursor": nil})
-}
-
-func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("tool") != "crm_lookup_contact" {
-		problem(w, 404, "not_found", "Unknown tool", "")
-		return
-	}
-	var req struct {
-		Arguments struct {
-			Phone string `json:"phone"`
-		} `json:"arguments"`
-		AuthorizationID string `json:"authorization_id"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	res, err := s.Engine.Lookup(r.Context(), r.PathValue("tenant_id"), req.Arguments.Phone)
-	if errors.Is(err, engine.ErrBadPhone) {
-		problem(w, 422, "validation_failed", "Invalid phone", "", connector.FieldError{Field: "arguments.phone", Message: "not a phone number"})
-		return
-	}
-	if err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	// Give the model only what it needs: no internal ids or owner ids.
-	type slim struct {
-		Name    string `json:"name"`
-		Type    string `json:"type"`
-		Company string `json:"company,omitempty"`
-		Source  string `json:"source"`
-	}
-	out := []slim{}
-	for _, m := range res.Matches {
-		out = append(out, slim{Name: m.DisplayName, Type: m.Type, Company: m.Company, Source: m.Connector})
-	}
-	writeJSON(w, 200, map[string]any{"result": map[string]any{"phone": res.Phone, "matches": out}})
 }

@@ -39,6 +39,8 @@ const (
 	CapCallEvents Capability = "call_events"
 	// CapMissedCallNotify posts a notification when an inbound call is missed.
 	CapMissedCallNotify Capability = "missed_call_notify"
+	// CapTicketCreate opens a ticket or case (the create_ticket AI action, ADR 0023).
+	CapTicketCreate Capability = "ticket_create"
 )
 
 // FieldType is the type of a config or secret field.
@@ -195,6 +197,34 @@ type PresenceReader interface {
 // CallEventSink receives live call events (best effort, not retried).
 type CallEventSink interface {
 	DeliverCallEvent(ctx context.Context, ev LiveCallEvent) error
+}
+
+// TicketCreator opens a ticket or case in the remote system. It must be
+// idempotent on req.IdempotencyKey: a retry with the same key returns the
+// first ticket. It returns ErrNotConfigured when this connection is not set
+// up for tickets, so the engine tries the next one.
+type TicketCreator interface {
+	CreateTicket(ctx context.Context, req TicketRequest) (TicketRef, error)
+}
+
+// ErrNotConfigured: the connection does not do this (optional settings unset).
+var ErrNotConfigured = errors.New("not configured on this connection")
+
+// TicketRequest is a new ticket. Text fields come from an AI action's
+// arguments, which the AI gateway has checked against the action's schema.
+type TicketRequest struct {
+	IdempotencyKey string `json:"-"`
+	Subject        string `json:"subject"`
+	Details        string `json:"details,omitempty"`
+	Priority       string `json:"priority,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	CallerNumber   string `json:"caller_number,omitempty"`
+}
+
+// TicketRef is the ticket the remote system created.
+type TicketRef struct {
+	ID  string `json:"ticket_id"`
+	URL string `json:"url,omitempty"`
 }
 
 // MissedCallNotifier posts a missed-call notification.

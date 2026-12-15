@@ -41,7 +41,8 @@ Run the service: copy `.env.example` to `.env`, then `voice-agent` (or the Docke
 - **Tools.** Every call, including `end_call`, `transfer_to_human` and `collect_dtmf`, is
   authorised by ai-gateway with trusted context: facts from the IVR or tool results,
   caller confirmation by keypad or a spoken yes/no, and supervisor approvals. Fails closed.
-  Executors: `mock`, `http`, and `knowledge` (conv-intel search).
+  Executors: `mock`, `http`, `knowledge` (conv-intel search) and `integration` (an action in
+  services/integrations, sent with the AI gateway's single-use action grant, ADR 0023).
 - **Handoff.** Caller asks for a person, emergency words, policy, low confidence, turn
   limits, model or speech failure: the caller hears one sentence, then the call goes to the
   ACD queue with language skills, intent and priority, plus a brief for the human agent.

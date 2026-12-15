@@ -7,8 +7,9 @@ P1C_CHECKS  ?=
 P1D_CHECKS  ?=
 P1E_CHECKS  ?=
 P1L_CHECKS  ?=
+P1M_CHECKS  ?=
 
-.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l ps logs env migrate provision
+.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m ps logs env migrate provision
 
 env:
 	bash $(COMPOSE_DIR)/gen-env.sh
@@ -59,6 +60,9 @@ test-phase1e:
 # an AI voice agent answers a phone number: IVR -> voice agent -> tool call -> queue handover (build plan P0-10)
 test-phase1l:
 	bash tests/phase1l_test.sh $(P1L_CHECKS)
+
+test-phase1m:
+	bash tests/phase1m_test.sh $(P1M_CHECKS)
 
 test-phase1b:
 	bash tests/phase1b_test.sh $(P1B_CHECKS)

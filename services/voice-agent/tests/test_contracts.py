@@ -115,6 +115,52 @@ async def test_gateway_problem_carries_fallback_and_authorize_fails_closed():
         await srv.close()
 
 
+async def test_action_grant_reaches_integrations():
+    """ADR 0023: the gateway's grant comes back from authorize and goes, with the runtime's own token and
+    the canonical arguments, to integrations' invoke; a refusal there is a tool failure, not a result."""
+    key = Ed25519PrivateKey.generate()
+    verifier = JwtVerifier("integrations", jwks=jwks_for(key.public_key()))
+    seen: dict = {}
+
+    async def authz(req: web.Request) -> web.Response:
+        return web.json_response({"policy": {"decision": "allow", "arguments": {"subject": "Printer"}},
+                                  "grant": "g.r.ant", "grant_id": "gid-1"})
+
+    async def invoke(req: web.Request) -> web.Response:
+        seen["principal"] = await verifier.verify(req.headers["Authorization"][7:])
+        seen["body"] = await req.json()
+        seen["tool"] = req.match_info["tool"]
+        if seen["body"].get("grant") != "g.r.ant":
+            return web.json_response({"code": "grant_required"}, status=403)
+        return web.json_response({"result": {"ticket_id": "T-1"}, "grant_id": "gid-1"})
+
+    app = web.Application()
+    app.router.add_post(f"/api/v1/tenants/{TENANT}/ai/tool_authorizations", authz)
+    app.router.add_post(f"/api/v1/tenants/{TENANT}/integrations/tools/{{tool}}/invoke", invoke)
+    srv = await start(app)
+    minter = Ed25519Minter(key.private_bytes_raw().hex())
+    brain = GatewayBrain(str(srv.make_url("")), minter)
+    runner = ToolRunner(tokens=minter)
+    try:
+        policy = await brain.authorize(TENANT, "call-1", ToolCall("tc9", "create_ticket", {"subject": "Printer"}), {})
+        assert policy["grant"] == "g.r.ant" and policy["grant_id"] == "gid-1"
+        from voice_agent.agents import ToolSpec
+        spec = ToolSpec("create_ticket", "", {}, executor={"type": "integration", "url": str(srv.make_url(""))})
+        got = await runner.run(spec, policy["arguments"], tenant_id=TENANT, call_id="call-1", grant=policy["grant"],
+                               tool_call_id="tc9")
+        assert got == {"ticket_id": "T-1"} and seen["tool"] == "create_ticket"
+        assert seen["body"] == {"arguments": {"subject": "Printer"}, "conversation_id": "call-1", "tool_call_id": "tc9",
+                                "grant": "g.r.ant"}
+        assert seen["principal"].subject == "service:voice-agent" and seen["principal"].tenant_id == TENANT
+        from voice_agent.tools import ToolExecutionError
+        with pytest.raises(ToolExecutionError, match="403 grant_required"):
+            await runner.run(spec, {"subject": "Printer"}, tenant_id=TENANT, call_id="call-1")
+    finally:
+        await runner.close()
+        await brain.close()
+        await srv.close()
+
+
 # --- speech providers -----------------------------------------------------------------------------
 
 

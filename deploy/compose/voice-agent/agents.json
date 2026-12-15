@@ -1,5 +1,5 @@
 {
-  "$comment": "Appliance agents for the compose stack (P0-10). Same agents and tools as services/voice-agent/config/agents.dev.json, with service addresses inside the compose network. Profile 'appliance' uses the on-site recognizer in conv-intel and a tone voice, so calls work with no API keys; switch an agent to 'cascade_cloud' once an OpenAI key is set in .env. API keys never go here: providers name the environment variable that holds them.",
+  "$comment": "Appliance agents for the compose stack (P0-10). Same agents and tools as services/voice-agent/config/agents.dev.json, with service addresses inside the compose network. Profile 'appliance' uses the on-site recognizer in conv-intel and a tone voice, so calls work with no API keys; switch an agent to 'cascade_cloud' once an OpenAI key is set in .env. API keys never go here: providers name the environment variable that holds them. P0-07 (ADR 0023): crm_lookup_contact and create_ticket run in services/integrations with the AI gateway's action grant.",
   "speech_providers": {
     "conv-intel": {
       "type": "zc-speech",
@@ -235,6 +235,59 @@
               "confirm_prompt": {
                 "en": "I'm about to refund {amount} {currency}.",
                 "ar": "سأقوم باسترداد {amount} {currency}."
+              }
+            },
+            {
+              "name": "crm_lookup_contact",
+              "description": "Find the caller's record in the company's CRM by phone number.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "phone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "phone"
+                ],
+                "additionalProperties": false
+              },
+              "executor": {
+                "type": "integration",
+                "url": "http://integrations:8095"
+              }
+            },
+            {
+              "name": "create_ticket",
+              "description": "Open a support ticket for the caller's problem. The caller is asked to confirm.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string"
+                  },
+                  "details": {
+                    "type": "string"
+                  },
+                  "priority": {
+                    "enum": [
+                      "normal",
+                      "high"
+                    ]
+                  }
+                },
+                "required": [
+                  "subject"
+                ],
+                "additionalProperties": false
+              },
+              "executor": {
+                "type": "integration",
+                "url": "http://integrations:8095"
+              },
+              "confirm_prompt": {
+                "en": "I'll open a ticket about {subject}.",
+                "ar": "سأفتح طلب دعم بخصوص {subject}."
               }
             }
           ],

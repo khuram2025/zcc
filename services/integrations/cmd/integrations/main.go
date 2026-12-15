@@ -22,6 +22,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/webhook"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/engine"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/events"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/grant"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/netguard"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/secrets"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/server"
@@ -109,8 +110,22 @@ func run(log *slog.Logger) error {
 		DefaultCountryCode: os.Getenv("INTEGRATIONS_DEFAULT_COUNTRY_CODE"),
 	})
 
+	// AI action grants (ADR 0023): the AI gateway's grant key only, never the bearer-token keys.
+	var grants *grant.Verifier
+	if f := os.Getenv("INTEGRATIONS_GRANT_JWKS_FILE"); f != "" {
+		gk, err := auth.LoadJWKSFile(f)
+		if err != nil {
+			return err
+		}
+		grants = &grant.Verifier{Keys: gk}
+		log.Info("action grants checked", "keys", len(gk))
+	} else {
+		log.Warn("INTEGRATIONS_GRANT_JWKS_FILE not set: AI write actions are refused")
+	}
+	requireReads, _ := strconv.ParseBool(os.Getenv("INTEGRATIONS_REQUIRE_GRANT_FOR_READS"))
+
 	srv := &server.Server{
-		Store: st, Engine: eng, Log: log,
+		Store: st, Engine: eng, Log: log, Grants: grants, RequireGrantForReads: requireReads,
 		Verifier: &auth.Verifier{Keys: keys, Issuer: env("AUTH_ISSUER", "zenconnect"), Audience: env("AUTH_AUDIENCE", "integrations")},
 		Ready: func(ctx context.Context) error {
 			if err := st.Ping(ctx); err != nil {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/auth"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/config"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/events"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/providers"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/router"
@@ -65,6 +67,7 @@ type harness struct {
 	cloud2 *providers.Mock
 	local  *providers.Mock
 	pub    *events.LogPublisher
+	grants *grant.Signer
 	mu     sync.Mutex
 	seen   map[string][]ai.Request // provider -> requests
 }
@@ -78,7 +81,9 @@ func newHarnessWith(t *testing.T, svc *settings.Service) *harness {
 		t.Fatal(err)
 	}
 	pubKey, priv, _ := ed25519.GenerateKey(rand.Reader)
-	h := &harness{t: t, priv: priv, pub: &events.LogPublisher{}, seen: map[string][]ai.Request{}}
+	_, grantKey, _ := ed25519.GenerateKey(rand.Reader)
+	h := &harness{t: t, priv: priv, pub: &events.LogPublisher{}, seen: map[string][]ai.Request{},
+		grants: &grant.Signer{Key: grantKey, Kid: "ai-gateway"}}
 	h.cloud, h.cloud2, h.local = providers.NewMock("cloud", ai.Cloud), providers.NewMock("cloud2", ai.Cloud), providers.NewMock("local", ai.Local)
 	for _, m := range []*providers.Mock{h.cloud, h.cloud2, h.local} {
 		m := m
@@ -103,7 +108,7 @@ func newHarnessWith(t *testing.T, svc *settings.Service) *harness {
 	s := &Server{
 		Cfg: cfg, Router: router.New(provs, nil, cfg.Providers), Meter: meter.New(cfg.Pricing), Events: h.pub,
 		Verifier: &auth.Verifier{Keys: auth.StaticKeys{"k1": pubKey}, Issuer: "zenconnect", Audience: "ai-gateway"},
-		Settings: svc,
+		Settings: svc, Grants: h.grants,
 	}
 	if svc != nil {
 		svc.Events = h.pub
@@ -330,6 +335,52 @@ func TestToolPolicyFlow(t *testing.T) {
 	}
 	if n != 4 {
 		t.Errorf("tool decision events = %d, want 4", n)
+	}
+}
+
+// ADR 0023: an allowed tool call comes back with a signed action grant bound to
+// the canonical arguments and the people who agreed; other decisions carry none.
+func TestAuthorizationGrant(t *testing.T) {
+	h := newHarness(t)
+	tok := h.token(nil)
+	authz := "/api/v1/tenants/" + tenantA + "/ai/tool_authorizations"
+	call := map[string]any{"id": "tc-7", "name": "issue_refund", "arguments": map[string]any{"amount": 500}}
+	_, out := h.do("POST", authz, tok, map[string]any{"conversation_id": "g-1", "tool_call": call,
+		"context": map[string]any{"caller_confirmed": true}})
+	if out["policy"].(map[string]any)["decision"] != "needs_approval" || out["grant"] != nil {
+		t.Fatalf("needs_approval must not carry a grant: %v", out)
+	}
+	_, out = h.do("POST", authz, tok, map[string]any{"conversation_id": "g-1", "tool_call": call,
+		"context": map[string]any{"approvals": []map[string]any{{"role": "supervisor", "by": "user:42"}}}})
+	g, _ := out["grant"].(string)
+	parts := strings.Split(g, ".")
+	if out["policy"].(map[string]any)["decision"] != "allow" || len(parts) != 3 || out["grant_id"] == nil {
+		t.Fatalf("allow without a grant: %v", out)
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	if !ed25519.Verify(h.grants.Key.Public().(ed25519.PublicKey), []byte(parts[0]+"."+parts[1]), sig) {
+		t.Fatal("grant signature does not verify with the grant key")
+	}
+	var c grant.Claims
+	pb, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	if err := json.Unmarshal(pb, &c); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := grant.ArgsHash([]byte(`{"amount":500}`))
+	switch {
+	case c.Tool != "issue_refund" || c.TenantID != tenantA || c.ToolCallID != "tc-7" || c.ConversationID != "g-1":
+		t.Fatalf("call binding: %+v", c)
+	case c.ArgsSHA256 != want:
+		t.Fatalf("args hash %s, want %s", c.ArgsSHA256, want)
+	case c.Effect != "approve" || len(c.Approvals) != 1 || c.Approvals[0].By != "user:42":
+		t.Fatalf("who agreed: %+v", c)
+	case c.Source != "service:agent-runtime" || c.ID != out["grant_id"] || c.Issuer != grant.Issuer:
+		t.Fatalf("ids: %+v", c)
+	}
+	for _, e := range h.pub.Events() {
+		if b, _ := json.Marshal(e); strings.Contains(string(b), g) {
+			t.Fatal("a grant leaked into an event")
+		}
 	}
 }
 

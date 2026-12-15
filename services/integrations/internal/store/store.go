@@ -129,8 +129,20 @@ type Store interface {
 	// PurgeCallLogs deletes finished jobs older than keep, across tenants.
 	PurgeCallLogs(ctx context.Context, keep time.Duration) (int64, error)
 
+	// AppendAudit writes one row to the shared audit_log (migration 003,
+	// append-only): actor_user_id is empty for service actions.
+	AppendAudit(ctx context.Context, tenantID string, e AuditEntry) error
+
 	Ping(ctx context.Context) error
 	Close()
+}
+
+// AuditEntry is one audit_log row.
+type AuditEntry struct {
+	ActorUserID string // web user id, or "" for a service
+	Action      string
+	Target      string
+	Detail      map[string]any
 }
 
 // connCursor encodes (created_at, id) for connection paging.

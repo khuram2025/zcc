@@ -157,7 +157,12 @@ class GatewayBrain:
                                  timeout=aiohttp.ClientTimeout(total=3)) as resp:
                 if resp.status != 200:
                     raise await self._problem(resp)
-                return (await resp.json()).get("policy") or {"decision": "deny", "reasons": ["no policy in reply"]}
+                body = await resp.json()
+                policy = body.get("policy") or {"decision": "deny", "reasons": ["no policy in reply"]}
+                if body.get("grant") and policy.get("decision") == "allow":
+                    # ADR 0023: the single-use action grant goes with the call to the service that runs it.
+                    policy = {**policy, "grant": body["grant"], "grant_id": body.get("grant_id")}
+                return policy
         except (aiohttp.ClientError, TimeoutError) as e:
             # Fail closed: a tool never runs without a positive decision.
             return {"decision": "deny", "reasons": [f"authorization unavailable: {e}"]}

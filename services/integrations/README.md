@@ -42,8 +42,13 @@ in front of the phone system.
 - **Click-to-dial**: `POST .../click_to_dial` checks that the signed-in
   person owns `from_extension` (web_users -> sip_subscribers), then sends
   `zc.<tid>.call.cmd.originate`.
-- **AI tools**: `crm_lookup_contact` is offered to AI agents; the runtime must
-  get an allow from the AI gateway's `tool_authorizations` first.
+- **AI actions** (ADR 0023): `crm_lookup_contact` (read) and `create_ticket` (write, on a webhook
+  connection's `ticket_url`) are declared with kind, risk, reversibility and a default policy at
+  `GET .../tools`. The runtime gets `allow` and a single-use action grant from the AI gateway's
+  `tool_authorizations`, then calls `invoke` with the grant; write actions are refused without a valid
+  grant for that tenant, action and arguments (`INTEGRATIONS_GRANT_JWKS_FILE`). Every attempt is written
+  to `audit_log` (`ai.action.executed|failed|refused`, no arguments) and published as
+  `zc.<tid>.integration.action.*`.
 
 ### Offline and on-site behaviour
 

@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/ai"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/auth"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/catalog"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/config"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/events"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/guard"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/policy"
@@ -48,6 +50,9 @@ type Server struct {
 	// Settings holds admin-console keys and model choices (nil without a
 	// database: the policy file alone decides routing).
 	Settings *settings.Service
+	// Grants signs action grants for allowed tool calls (ADR 0023; nil = no
+	// grants, and integrations then refuses write actions).
+	Grants *grant.Signer
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -419,7 +424,29 @@ func (s *Server) authorizeTool(w http.ResponseWriter, r *http.Request) {
 		s.denials.Add(1)
 	}
 	s.publishDecision(r.Context(), tid, correlationID(r), req.ConversationID, "authorization", req.ToolCall, d)
-	writeJSON(w, 200, map[string]any{"id": events.UUIDv7(), "conversation_id": req.ConversationID, "policy": d})
+	out := map[string]any{"id": events.UUIDv7(), "conversation_id": req.ConversationID, "policy": d}
+	if d.Decision == policy.Allow && s.Grants != nil {
+		// The action grant (ADR 0023): integrations runs a write action only
+		// with this, for exactly these arguments, once, within a minute.
+		args := []byte(d.Arguments)
+		if len(args) == 0 {
+			args = req.ToolCall.Arguments
+		}
+		gc := grant.Claims{TenantID: tid, ID: events.UUIDv7(), Tool: req.ToolCall.Name, ConversationID: req.ConversationID,
+			ToolCallID: req.ToolCall.ID, Effect: d.Required, CallerConfirmed: req.Context.CallerConfirmed}
+		for _, a := range req.Context.Approvals {
+			gc.Approvals = append(gc.Approvals, grant.Approval{Role: a.Role, By: a.By})
+		}
+		if c := claimsFrom(r.Context()); c != nil {
+			gc.Source = c.Subject
+		}
+		if tok, issued, err := s.Grants.Issue(gc, args); err != nil {
+			s.Log.Warn("action grant not issued", "tool", req.ToolCall.Name, "err", err)
+		} else {
+			out["grant"], out["grant_id"], out["grant_expires_at"] = tok, issued.ID, time.Unix(issued.Expiry, 0).UTC()
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) redact(w http.ResponseWriter, r *http.Request) {

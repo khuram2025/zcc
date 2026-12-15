@@ -70,6 +70,7 @@ func TenantFromSubject(subject string) string {
 var StreamSubjects = []string{
 	"zc.*.integration.contact.>", "zc.*.integration.call_log.>",
 	"zc.*.integration.connection.>", "zc.*.integration.presence.>",
+	"zc.*.integration.action.>",
 }
 
 // ErrNoResponders means nobody serves a command subject (e.g. telephony is down).

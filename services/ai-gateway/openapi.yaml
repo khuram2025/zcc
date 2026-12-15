@@ -91,6 +91,9 @@ paths:
         and then with `policy.arguments` (the canonical arguments that were
         checked). An allowed call counts toward the conversation's tool limits.
         `context` must come from systems the runtime trusts, never from model output.
+        When the decision is `allow` and the gateway has a grant key, the reply carries
+        `grant`: a 60-second, single-use action grant bound to the tenant, tool, canonical
+        arguments and the people who agreed (ADR 0023). Pass it to integrations' invoke.
       requestBody:
         required: true
         content:
@@ -113,6 +116,9 @@ paths:
                   id: { type: string }
                   conversation_id: { type: string }
                   policy: { $ref: "#/components/schemas/Decision" }
+                  grant: { type: string, description: "Action grant (compact JWS, typ zc-action-grant+jwt); only on allow" }
+                  grant_id: { type: string }
+                  grant_expires_at: { type: string, format: date-time }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }

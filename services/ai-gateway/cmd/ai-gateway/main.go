@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/catalog"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/config"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/events"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/providers"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/router"
@@ -167,7 +169,25 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	srv := &server.Server{
+	// Action grants (ADR 0023): the gateway's own key; its public half goes to integrations only.
+	var grants *grant.Signer
+	switch kid := env("AI_GATEWAY_GRANT_KID", "ai-gateway"); {
+	case os.Getenv("AI_GATEWAY_GRANT_KEY") != "":
+		if grants, err = grant.SignerFromHex(os.Getenv("AI_GATEWAY_GRANT_KEY"), kid); err != nil {
+			return fmt.Errorf("AI_GATEWAY_GRANT_KEY: %w", err)
+		}
+	case os.Getenv("AI_GATEWAY_GRANT_KEY_FILE") != "":
+		if grants, err = grant.LoadSigner(os.Getenv("AI_GATEWAY_GRANT_KEY_FILE"), kid); err != nil {
+			return err
+		}
+	}
+	if grants != nil {
+		log.Info("action grants on", "kid", grants.Kid)
+	} else {
+		log.Warn("AI_GATEWAY_GRANT_KEY not set: no action grants, so integrations refuses AI write actions")
+	}
+
+	srv := &server.Server{Grants: grants,
 		Cfg: cfg, Router: router.New(provs, missing, cfg.Providers), Meter: m, Events: pub, Log: log, Ready: ready, Settings: svc,
 		Verifier: &auth.Verifier{Keys: keys, Issuer: env("AUTH_ISSUER", "zenconnect"), Audience: env("AUTH_AUDIENCE", "ai-gateway")},
 	}

@@ -19,12 +19,14 @@ type Memory struct {
 	nextID int64
 	// WebUserExt maps "tenant|web_user_id" to an extension (tests).
 	WebUserExt map[string]string
-	Now        func() time.Time
+	// Audit holds AppendAudit rows (tests), keyed by tenant.
+	Audit map[string][]AuditEntry
+	Now   func() time.Time
 }
 
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
-	return &Memory{conns: map[string]*Connection{}, links: map[string][]UserLink{}, WebUserExt: map[string]string{}}
+	return &Memory{conns: map[string]*Connection{}, links: map[string][]UserLink{}, WebUserExt: map[string]string{}, Audit: map[string][]AuditEntry{}}
 }
 
 func (m *Memory) now() time.Time {
@@ -383,3 +385,21 @@ func (m *Memory) PurgeCallLogs(_ context.Context, keep time.Duration) (int64, er
 
 func (m *Memory) Ping(context.Context) error { return nil }
 func (m *Memory) Close()                     {}
+
+// AppendAudit records the row in memory.
+func (m *Memory) AppendAudit(_ context.Context, tid string, e AuditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Audit == nil {
+		m.Audit = map[string][]AuditEntry{}
+	}
+	m.Audit[tid] = append(m.Audit[tid], e)
+	return nil
+}
+
+// AuditRows returns a copy of tid's audit rows.
+func (m *Memory) AuditRows(tid string) []AuditEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]AuditEntry(nil), m.Audit[tid]...)
+}

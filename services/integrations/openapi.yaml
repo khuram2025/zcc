@@ -276,18 +276,24 @@ paths:
   /api/v1/tenants/{tenant_id}/integrations/tools:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:
-      summary: Tools AI agents may call (JSON Schema inputs)
-      responses: { "200": { description: Tools } }
+      summary: Actions AI agents may call (ADR 0023 declarations, JSON Schema inputs)
+      description: |
+        Each item: name, description, input_schema, kind (read | write), risk (low | medium | high),
+        reversible, undo, idempotency (tool_call | none), capability, default_effect, side_effects (v1).
+      responses: { "200": { description: Actions } }
   /api/v1/tenants/{tenant_id}/integrations/tools/{tool}/invoke:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
-      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact] } }
+      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket] } }
     post:
-      summary: Run a tool (service tokens only)
+      summary: Run an action (service tokens only)
       description: |
-        The agent runtime calls this only after the AI gateway's
-        tool_authorizations returned allow, passing the gateway's canonical
-        arguments. Results are trimmed for the model (no internal ids).
+        The runtime calls this after the AI gateway's tool_authorizations returned allow and a grant,
+        passing the gateway's canonical arguments and the grant (ADR 0023). Write actions need a valid,
+        unused grant for this tenant, action and arguments; read actions check one when sent (always
+        with INTEGRATIONS_REQUIRE_GRANT_FOR_READS=1). Every attempt after authentication is written to
+        audit_log (ai.action.executed | failed | refused) without arguments or results. Results are
+        trimmed for the model (no internal ids).
       requestBody:
         required: true
         content:
@@ -296,10 +302,16 @@ paths:
               type: object
               properties:
                 arguments: { type: object }
-                authorization_id: { type: string }
+                grant: { type: string, description: Action grant (compact JWS) from tool_authorizations }
+                conversation_id: { type: string }
+                tool_call_id: { type: string }
+                authorization_id: { type: string, deprecated: true, description: Ignored (v1) }
       responses:
-        "200": { description: Result }
+        "200": { description: "Result: {result, grant_id}" }
         "403": { $ref: "#/components/responses/Problem" }
+        "409": { description: "grant_used, or no_connection (no connection runs this action)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "422": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
 
 components:
   securitySchemes:

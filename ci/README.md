@@ -72,9 +72,10 @@ Run it locally with `ci/check-contracts.sh` (needs Node and PyYAML).
 `services/web-admin/ci.sh` builds the console and then runs `e2e/design-system.e2e.ts` against
 the public `/design-system` gallery in headless Chromium: axe (WCAG 2.1 A and AA) in light and
 dark at 320, 768 and 1440 px, no sideways overflow, keyboard use of the segmented control and
-table sorting, and a pixel comparison with the baselines in `e2e/visual/`. More than 3 % of
+table sorting, and a pixel comparison with the baselines in `e2e/visual/`. More than 5 % of
 pixels changed (`DS_MAX_DIFF`) fails the build; the new screenshots are written to
-`e2e/visual/.actual/`. After an intended visual change, refresh the baselines with
+`e2e/visual/.actual/` and uploaded as the job's `screens-...` artifact. Fonts are bundled
+(Inter, Noto Sans Arabic, JetBrains Mono), so only font smoothing differs between machines. After an intended visual change, refresh the baselines with
 `UPDATE_BASELINE=1 npx tsx e2e/design-system.e2e.ts` and commit them with the change.
 
 ## Secrets scan

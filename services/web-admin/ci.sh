@@ -28,12 +28,14 @@ npm test
 npm run build
 
 # Design system (P0-02): the /design-system gallery must pass axe (WCAG 2.1 AA) in light and dark at
-# 320, 768 and 1440 px and not drift from the screenshots in e2e/visual. Runner fonts differ a little
-# from the machine that took the baselines, so CI allows more pixel change (DS_MAX_DIFF).
+# 320, 768 and 1440 px and not drift from the screenshots in e2e/visual. All fonts are bundled, but
+# font smoothing on runners still differs from the machine that took the baselines by up to ~3.5% of
+# pixels at 320 px; a real layout change (a line that wraps, a section that moves) changes 8% or more.
+# Hence 5% (DS_MAX_DIFF). Failing screenshots are uploaded as the job's "screens-..." artifact.
 if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
   npx playwright install --with-deps chromium
 fi
-MAX_DIFF=${DS_MAX_DIFF:-0.03} OUT=${DS_OUT:-e2e/visual/.actual} npx tsx e2e/design-system.e2e.ts
+MAX_DIFF=${DS_MAX_DIFF:-0.05} OUT=${DS_OUT:-e2e/visual/.actual} npx tsx e2e/design-system.e2e.ts
 
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then

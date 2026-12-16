@@ -90,15 +90,18 @@ type SkillLevel struct {
 
 // Queue is a queue as stored.
 type Queue struct {
-	ID                   string         `json:"id"`
-	Name                 string         `json:"name"`
-	DisplayName          string         `json:"display_name"`
-	Number               *string        `json:"number"` // null for queues without voice
-	Channels             []string       `json:"channels"`
-	AutoAnswer           bool           `json:"auto_answer"`
-	Strategy             string         `json:"strategy"`
-	DefaultPriority      int            `json:"default_priority"`
-	SLASeconds           int            `json:"sla_seconds"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	DisplayName     string   `json:"display_name"`
+	Number          *string  `json:"number"` // null for queues without voice
+	Channels        []string `json:"channels"`
+	AutoAnswer      bool     `json:"auto_answer"`
+	Strategy        string   `json:"strategy"`
+	DefaultPriority int      `json:"default_priority"`
+	SLASeconds      int      `json:"sla_seconds"`
+	// Targets (P1-10, migration 073): null = none set.
+	ServiceLevelGoalPct  *float64       `json:"service_level_goal_pct"`
+	AbandonLimitPct      *float64       `json:"abandon_limit_pct"`
 	ShortAbandonSeconds  int            `json:"short_abandon_seconds"`
 	RingTimeoutSeconds   int            `json:"ring_timeout_seconds"`
 	WrapUpSeconds        int            `json:"wrap_up_seconds"`
@@ -240,6 +243,7 @@ func QueueToEngine(q Queue) engine.QueueConfig {
 	ec := engine.QueueConfig{
 		ID: q.ID, Name: q.Name, DisplayName: q.DisplayName, Number: deref(q.Number), Strategy: engine.Strategy(q.Strategy),
 		DefaultPriority: q.DefaultPriority, SLASeconds: q.SLASeconds, ShortAbandonSeconds: q.ShortAbandonSeconds,
+		ServiceLevelGoalPct: q.ServiceLevelGoalPct, AbandonLimitPct: q.AbandonLimitPct,
 		RingTimeoutSeconds: q.RingTimeoutSeconds, WrapUpSeconds: q.WrapUpSeconds, MaxWaitSeconds: q.MaxWaitSeconds,
 		MaxWaiting: q.MaxWaiting, BullseyeStepSeconds: q.BullseyeStepSeconds, NoAnswerAway: q.NoAnswerAway,
 		OverflowWhenNoAgents: q.OverflowWhenNoAgents, Overflow: q.Overflow, Enabled: q.Enabled,

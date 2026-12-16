@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { subjectMatches } from "../src/events/bus.js";
 import { makeEvent, parseEnvelope } from "../src/events/envelope.js";
 import { uuidv7 } from "../src/lib/uuid.js";
-import { TenantLive } from "../src/live/projection.js";
+import { queueTargets, TenantLive } from "../src/live/projection.js";
 import { generatePassword, passwordProblem, sipPasswordProblem } from "../src/auth/password.js";
 import { TokenIssuer } from "../src/auth/jwt.js";
 import { createLocalJWKSet, jwtVerify } from "jose";
@@ -178,6 +178,37 @@ describe("live projection", () => {
     t.apply(ev("zc.queue.contact.answered", { contact_id: "kx", queue_id: QD, call_id: "x1", extension: "1001", wait_seconds: 3 }, t0 + 3000));
     expect([...t.queues.values()].map((q) => q.name)).toEqual(["Dialer e2e"]);
     expect(t.calls.get("x1")).toMatchObject({ queue: "Dialer e2e", queue_id: QD, state: "talking" });
+  });
+
+  it("judges queues against their own targets (P1-10): ACD queues as the ACD says, demo queues here", () => {
+    const t = new TenantLive();
+    const t0 = Date.now() - 60_000;
+    const Q = "0193a1f2-0000-7000-8000-00000000000b";
+    const base = { queue_id: Q, name: "support", display_name: "Support", waiting: 0, longest_wait_seconds: 0, sla_seconds: 20, at: new Date(t0).toISOString() };
+    t.apply(ev("zc.queue.stats_updated", { ...base, today: { offered: 20, answered: 18, abandoned: 2, short_abandoned: 0, answered_within_sla: 13 },
+      service_level_pct: 65, service_level_goal_pct: 80, abandon_limit_pct: 5, abandon_rate_pct: 10, below_target: ["service_level", "abandon"] }, t0));
+    expect(queueTargets(t.queues.get(Q)!)).toEqual({ serviceLevel: 65, abandonRate: 10, goal: 80, limit: 5, below: ["service_level", "abandon"] });
+    // The ACD's crossing event updates the flag before the next stats snapshot.
+    t.apply(ev("zc.queue.on_target", { queue_id: Q, below_target: [] }, t0 + 1000));
+    expect(queueTargets(t.queues.get(Q)!).below).toEqual([]);
+    // No goal from the ACD: never below target, even at a low service level (80% is only a reference).
+    t.apply(ev("zc.queue.stats_updated", { ...base, today: { offered: 20, answered: 20, abandoned: 0, answered_within_sla: 10 }, service_level_pct: 50, below_target: [] }, t0 + 2000));
+    expect(queueTargets(t.queues.get(Q)!)).toMatchObject({ goal: null, below: [] });
+
+    // A simulated (demo) queue with targets from the company's queue settings.
+    const d = new TenantLive();
+    d.setTargets("Billing", 90, 5);
+    d.apply(ev("zc.call.started", { call_uuid: "s1", direction: "inbound", caller_id_number: "+15550100", queue: "Billing" }, t0));
+    d.apply(ev("zc.call.queued", { call_uuid: "s1", queue: "Billing" }, t0));
+    const q = d.queues.get("Billing")!;
+    expect(q).toMatchObject({ service_level_goal_pct: 90, abandon_limit_pct: 5 });
+    Object.assign(q, { answered: 8, abandoned: 1, answered_in_sla: 7 });
+    expect(queueTargets(q).below).toEqual([]); // 9 contacts: too few to judge
+    Object.assign(q, { answered: 9, abandoned: 1, answered_in_sla: 8 });
+    expect(queueTargets(q)).toMatchObject({ serviceLevel: 80, abandonRate: 10, below: ["service_level", "abandon"] });
+    // The browser rebuilds the projection from a snapshot and keeps the demo targets.
+    const b = TenantLive.fromSnapshot(d.snapshot());
+    expect(b.targets.get("Billing")).toEqual({ goal: 90, limit: 5 });
   });
 
   it("shows a direct extension call and frees the agent when it ends", () => {

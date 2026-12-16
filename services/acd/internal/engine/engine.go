@@ -105,6 +105,7 @@ type queue struct {
 	removed   bool           // deleted from config; kept until its contacts are gone
 	pos       map[string]int // agent id -> member position (1 = first)
 	rrPos     int            // round_robin: position of the last member offered (0 = none yet)
+	below     string         // targets missed at the last stats ("service_level,abandon"), for below/on target events
 }
 
 // position of an agent in the queue's member order (members missing from the
@@ -1836,9 +1837,11 @@ func (e *Engine) publishStats(now time.Time, force bool) {
 			continue
 		}
 		q.dirty, q.lastStats = false, now
+		st := e.stats(q, now)
 		e.sink.Event(e.tenantID, Event{
-			Type: "queue.stats_updated", Subject: "queue/" + q.cfg.ID, Data: e.stats(q, now), CoreOnly: true,
+			Type: "queue.stats_updated", Subject: "queue/" + q.cfg.ID, Data: st, CoreOnly: true,
 		})
+		e.targetEvents(q, st)
 	}
 }
 
@@ -1846,6 +1849,7 @@ func (e *Engine) stats(q *queue, now time.Time) QueueStats {
 	s := QueueStats{
 		QueueID: q.cfg.ID, Name: q.cfg.Name, DisplayName: q.cfg.DisplayName, Number: q.cfg.Number,
 		Today: q.day, SLASeconds: q.cfg.SLASeconds, At: now,
+		ServiceLevelGoalPct: q.cfg.ServiceLevelGoalPct, AbandonLimitPct: q.cfg.AbandonLimitPct, BelowTarget: []string{},
 	}
 	for _, c := range q.contacts {
 		if c.status == StatusWaiting || c.status == StatusOffered {
@@ -1879,6 +1883,11 @@ func (e *Engine) stats(q *queue, now time.Time) QueueStats {
 		v := round1(100 * float64(d.AnsweredWithinSLA) / float64(den))
 		s.ServiceLevelPct = &v
 	}
+	if den := d.Answered + d.Abandoned - d.ShortAbandoned; den > 0 {
+		v := round1(100 * float64(d.Abandoned-d.ShortAbandoned) / float64(den))
+		s.AbandonRatePct = &v
+	}
+	s.BelowTarget = belowTarget(s, d)
 	if d.Answered > 0 {
 		v := round1(d.WaitSecondsAnswered / float64(d.Answered))
 		s.AvgWaitSeconds = &v

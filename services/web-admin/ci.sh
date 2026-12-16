@@ -45,6 +45,9 @@ npx tsx e2e/navigation.e2e.ts
 # supervisor read-only, axe on page and agent dialog. In-memory registry stand-in.
 npx tsx e2e/ai-agents.e2e.ts
 
+# Queue targets on the wallboard (P1-10): banner and flags from the ACD's judgement, live clear, axe.
+npx tsx e2e/wallboard-targets.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

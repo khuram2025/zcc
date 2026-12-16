@@ -38,6 +38,8 @@ type Recording = "policy" | "off" | "opt_out";
 interface Queue {
   id: string; name: string; display_name: string; number: string | null; channels: Channel[]; strategy: string;
   sla_seconds: number; ring_timeout_seconds: number; wrap_up_seconds: number; max_wait_seconds: number; max_waiting: number;
+  // Targets (migration 073, P1-10): null = none set.
+  service_level_goal_pct?: number | null; abandon_limit_pct?: number | null;
   auto_answer: boolean; no_answer_away: boolean; enabled: boolean; skills: SkillLevel[]; members?: string[];
   overflow?: Target | null; overflow_when_no_agents?: boolean;
   intro_prompt?: string | null; comfort_prompt?: string | null; comfort_interval_seconds?: number; prompt_language?: string;
@@ -283,6 +285,8 @@ function QueueDialog({ tid, queue, queues, agents, onClose }: { tid: string; que
     channels: queue?.channels ?? (["voice"] as Channel[]),
     strategy: queue?.strategy ?? "longest_idle",
     sla_seconds: queue?.sla_seconds ?? 20,
+    sl_goal: queue?.service_level_goal_pct != null ? String(queue.service_level_goal_pct) : "",
+    abandon_limit: queue?.abandon_limit_pct != null ? String(queue.abandon_limit_pct) : "",
     ring_timeout_seconds: queue?.ring_timeout_seconds ?? 20,
     wrap_up_seconds: queue?.wrap_up_seconds ?? 10,
     max_wait_seconds: queue?.max_wait_seconds ?? 0,
@@ -321,9 +325,12 @@ function QueueDialog({ tid, queue, queues, agents, onClose }: { tid: string; que
 
   const save = useMutation({
     mutationFn: () => {
-      const { overflow_type, overflow_value, supervisors, emails, ...rest0 } = f;
+      const { overflow_type, overflow_value, supervisors, emails, sl_goal, abandon_limit, ...rest0 } = f;
+      const pct = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
       const body = {
         ...rest0,
+        service_level_goal_pct: pct(sl_goal),
+        abandon_limit_pct: pct(abandon_limit),
         supervisor_extensions: splitList(supervisors),
         notify_emails: splitList(emails),
         callback_prompt: f.callback_prompt === NONE ? "" : f.callback_prompt,
@@ -373,7 +380,22 @@ function QueueDialog({ tid, queue, queues, agents, onClose }: { tid: string; que
         <div className="grid gap-4 sm:grid-cols-3">
           {f.channels.includes("voice") && <Field label="Queue number" hint="8000 to 8099" error={fe(err, "number")}><Input value={f.number} onChange={(e) => set("number", e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="8001" className="font-mono" /></Field>}
           <Field label="Who gets the next call"><Select value={f.strategy} onValueChange={(v) => set("strategy", v)} options={STRATEGIES} /></Field>
-          <NumberField label="Service level target" value={f.sla_seconds} onChange={(n) => set("sla_seconds", n)} min={0} max={3600} suffix="sec" hint="0 = no service level" error={fe(err, "sla_seconds")} />
+          <NumberField label="Service level time" value={f.sla_seconds} onChange={(n) => set("sla_seconds", n)} min={0} max={3600} suffix="sec" hint="Answer within this time. 0 = no service level" error={fe(err, "sla_seconds")} />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Service level goal" hint={f.sla_seconds > 0 ? `Share to answer within ${f.sla_seconds} sec. Empty = no goal (80% shows as a reference)` : "Set a service level time first"} error={fe(err, "service_level_goal_pct")}>
+            <div className="relative">
+              <Input inputMode="decimal" value={f.sl_goal} onChange={(e) => set("sl_goal", e.target.value.replace(/[^0-9.,]/g, "").slice(0, 6))} placeholder="80" disabled={!(f.sla_seconds > 0)} className="pr-10" aria-label="Service level goal in percent" />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-muted-fg">%</span>
+            </div>
+          </Field>
+          <Field label="Abandon limit" hint="Most callers who may hang up waiting. Empty = no limit" error={fe(err, "abandon_limit_pct")}>
+            <div className="relative">
+              <Input inputMode="decimal" value={f.abandon_limit} onChange={(e) => set("abandon_limit", e.target.value.replace(/[^0-9.,]/g, "").slice(0, 6))} placeholder="5" className="pr-10" aria-label="Abandon limit in percent" />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-muted-fg">%</span>
+            </div>
+          </Field>
+          <p className="self-end pb-1 text-[12.5px] text-muted-fg sm:pb-6">Supervisors see the queue flagged on the wallboard and in Analytics when it misses either target (from 10 contacts a day).</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
           <NumberField label={f.strategy === "ring_all" ? "Ring the agents for" : "Ring each agent for"} value={f.ring_timeout_seconds} onChange={(n) => set("ring_timeout_seconds", n)} min={5} max={120} suffix="sec" error={fe(err, "ring_timeout_seconds")} />

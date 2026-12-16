@@ -3,19 +3,20 @@ import { toast } from "sonner";
 import { AlertTriangle, Bell, Ear, Hourglass, Megaphone, MessageSquareText, PhoneIncoming, PhoneMissed, Timer, Users, Volume2 } from "lucide-react";
 import { useTenantId } from "@/lib/session";
 import { useLive, useNow, type LiveAgent, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
-import { segmentFrom, suggestionFrom } from "@server/live/projection";
+import { queueTargets, segmentFrom, SL_REFERENCE_PCT, suggestionFrom, type QueueStat } from "@server/live/projection";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Avatar, EmptyState, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { StatusPill } from "@/components/ds";
 import { Dialog } from "@/components/ui/dialog";
 import { Tip } from "@/components/ui/tooltip";
 import { LANG_LABEL, LiveIndicator, SentimentBar, StateChip, STATE_META } from "@/components/live";
 import { cn } from "@/lib/cn";
 import { duration, phone, shortDuration, time } from "@/lib/format";
 
-const SLA_TARGET = 80;
+const SLA_TARGET = SL_REFERENCE_PCT;
 
 export function WallboardPage() {
   const tid = useTenantId();
@@ -46,6 +47,7 @@ export function WallboardPage() {
   const aht = tot.answered ? tot.handle / tot.answered : 0;
   const staffed = agents.filter((a) => a.state !== "offline" && a.state !== "away");
   const available = agents.filter((a) => a.state === "available");
+  const belowTarget = queues.map((q) => ({ q, t: queueTargets(q) })).filter((x) => x.t.below.length);
   const talking = calls.filter((c) => c.state === "talking" || c.state === "held").sort((a, b) => (a.sentiment ?? 0) - (b.sentiment ?? 0));
 
   return (
@@ -60,6 +62,8 @@ export function WallboardPage() {
           <span className="font-mono text-[13px] tabular text-muted-fg">{time(now)}</span>
         </div>
       </div>
+
+      {belowTarget.length > 0 && <TargetBanner items={belowTarget} />}
 
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Waiting now" value={waiting.length} icon={<Hourglass />} tone={waiting.length > 3 ? "danger" : waiting.length > 0 ? "warning" : "success"} sub={waiting.length ? `Longest ${duration(longest / 1000)}` : "No one waiting"} />
@@ -79,24 +83,37 @@ export function WallboardPage() {
       <div className="mt-5 grid gap-5 2xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-5">
           <Card>
-            <CardHeader title="Queues" description={`Service level is the share of calls answered within 20 seconds (target ${SLA_TARGET}%).`} />
+            <CardHeader title="Queues" description={`Service level is the share of calls answered within each queue's answer time. The mark on each bar is the queue's goal, or ${SLA_TARGET}% as a reference when it has none.`} />
             <div className="mt-3">
               <Table>
                 <thead><tr><Th>Queue</Th><Th className="text-right">Waiting</Th><Th className="text-right">Longest wait</Th><Th className="text-right">Offered</Th><Th className="text-right">Answered</Th><Th className="text-right">Abandoned</Th><Th>Service level</Th><Th className="text-right">Avg handle</Th></tr></thead>
                 <tbody>
                   {queues.length === 0 && <tr><Td colSpan={8} className="py-8 text-center text-muted-fg">No queue activity yet today.</Td></tr>}
                   {queues.map((q) => {
-                    const qsl = q.service_level_pct != null ? Math.round(q.service_level_pct) : q.answered + q.abandoned ? Math.round((q.answered_in_sla / (q.answered + q.abandoned)) * 100) : null;
+                    const t = queueTargets(q);
+                    const qsl = t.serviceLevel === null ? null : Math.round(t.serviceLevel);
+                    const slLow = t.below.includes("service_level");
+                    const abLow = t.below.includes("abandon");
                     const wait = q.longest_wait_since ? (now - q.longest_wait_since) / 1000 : 0;
                     return (
                       <tr key={q.id ?? q.name}>
-                        <Td className="font-medium">{q.name}</Td>
+                        <Td className="font-medium">
+                          <span className="flex flex-wrap items-center gap-1.5">{q.name}{t.below.length > 0 && <StatusPill tone="danger" className="below-target">Below target</StatusPill>}</span>
+                        </Td>
                         <Td className="text-right tabular"><span className={cn("inline-flex min-w-7 justify-center rounded-md px-1.5 py-0.5 font-semibold", q.waiting > 2 ? "bg-danger/10 text-danger" : q.waiting > 0 ? "bg-warning/10 text-warning" : "text-muted-fg")}>{q.waiting}</span></Td>
                         <Td className={cn("text-right tabular", wait > 30 ? "font-semibold text-danger" : "text-muted-fg")}>{q.waiting ? duration(wait) : "–"}</Td>
                         <Td className="text-right tabular">{q.offered}</Td>
                         <Td className="text-right tabular">{q.answered}</Td>
-                        <Td className="text-right tabular">{q.abandoned}</Td>
-                        <Td><div className="flex items-center gap-2"><SlaBar value={qsl} className="w-24" /><span className="w-10 text-right text-[12.5px] font-medium tabular">{qsl === null ? "–" : `${qsl}%`}</span></div></Td>
+                        <Td className={cn("text-right tabular", abLow && "font-semibold text-danger dark:text-red-300")}>
+                          {q.abandoned}{abLow && t.abandonRate !== null && <span className="block text-[11.5px] font-normal">{t.abandonRate}%, limit {t.limit}%</span>}
+                        </Td>
+                        <Td>
+                          <div className="flex items-center gap-2">
+                            <SlaBar value={qsl} target={t.goal ?? SLA_TARGET} className="w-24" />
+                            <span className={cn("w-10 text-right text-[12.5px] font-medium tabular", slLow && "font-semibold text-danger dark:text-red-300")}>{qsl === null ? "–" : `${qsl}%`}</span>
+                          </div>
+                          <span className="text-[11.5px] text-muted-fg">{t.goal !== null ? `Goal ${t.goal}%` : "No goal set"}</span>
+                        </Td>
                         <Td className="text-right tabular text-muted-fg">{q.answered ? shortDuration(q.handle_seconds / q.answered) : "–"}</Td>
                       </tr>
                     );
@@ -194,12 +211,35 @@ function Kpi({ label, value, sub, icon, tone }: { label: string; value: React.Re
   );
 }
 
-function SlaBar({ value, className }: { value: number | null; className?: string }) {
-  const tone = value === null ? "bg-st-offline" : value >= SLA_TARGET ? "bg-success" : value >= SLA_TARGET - 10 ? "bg-warning" : "bg-danger";
+/** Queues under their own targets, for supervisors: one line each, worst first, updated with the live feed. */
+function TargetBanner({ items }: { items: Array<{ q: QueueStat; t: ReturnType<typeof queueTargets> }> }) {
+  return (
+    <div role="status" aria-live="polite" data-testid="target-banner" className="mb-4 flex gap-3 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-[13px]">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
+      <div>
+        <p className="font-semibold">{items.length === 1 ? "A queue is below its targets" : `${items.length} queues are below their targets`}</p>
+        <ul className="mt-1 space-y-0.5">
+          {items.map(({ q, t }) => (
+            <li key={q.id ?? q.name}>
+              <b className="font-medium">{q.name}</b>:{" "}
+              {[
+                t.below.includes("service_level") && t.serviceLevel !== null ? `service level ${t.serviceLevel}% (goal ${t.goal}%)` : null,
+                t.below.includes("abandon") && t.abandonRate !== null ? `${t.abandonRate}% hung up waiting (limit ${t.limit}%)` : null,
+              ].filter(Boolean).join("; ")}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function SlaBar({ value, className, target = SLA_TARGET }: { value: number | null; className?: string; target?: number }) {
+  const tone = value === null ? "bg-st-offline" : value >= target ? "bg-success" : value >= target - 10 ? "bg-warning" : "bg-danger";
   return (
     <span className={cn("relative block h-1.5 w-full overflow-hidden rounded-full bg-muted", className)} role="meter" aria-valuenow={value ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Service level">
       <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-500", tone)} style={{ width: `${value ?? 0}%` }} />
-      <span className="absolute inset-y-0 w-0.5 bg-fg/40" style={{ left: `${SLA_TARGET}%` }} />
+      <span className="absolute inset-y-0 w-0.5 bg-fg/40" style={{ left: `${target}%` }} />
     </span>
   );
 }

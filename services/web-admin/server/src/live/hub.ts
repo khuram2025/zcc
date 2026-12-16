@@ -91,9 +91,14 @@ export class LiveHub {
     const r = await this.db.tenant(tid, (c) =>
       c.query("SELECT username AS ext, coalesce(display_name, 'Ext ' || username) AS name FROM sip_subscribers ORDER BY username LIMIT $1", [max]),
     );
-    const queues = demo
-      ? (await this.db.tenant(tid, (c) => c.query("SELECT display_name FROM acd_queues WHERE enabled AND 'voice' = ANY (channels) ORDER BY number"))).rows.map((x) => x.display_name as string)
+    const rows = demo
+      ? (await this.db.tenant(tid, (c) => c.query<{ display_name: string; goal: number | null; lim: number | null }>(
+        `SELECT display_name, service_level_goal_pct::float8 AS goal, abandon_limit_pct::float8 AS lim
+           FROM acd_queues WHERE enabled AND 'voice' = ANY (channels) ORDER BY number`))).rows
       : [];
+    const queues = rows.map((x) => x.display_name);
+    // Simulated queues are judged against the company's own targets (P1-10), as the ACD does for real ones.
+    for (const x of rows) this.tenant(tid).setTargets(x.display_name, x.goal, x.lim);
     // A demo company runs a little below the dev load, so its wallboard shows a well-staffed floor.
     this.sim.start(tid, r.rows, { queues, maxAgents: max, load: demo ? 0.85 : 1 });
   }

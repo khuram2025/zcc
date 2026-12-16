@@ -83,6 +83,49 @@ export interface QueueStat {
   external?: boolean;
   /** ACD's figure: answered within SLA / (answered + abandoned - short abandons). */
   service_level_pct?: number | null;
+  /** Targets (P1-10, migration 073): the queue's own goal and abandon limit in %; null = none set. */
+  service_level_goal_pct?: number | null;
+  abandon_limit_pct?: number | null;
+  /** ACD's figure: abandoned (less short abandons) / (answered + abandoned - short abandons). */
+  abandon_rate_pct?: number | null;
+  /** Targets the queue misses now ("service_level", "abandon"), as the ACD judged them. */
+  below_target?: string[];
+}
+
+/** Today's contacts a queue needs before its targets are judged (as the ACD's TargetMinContacts). */
+export const TARGET_MIN_CONTACTS = 10;
+/** Service level shown as a reference when a queue has no goal of its own (never called its goal). */
+export const SL_REFERENCE_PCT = 80;
+
+export interface QueueTargets {
+  serviceLevel: number | null;
+  abandonRate: number | null;
+  goal: number | null;
+  limit: number | null;
+  below: Array<"service_level" | "abandon">;
+}
+
+/**
+ * A queue against its own targets. ACD queues carry the ACD's judgement; simulated queues (demo
+ * companies) are judged here the same way: at least TARGET_MIN_CONTACTS contacts today, service
+ * level under the goal, abandon rate over the limit. No goal or limit set: never below target.
+ */
+export function queueTargets(q: QueueStat): QueueTargets {
+  const den = q.answered + q.abandoned;
+  const serviceLevel = q.service_level_pct ?? (q.sla_seconds > 0 && den ? Math.round((1000 * q.answered_in_sla) / den) / 10 : null);
+  const abandonRate = q.abandon_rate_pct ?? (den ? Math.round((1000 * q.abandoned) / den) / 10 : null);
+  const goal = q.service_level_goal_pct ?? null;
+  const limit = q.abandon_limit_pct ?? null;
+  let below: QueueTargets["below"];
+  if (q.external && q.below_target) below = q.below_target.filter((x): x is "service_level" | "abandon" => x === "service_level" || x === "abandon");
+  else {
+    below = [];
+    if (den >= TARGET_MIN_CONTACTS) {
+      if (goal != null && serviceLevel != null && serviceLevel < goal) below.push("service_level");
+      if (limit != null && abandonRate != null && abandonRate > limit) below.push("abandon");
+    }
+  }
+  return { serviceLevel, abandonRate, goal, limit, below };
 }
 
 export interface Segment { at: number; speaker: "customer" | "agent" | "ai"; text: string; lang: string }
@@ -131,12 +174,23 @@ export class TenantLive {
   day = new Date().toDateString();
   last_event_at = 0;
 
+  /** Targets of simulated queues (demo companies), by display name; ACD queues carry their own. */
+  targets = new Map<string, { goal: number | null; limit: number | null }>();
+
+  setTargets(name: string, goal: number | null, limit: number | null) {
+    this.targets.set(name, { goal, limit });
+    const q = this.queues.get(name);
+    if (q && !q.external) Object.assign(q, { service_level_goal_pct: goal, abandon_limit_pct: limit });
+  }
+
   /** Queue row by key: the ACD queue id when known, else the name (simulator). */
   private queue(key: string, name?: string | null): QueueStat {
     let q = this.queues.get(key);
     if (q && name) q.name = name;
     if (!q) {
-      q = { name: name ?? key, waiting: 0, longest_wait_since: null, offered: 0, answered: 0, abandoned: 0, answered_in_sla: 0, sla_seconds: SLA_SECONDS, handle_seconds: 0 };
+      const t = this.targets.get(name ?? key);
+      q = { name: name ?? key, waiting: 0, longest_wait_since: null, offered: 0, answered: 0, abandoned: 0, answered_in_sla: 0, sla_seconds: SLA_SECONDS, handle_seconds: 0,
+        service_level_goal_pct: t?.goal ?? null, abandon_limit_pct: t?.limit ?? null };
       this.queues.set(key, q);
     }
     return q;
@@ -261,6 +315,10 @@ export class TenantLive {
       sla_seconds: Number(d.sla_seconds ?? SLA_SECONDS),
       handle_seconds: Math.round(Number(d.avg_talk_seconds ?? 0) * Number(t.answered ?? 0)),
       service_level_pct: d.service_level_pct ?? null,
+      service_level_goal_pct: d.service_level_goal_pct ?? null,
+      abandon_limit_pct: d.abandon_limit_pct ?? null,
+      abandon_rate_pct: d.abandon_rate_pct ?? null,
+      below_target: Array.isArray(d.below_target) ? d.below_target.map(String) : [],
     });
   }
 
@@ -472,6 +530,14 @@ export class TenantLive {
       case "zc.queue.stats_updated":
         this.stats(d, at);
         break;
+      case "zc.queue.below_target":
+      case "zc.queue.on_target": {
+        // The ACD's crossing events: keep the flag even when the next stats snapshot is a while away.
+        const key = d.queue_id ? String(d.queue_id) : null;
+        const q = key ? this.queues.get(key) : undefined;
+        if (q) q.below_target = Array.isArray(d.below_target) ? d.below_target.map(String) : [];
+        break;
+      }
 
       // ---- transcripts, sentiment, copilot (conv-intel, ADR 0010; the simulator's call/ai events) ----
       case "zc.insight.segment_transcribed":
@@ -583,6 +649,7 @@ export class TenantLive {
     s.queues.forEach((q) => {
       t.queues.set(q.id ?? q.name, { ...q });
       if (q.id) t.queueNames.set(q.id, q.name);
+      if (!q.external) t.targets.set(q.name, { goal: q.service_level_goal_pct ?? null, limit: q.abandon_limit_pct ?? null });
     });
     t.alerts = [...s.alerts];
     t.last_event_at = s.server_time;

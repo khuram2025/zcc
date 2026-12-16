@@ -128,13 +128,17 @@ var TargetTypes = map[string]bool{"queue": true, "extension": true, "voicemail":
 
 // QueueConfig is a queue as configured by a tenant admin.
 type QueueConfig struct {
-	ID                   string
-	Name                 string // snake_case, what IVR flows use
-	DisplayName          string
-	Number               string // 8000-8099
-	Strategy             Strategy
-	DefaultPriority      int // 0-9
-	SLASeconds           int // 0 = no service level (within_sla null)
+	ID              string
+	Name            string // snake_case, what IVR flows use
+	DisplayName     string
+	Number          string // 8000-8099
+	Strategy        Strategy
+	DefaultPriority int // 0-9
+	SLASeconds      int // 0 = no service level (within_sla null)
+	// Targets (build plan P1-10, migration 073). ServiceLevelGoalPct is the share (%) to answer within
+	// SLASeconds; AbandonLimitPct the most callers (%) who may hang up waiting. nil = no target set.
+	ServiceLevelGoalPct  *float64
+	AbandonLimitPct      *float64
 	ShortAbandonSeconds  int
 	RingTimeoutSeconds   int
 	WrapUpSeconds        int
@@ -482,7 +486,14 @@ type QueueStats struct {
 	Today              DayCounters `json:"today"`
 	SLASeconds         int         `json:"sla_seconds"`
 	ServiceLevelPct    *float64    `json:"service_level_pct"`
-	AvgWaitSeconds     *float64    `json:"avg_wait_seconds"`
-	AvgTalkSeconds     *float64    `json:"avg_talk_seconds"`
-	At                 time.Time   `json:"at"`
+	// Targets (P1-10): the queue's own goals (null = none set), today's abandon rate and which
+	// targets the queue misses now ("service_level", "abandon"); judged once TargetMinContacts
+	// contacts counted today.
+	ServiceLevelGoalPct *float64  `json:"service_level_goal_pct"`
+	AbandonLimitPct     *float64  `json:"abandon_limit_pct"`
+	AbandonRatePct      *float64  `json:"abandon_rate_pct"`
+	BelowTarget         []string  `json:"below_target"`
+	AvgWaitSeconds      *float64  `json:"avg_wait_seconds"`
+	AvgTalkSeconds      *float64  `json:"avg_talk_seconds"`
+	At                  time.Time `json:"at"`
 }

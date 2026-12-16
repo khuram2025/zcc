@@ -236,6 +236,8 @@ components:
           description: "round_robin = next member after the last one offered (member order); hunt = first free member in member order; ring_all = every free member rings at once, first to answer wins (voice; chats fall back to longest_idle). ADR 0005 section 12."
         default_priority: {type: integer, minimum: 0, maximum: 9, default: 0}
         sla_seconds: {type: integer, minimum: 0, maximum: 3600, default: 20, description: "0 = no service level (within_sla null, service_level_pct null)"}
+        service_level_goal_pct: {type: [number, "null"], exclusiveMinimum: 0, maximum: 100, description: "Target % answered within sla_seconds (2 decimals). null = no goal; consoles then show 80% as a reference only (migration 073)"}
+        abandon_limit_pct: {type: [number, "null"], minimum: 0, maximum: 100, description: "Most % abandoned while waiting, short abandons left out. null = no limit (migration 073)"}
         short_abandon_seconds: {type: integer, minimum: 0, maximum: 120, default: 5}
         ring_timeout_seconds: {type: integer, minimum: 5, maximum: 120, default: 20}
         wrap_up_seconds: {type: integer, minimum: 0, maximum: 3600, default: 10}
@@ -365,6 +367,10 @@ components:
           properties: {offered: {type: integer}, answered: {type: integer}, abandoned: {type: integer}, short_abandoned: {type: integer}, overflowed: {type: integer}, answered_within_sla: {type: integer}}
         sla_seconds: {type: integer}
         service_level_pct: {type: [number, "null"]}
+        service_level_goal_pct: {type: [number, "null"], description: "The queue's own goal; null = none set"}
+        abandon_limit_pct: {type: [number, "null"], description: "The queue's own abandon limit; null = none set"}
+        abandon_rate_pct: {type: [number, "null"], description: "(abandoned - short_abandoned) / (answered + abandoned - short_abandoned)"}
+        below_target: {type: array, items: {type: string, enum: [service_level, abandon]}, description: "Targets missed now; judged from 10 contacts today"}
         avg_wait_seconds: {type: [number, "null"]}
         avg_talk_seconds: {type: [number, "null"]}
         at: {type: string, format: date-time}

@@ -247,9 +247,11 @@ class Seed:
             self.queues[key] = dict(id=qid, name=name, display=disp, number=num, sla=sla, share=share, talk=talk,
                                     patience=patience, members=[])
             chans = "{voice,chat,whatsapp,email}" if key in ("support", "orders", "arabic", "billing") else "{voice}"
+            goal, limit = D.TARGETS[key]
             s.append(f"INSERT INTO acd_queues (id, tenant_id, name, display_name, number, sla_seconds, ring_timeout_seconds, "
-                     f"wrap_up_seconds, channels, strategy) VALUES ({q(qid)}, {q(TID)}, {q(name)}, {q(disp)}, {q(num)}, {sla}, 20, 30, "
-                     f"'{chans}', {q('most_skilled' if key == 'vip' else 'longest_idle')});")
+                     f"wrap_up_seconds, channels, strategy, service_level_goal_pct, abandon_limit_pct) VALUES ({q(qid)}, {q(TID)}, "
+                     f"{q(name)}, {q(disp)}, {q(num)}, {sla}, 20, 30, "
+                     f"'{chans}', {q('most_skilled' if key == 'vip' else 'longest_idle')}, {goal}, {limit});")
             for sk in skills:
                 s.append(f"INSERT INTO acd_queue_skills (tenant_id, queue_id, skill_id) VALUES ({q(TID)}, {q(qid)}, {q(self.skills[sk])});")
 

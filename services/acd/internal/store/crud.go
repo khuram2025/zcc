@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"strings"
 
@@ -165,6 +166,8 @@ type QueueInput struct {
 	Strategy             *string         `json:"strategy"`
 	DefaultPriority      *int            `json:"default_priority"`
 	SLASeconds           *int            `json:"sla_seconds"`
+	ServiceLevelGoalPct  json.RawMessage `json:"service_level_goal_pct"` // percent, or null for none
+	AbandonLimitPct      json.RawMessage `json:"abandon_limit_pct"`      // percent, or null for none
 	ShortAbandonSeconds  *int            `json:"short_abandon_seconds"`
 	RingTimeoutSeconds   *int            `json:"ring_timeout_seconds"`
 	WrapUpSeconds        *int            `json:"wrap_up_seconds"`
@@ -206,6 +209,7 @@ const queueCols = `q.id::text, q.name, q.display_name, q.number, q.channels, q.a
   q.prompt_language, q.recording, q.opt_out_digit, q.supervisor_extensions, q.notify_emails, q.notify_supervisors,
   q.notify_lost_calls, q.notify_sla_breach, q.notify_callbacks, q.notify_voicemail, q.callback_enabled,
   q.callback_digit, q.callback_prompt, q.callback_max_attempts, q.callback_retry_seconds, q.chat_assignment,
+  q.service_level_goal_pct::float8, q.abandon_limit_pct::float8,
   coalesce((SELECT json_agg(json_build_object('skill_id', s.id, 'name', s.name, 'level', qs.min_level) ORDER BY s.name)
               FROM acd_queue_skills qs JOIN acd_skills s ON s.id = qs.skill_id WHERE qs.queue_id = q.id), '[]'),
   coalesce((SELECT json_agg(m.agent_id ORDER BY m.position, m.agent_id) FROM acd_queue_members m WHERE m.queue_id = q.id), '[]')`
@@ -232,7 +236,7 @@ func listQueues(ctx context.Context, tx pgx.Tx, id string) ([]Queue, error) {
 			&q.Recording, &q.OptOutDigit, &q.SupervisorExtensions, &q.NotifyEmails, &q.NotifySupervisors,
 			&q.NotifyLostCalls, &q.NotifySLABreach, &q.NotifyCallbacks, &q.NotifyVoicemail, &q.CallbackEnabled,
 			&q.CallbackDigit, &q.CallbackPrompt, &q.CallbackMaxAttempts, &q.CallbackRetrySeconds, &q.ChatAssignment,
-			&skills, &members)
+			&q.ServiceLevelGoalPct, &q.AbandonLimitPct, &skills, &members)
 		if err != nil {
 			return q, err
 		}
@@ -334,6 +338,12 @@ func applyQueueInput(q *Queue, in QueueInput) error {
 	}
 	set(&q.DefaultPriority, in.DefaultPriority)
 	set(&q.SLASeconds, in.SLASeconds)
+	if err := setPct(&q.ServiceLevelGoalPct, in.ServiceLevelGoalPct, "service_level_goal_pct", false); err != nil {
+		return err
+	}
+	if err := setPct(&q.AbandonLimitPct, in.AbandonLimitPct, "abandon_limit_pct", true); err != nil {
+		return err
+	}
 	set(&q.ShortAbandonSeconds, in.ShortAbandonSeconds)
 	set(&q.RingTimeoutSeconds, in.RingTimeoutSeconds)
 	set(&q.WrapUpSeconds, in.WrapUpSeconds)
@@ -607,14 +617,14 @@ func writeQueue(ctx context.Context, tx pgx.Tx, q Queue, in QueueInput) error {
 	    supervisor_extensions = $27, notify_emails = $28, notify_supervisors = $29, notify_lost_calls = $30,
 	    notify_sla_breach = $31, notify_callbacks = $32, notify_voicemail = $33, callback_enabled = $34,
 	    callback_digit = $35, callback_prompt = $36, callback_max_attempts = $37, callback_retry_seconds = $38,
-	    chat_assignment = $39, updated_at = now()
+	    chat_assignment = $39, service_level_goal_pct = $40, abandon_limit_pct = $41, updated_at = now()
 	  WHERE id = $1`, q.ID, q.Name, q.DisplayName, q.Number, q.Strategy, q.DefaultPriority, q.SLASeconds,
 		q.ShortAbandonSeconds, q.RingTimeoutSeconds, q.WrapUpSeconds, q.MaxWaitSeconds, q.MaxWaiting,
 		q.BullseyeStepSeconds, q.NoAnswerAway, q.OverflowWhenNoAgents, ot, ov, q.Enabled, q.Channels, q.AutoAnswer,
 		q.IntroPrompt, q.ComfortPrompt, q.ComfortIntervalSeconds, q.PromptLanguage, q.Recording, q.OptOutDigit,
 		nonNilStrings(q.SupervisorExtensions), nonNilStrings(q.NotifyEmails), q.NotifySupervisors, q.NotifyLostCalls,
 		q.NotifySLABreach, q.NotifyCallbacks, q.NotifyVoicemail, q.CallbackEnabled, q.CallbackDigit, q.CallbackPrompt,
-		q.CallbackMaxAttempts, q.CallbackRetrySeconds, q.ChatAssignment)
+		q.CallbackMaxAttempts, q.CallbackRetrySeconds, q.ChatAssignment, q.ServiceLevelGoalPct, q.AbandonLimitPct)
 	if err != nil {
 		return mapPgErr(err)
 	}
@@ -1009,4 +1019,27 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// setPct applies a percentage target from a request: absent keeps it, null clears it, otherwise a
+// number above 0 (or 0 when zeroOK) and at most 100, kept to two decimals as the column stores it.
+func setPct(dst **float64, raw json.RawMessage, field string, zeroOK bool) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if string(raw) == "null" {
+		*dst = nil
+		return nil
+	}
+	var v float64
+	low := "above 0"
+	if zeroOK {
+		low = "from 0"
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || v > 100 || v < 0 || (v == 0 && !zeroOK) {
+		return &FieldError{field, "a percentage " + low + " to 100, or null for no target"}
+	}
+	v = math.Round(v*100) / 100
+	*dst = &v
+	return nil
 }

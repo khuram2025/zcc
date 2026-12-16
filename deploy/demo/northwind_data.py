@@ -70,6 +70,9 @@ QUEUES = [
     ("orders", "order_tracking", "Order tracking", "8005", ["english"], 30, 0.12, 190, 90, "noor"),
     ("vip", "vip_desk", "VIP desk", "8006", ["english", "vip"], 15, 0.05, 420, 150, None),
 ]
+# Queue targets (P1-10, migration 073): service level goal % and abandon limit %. Some are set
+# tight on purpose so the wallboard and Analytics show a queue below target on a busy demo day.
+TARGETS = {"support": (80, 8), "sales": (85, 5), "billing": (80, 6), "arabic": (90, 5), "orders": (80, 8), "vip": (95, 3)}
 SKILLS = {
     "english": "Speaks English with customers",
     "arabic": "Speaks Arabic with customers",

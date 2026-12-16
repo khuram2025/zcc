@@ -13,6 +13,7 @@ import { relative } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { ConfirmDelete, Tabs, fe } from "@/components/admin";
 import { AiSwitches } from "@/components/ai/AiSwitches";
+import { AiUsageTab } from "@/components/ai/AiUsageTab";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -105,7 +106,7 @@ export function AiPage() {
   // An appliance has one company, so its AI settings are the only ones: no site level to fall back to.
   const appliance = isAppliance(me);
   const isAdmin = rolesIn(me).has("tenant_admin");
-  const [tab, setTab] = useState<"tasks" | "keys" | "switches">("tasks");
+  const [tab, setTab] = useState<"tasks" | "keys" | "switches" | "usage">(() => (new URLSearchParams(window.location.search).get("tab") === "usage" ? "usage" : "tasks"));
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <PageHeader
@@ -117,10 +118,11 @@ export function AiPage() {
           <Card><EmptyState icon={<Lock />} title="Company admins only" description="Ask a company admin to change AI settings." /></Card>
         ) : (
           <>
-            <Tabs value={tab} onChange={setTab} tabs={[{ id: "tasks", label: "Models per task" }, { id: "keys", label: "Provider keys" }, { id: "switches", label: "On and off" }]} />
+            <Tabs value={tab} onChange={setTab} tabs={[{ id: "tasks", label: "Models per task" }, { id: "keys", label: "Provider keys" }, { id: "switches", label: "On and off" }, { id: "usage", label: "Usage and budgets" }]} />
             {tab === "tasks" && <TenantTasks tid={tid} site={site} appliance={appliance} onKeys={() => setTab("keys")} />}
             {tab === "keys" && <KeysTab scope={{ tid }} />}
             {tab === "switches" && <AiSwitches tid={tid} />}
+            {tab === "usage" && <AiUsageTab tid={tid} />}
           </>
         )}
       </ServiceGate>

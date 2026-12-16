@@ -1,7 +1,7 @@
 import {useSearchParams} from "react-router-dom";
 import {NewCampaignChoice,VoiceBuilder,VoiceList} from "./VoiceAnnouncements";
 import { publicPilot } from "@/lib/pilot";
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -120,6 +120,15 @@ export function CampaignsPage() {
   // calls per hour and the three-step launch. "New campaign" jumps to that launch.
   const wizardRef = useRef<HTMLDivElement>(null);
   const [hoursOpen, setHoursOpen] = useState(false);
+  // ?new=1&name=&source=&brief= (from an "Ask your contact center" next step) opens the launch prefilled.
+  const [prefill] = useState(() => search.get("new") === "1" && !publicPilot
+    ? { name: search.get("name") ?? "", source: search.get("source") ?? "", brief: search.get("brief") ?? "" } : undefined);
+  useEffect(() => {
+    if (!prefill) return;
+    setSearch((p) => { for (const k of ["new", "name", "source", "brief"]) p.delete(k); return p; }, { replace: true });
+    const t = setTimeout(() => wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const newCampaign = () => {
     if (publicPilot) return startNew();
     if (tab !== "campaigns") setTab("campaigns");
@@ -149,7 +158,7 @@ export function CampaignsPage() {
           <ServiceGate service="dialer">
             {publicPilot && tab==="campaigns" && <PilotBanner/>}
             <div className="overflow-x-auto"><Tabs<"campaigns"|"voice"|"dnc"> value={tab} onChange={setTab} tabs={[{ id: "campaigns", label: "Campaigns" }, ...(voiceAccess?[{id:"voice" as const,label:"Voice announcements"}]:[]), { id: "dnc", label: "Do not call" }]} /></div>
-            {tab === "campaigns" ? (publicPilot ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={startNew} /> : <CampaignsOverview tid={tid} isAdmin={isAdmin} onOpen={setOpenId} wizardRef={wizardRef} />) : tab==="voice" && voiceAccess ? <VoiceList tid={tid}/> : <DncTab tid={tid} isAdmin={isAdmin} />}
+            {tab === "campaigns" ? (publicPilot ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={startNew} /> : <CampaignsOverview tid={tid} isAdmin={isAdmin} onOpen={setOpenId} wizardRef={wizardRef} prefill={prefill} />) : tab==="voice" && voiceAccess ? <VoiceList tid={tid}/> : <DncTab tid={tid} isAdmin={isAdmin} />}
           </ServiceGate>
         </>
       )}

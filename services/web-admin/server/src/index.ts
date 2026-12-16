@@ -1,3 +1,4 @@
+import { CALLBACK_SUBJECTS } from "./public/api.js";
 import { loadConfig } from "./config.js";
 import { Db } from "./lib/db.js";
 import { MemorySessions, ValkeySessions } from "./auth/sessions.js";
@@ -9,6 +10,7 @@ import { hashPassword } from "./auth/password.js";
 import { CallPolicyForwarder } from "./live/call-policy.js";
 import { syncPublishedAgents } from "./routes/ai-agent-registry.js";
 import { AuditKeeper } from "./routes/audit.js";
+import { EvalNightly, evalRunner } from "./routes/ai-evals.js";
 
 const cfg = loadConfig();
 const db = new Db(cfg.db);
@@ -32,6 +34,8 @@ else if (cfg.liveSimulator) app.log.warn("LIVE_SIMULATOR=1: wallboard and agent 
 if (cfg.nats) {
   // Owned by pbx-provisioner; created here only if missing. Never pbx.cmd.* (ADR 0003 §2, ADR 0004 §1).
   await bus.ensureStream("pbx", ["zc.*.pbx.extension.*", "zc.*.pbx.trunk.*", "zc.*.pbx.did.*", "zc.*.pbx.dialing.*", "zc.*.pbx.routing.*", "zc.*.pbx.group.*"]).catch((e) => app.log.warn({ err: e }, "could not ensure JetStream stream ZC_PBX"));
+  // Callback requests from the public API (ADR 0028); integrations turns them into webhooks.
+  await bus.ensureStream("callback", CALLBACK_SUBJECTS).catch((e) => app.log.warn({ err: e }, "could not ensure JetStream stream ZC_CALLBACK"));
 }
 
 if (cfg.nats) {
@@ -59,7 +63,20 @@ const auditKeeper = new AuditKeeper(db, bus, { info: (m) => app.log.info(m), war
 });
 auditKeeper.start();
 
+// P2-18: nightly AI evaluation report, only when AI_EVAL_NIGHTLY_HOUR (0-23, appliance local time) is set.
+const evalHour = process.env.AI_EVAL_NIGHTLY_HOUR;
+let evalNightly: EvalNightly | null = null;
+if (evalHour !== undefined && evalHour !== "") {
+  const h = Number(evalHour);
+  if (Number.isInteger(h) && h >= 0 && h < 24) {
+    const elog = { info: (m: string) => app.log.info(m), warn: (o: unknown, m: string) => app.log.warn(o as object, m) };
+    evalNightly = new EvalNightly(evalRunner({ db, bus, issuer }, elog), db, bus, h, elog);
+    evalNightly.start();
+  } else app.log.warn(`AI_EVAL_NIGHTLY_HOUR=${evalHour} is not an hour (0-23): nightly AI evaluations are off`);
+}
+
 const shutdown = async () => {
+  evalNightly?.stop();
   auditKeeper.stop();
   live.stop();
   await callPolicy.stop();

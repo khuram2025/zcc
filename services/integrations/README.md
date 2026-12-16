@@ -96,6 +96,21 @@ resolution; cloud metadata addresses are always refused.
   SECURITY DEFINER functions owned by `zen_definer` that return ids only.
 - Webhooks are signed per the Standard Webhooks spec.
 
+### Custom actions, write queue and webhooks (P3-10, P3-14, P3-13)
+
+- **No-code REST actions** (ADR 0023 section 11, migration 083): `/custom_actions` with templates, a test
+  that shows the masked request or sends it, and `/egress_allow` for the internal addresses a company's
+  actions and webhooks may reach. The AI runs them as `custom_action_read` / `custom_action_write`.
+- **Write queue** (ADR 0023 section 10, migration 084): writes to a system that is down are queued and sent
+  once it is back. `INTEGRATIONS_WRITE_QUEUE_INTERVAL` (default `2s`) is how often due writes are sent,
+  `INTEGRATIONS_WRITE_QUEUE_WINDOW` (default `24h`) how long they are kept trying. The sandbox connector's
+  `simulate_outage` setting makes it refuse every call, for tests.
+- **Signed webhooks** (ADR 0028, migration 085): `/webhooks` subscriptions with Standard Webhooks
+  signatures, retries for 24 hours, delivery log and 24-hour statistics. Events come from `ZC_CALL`,
+  `ZC_CALLBACK` and this service's own events. `INTEGRATIONS_WEBHOOKS=off` turns delivery off.
+- **mockcourier** (`cmd/mockcourier`, also `/mockcourier` in the image): a synthetic courier and payments
+  API with an outage switch, for tests and demos (`MOCK_COURIER_ADDR`, default `127.0.0.1:18096`).
+
 ## Run locally
 
 ```sh

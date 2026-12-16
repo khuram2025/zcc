@@ -565,6 +565,57 @@ services:
       nats:
         condition: service_healthy
 
+  # Appliance operations (services/ops, build plan P6): System status and /metrics for every service,
+  # documented alerts with mocked notifications, central logs (syslog in on 127.0.0.1:5514/udp, opt-in
+  # override docker-compose.logging.yml), support bundle, backup status, offline licence, settings
+  # history with revert and export/import.
+  ops:
+    build: ../../services/ops
+    image: zenconnect/ops:dev
+    restart: unless-stopped
+    environment:
+      OPS_ADDR: ":8110"
+      OPS_DATABASE_URL: postgres://${APP_DB_USER:-zen_app}:${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-zenconnect}
+      NATS_URL: nats://nats:4222
+      NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER must be set in .env}
+      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD must be set in .env}
+      OPS_NATS_MONITOR_URL: http://nats:8222
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD must be set in .env}
+      AUTH_ISSUER: zenconnect
+      AUTH_AUDIENCE: ops
+      AUTH_JWKS_FILE: /keys/jwks.json
+      OPS_SIP_IP: ${SIP_IP:?SIP_IP must be set in .env}
+      OPS_CERTS_DIR: /certs
+      OPS_SYSLOG_ADDR: ":5514"
+      OPS_LOG_RETENTION_DAYS: ${OPS_LOG_RETENTION_DAYS:-7}
+      OPS_BACKUP_STATUS_DIR: /backup-status
+      OPS_LICENCE_TRUST_DIR: /licence-keys
+      OPS_MACHINE_ID_FILE: /host/machine-id
+      # The log volume sits on the disk that holds Docker's data (database, recordings, voicemail).
+      OPS_DISKS: data=/var/lib/zc-ops/logs
+      ZC_DEPLOYMENT: ${ZC_DEPLOYMENT:-appliance}
+      ZC_VERSION: ${ZC_VERSION:-dev}
+    volumes:
+      - ./secrets/service-jwks.json:/keys/jwks.json:ro
+      # Only the public certificates (the keys stay out of reach).
+      - ./certs/ca.crt:/certs/ca.crt:ro
+      - ./certs/server.pem:/certs/server.pem:ro
+      # zenctl's backup and restore-drill status files (/opt/zenconnect/backups/status on an appliance).
+      - ${OPS_BACKUP_STATUS_HOST_DIR:-../backups/status}:/backup-status:ro
+      # Licence signing keys this appliance trusts (*.pub; optional).
+      - ${OPS_LICENCE_TRUST_HOST_DIR:-./licence-keys}:/licence-keys:ro
+      - /etc/machine-id:/host/machine-id:ro
+      - zc_ops_logs:/var/lib/zc-ops/logs
+    ports:
+      - "127.0.0.1:8110:8110"
+      - "127.0.0.1:5514:5514/udp"
+    mem_limit: 96m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+
   # Web chat, WhatsApp and email conversations (services/channels). Port 8100 on the compose network only:
   # the media gateway's control API holds 127.0.0.1:8100 on the host, so the debug port is 8106.
   channels:
@@ -928,3 +979,5 @@ volumes:
   # voicemail boxes (FreeSWITCH mod_voicemail writes; web-admin reads at /voicemail)
   zc_voicemail:
     name: zc_voicemail
+  # central log store of the ops service (one file per day, OPS_LOG_RETENTION_DAYS)
+  zc_ops_logs:

@@ -39,6 +39,7 @@ const QualityPage = named(() => import("@/pages/live/QualityPage"), "QualityPage
 const RecordingSettingsPage = named(() => import("@/pages/admin/RecordingSettingsPage"), "RecordingSettingsPage");
 const CallsPage = named(() => import("@/pages/admin/CallsPage"), "CallsPage");
 const AuditPage = named(() => import("@/pages/admin/AuditPage"), "AuditPage");
+const SystemPage = named(() => import("@/pages/admin/SystemPage"), "SystemPage");
 const TenantsPage = named(() => import("@/pages/platform/TenantsPage"), "TenantsPage");
 const AdminsPage = named(() => import("@/pages/platform/AdminsPage"), "AdminsPage");
 const AiPage = named(() => import("@/pages/admin/AiPage"), "AiPage");
@@ -93,6 +94,9 @@ function companyPages() {
     <Route key="quality" path="quality" element={<QualityPage />} />,
     <Route key="recording" path="recording" element={<RecordingSettingsPage />} />,
     <Route key="audit" path="audit" element={<AuditPage />} />,
+    // System page: /system once the menu has its item (AppShell owner); until then it opens under the Audit log menu item.
+    <Route key="system" path="system" element={<SystemPage />} />,
+    <Route key="audit-system" path="audit/system" element={<SystemPage />} />,
     <Route key="wallboard" path="wallboard" element={<WallboardPage />} />,
     <Route key="ai-agents" path="ai-agents" element={<AiAgentsPage />} />,
     <Route key="ai-agents/knowledge" path="ai-agents/knowledge" element={<KnowledgePage />} />,

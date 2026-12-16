@@ -65,6 +65,19 @@ func (s *Server) featuresBody(ctx context.Context, tid string, canEdit bool) map
 	if err != nil {
 		body["switches_unavailable"] = true
 	}
+	// A company daily budget that has stopped the AI (P2-19) reads as every feature off "by budget"
+	// until midnight UTC, so runtimes that ask first (the voice agent) send calls straight to people.
+	if s.Meter != nil {
+		if b := s.Meter.CompanyStopped(ctx, tid); b != nil {
+			for i := range st {
+				if st[i].Enabled {
+					st[i].Enabled, st[i].OffBy = false, features.ByBudget
+				}
+			}
+			body["budget_stopped"] = b
+			body["resets_at"] = s.Meter.NextReset()
+		}
+	}
 	return body
 }
 

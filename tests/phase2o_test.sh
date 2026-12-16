@@ -8,7 +8,7 @@
 #            voice.handoff_requested (reason runtime_lost, recovered) and voice.ended (outcome handoff) for the
 #            call, the checkpoint is gone, and the console's call detail shows the brief while the caller waits
 #   freeze   voice-agent is frozen mid-call (docker pause: process hung, socket left open): the media gateway's
-#            pings (1 s, 1.5 s timeout) end the stream and the caller is queued within 3 s; once thawed, the runtime
+#            pings (0.5 s, 1.25 s timeout, 0.25 s close wait) end the stream and the caller is queued within 3 s; once thawed, the runtime
 #            drops its own checkpoint (no recovered handover: it was never dead)
 #   tests/phase2o_test.sh                all checks (recover needs kill first)
 #   tests/phase2o_test.sh freeze         selected checks

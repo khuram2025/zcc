@@ -172,6 +172,25 @@ func run(log *slog.Logger) error {
 		prices[k] = p
 	}
 	m := meter.New(prices)
+	// Durable usage and daily budgets (P2-19, migration 095): flushed about once a second and on shutdown.
+	if svc != nil {
+		m.UseStore(settings.UsageStore{Store: svc.Store}, func(tid string, h meter.Hit) {
+			pub.Publish(context.Background(), tid, "budget."+h.Kind, "", "budget/"+h.Budget.Scope+"/"+h.Budget.ScopeID, map[string]any{
+				"day": h.Day, "scope": h.Budget.Scope, "scope_id": h.Budget.ScopeID, "daily_usd": h.Budget.DailyUSD,
+				"spent_usd": h.Budget.SpentUSD, "action": h.Budget.Action, "warn_pct": h.Budget.WarnPct, "stopped": h.Budget.Stopped,
+			})
+			log.Warn("AI budget "+h.Kind, "tenant_id", tid, "scope", h.Budget.Scope, "scope_id", h.Budget.ScopeID, "spent_usd", h.Budget.SpentUSD, "daily_usd", h.Budget.DailyUSD)
+		}, func(what string, err error) {
+			if err != nil {
+				log.Warn("AI usage store: "+what, "err", err)
+			}
+		})
+		flushed := make(chan struct{})
+		go func() { m.Run(ctx, time.Second); close(flushed) }()
+		defer func() { <-flushed }()
+	} else {
+		log.Warn("DATABASE_URL not set: AI usage is kept in memory only and daily budgets are off")
+	}
 	go func() {
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()

@@ -8,6 +8,7 @@ import { parse, z } from "../lib/validate.js";
 import { serviceUrl } from "./services.js";
 import { makeEvent } from "../events/envelope.js";
 import type { Bus } from "../events/bus.js";
+import { evalRunner, publishGate, type GateResult } from "./ai-evals.js";
 
 /**
  * AI agent registry (build plan P2-01, migration 071, ADR 0026). Companies keep their AI agents in the
@@ -26,7 +27,9 @@ import type { Bus } from "../events/bus.js";
  *
  * Publishing copies the definition to the NATS key-value bucket zc_ai_agents (key <tid>.<agent_id>),
  * which the voice agent watches: the next call uses it, no restart. Archiving deletes the key. An
- * agent cannot be published without a handover queue that exists in the company's ACD.
+ * agent cannot be published without a handover queue that exists in the company's ACD, nor (P2-18,
+ * ai-evals.ts) without an evaluation of the version when it has evaluation cases, nor when that
+ * evaluation's task success is more than 5 points below the live version's.
  *
  * Tools may only use the mock, knowledge and integration executors. Service addresses are never part
  * of a company's definition: the voice agent fills them in from its own configuration.
@@ -183,6 +186,11 @@ export async function syncPublishedAgents(db: Db, bus: Bus, log?: { warn: (o: un
 
 export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
   const base = "/tenants/:tid/ai-agents";
+  // P2-18: every saved change is evaluated; a publish needs an evaluation that is not a regression.
+  const evals = evalRunner(ctx, { info: (m) => api.log.info(m), warn: (o, m) => api.log.warn(o as object, m) });
+  // Queued before the answer, so the page shows the run at once; playing it happens in the background.
+  const evaluate = (tid: string, aid: string, version: number, by: string) =>
+    evals.enqueue(tid, aid, version, "change", by).then(() => undefined, (e) => api.log.warn({ err: e }, "could not queue an AI evaluation"));
   type P = { Params: { tid: string; aid: string } };
 
   /** Pushes the agent's current published state to the bucket; false when NATS refused it. */
@@ -278,6 +286,9 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
           WHERE tenant_id = $1 AND agent_id = $2`, [tid, aid, version, b.definition.name]);
       await audit(c, tid, principal.id, "ai_agent.save_draft", aid, { version });
       return { agent_id: aid, draft_version: version, published_version: a.published_version };
+    }).then(async (r) => {
+      await evaluate(tid, aid, r.draft_version!, principal.id);
+      return r;
     });
   });
 
@@ -301,6 +312,7 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
       if (!q.rowCount) {
         throw new Problem(422, "unknown_queue", "Choose a handover queue", `There is no queue named ${queue}`, [{ field: "handoff.queue", message: "No such queue" }]);
       }
+      const evaluation: GateResult | null = await publishGate(c, evals, tid, aid, version, a.published_version, v.published_at !== null, principal.id);
       const r = await c.query<{ published_at: string }>(
         `UPDATE ai_agent_versions SET published_at = coalesce(published_at, now())
           WHERE tenant_id = $1 AND agent_id = $2 AND version = $3 RETURNING published_at`, [tid, aid, version]);
@@ -309,13 +321,13 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
                 draft_version = CASE WHEN draft_version = $3 THEN NULL ELSE draft_version END, updated_at = now()
           WHERE tenant_id = $1 AND agent_id = $2`, [tid, aid, version, def.name]);
       const rollback = a.published_version !== null && version < a.published_version;
-      await audit(c, tid, principal.id, rollback ? "ai_agent.rollback" : "ai_agent.publish", aid, { version, previous: a.published_version });
-      return { version, published_at: r.rows[0]!.published_at, definition: def, previous: a.published_version };
+      await audit(c, tid, principal.id, rollback ? "ai_agent.rollback" : "ai_agent.publish", aid, { version, previous: a.published_version, evaluation });
+      return { version, published_at: r.rows[0]!.published_at, definition: def, previous: a.published_version, evaluation };
     });
     const synced = await sync(tid, aid, pub);
     const ev = makeEvent({ tenantId: tid, domain: "ai", event: "agent.published", data: { agent_id: aid, version: pub.version, previous_version: pub.previous } });
     await ctx.bus.publish(ev.subject, ev.envelope);
-    return { agent_id: aid, status: "published", published_version: pub.version, synced };
+    return { agent_id: aid, status: "published", published_version: pub.version, synced, evaluation: pub.evaluation };
   });
 
   // Test call (P2-04): the voice agent runs the chosen version with simulated speech and dry-run tools.

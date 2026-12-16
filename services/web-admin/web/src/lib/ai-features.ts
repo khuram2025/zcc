@@ -12,7 +12,8 @@ export interface AiFeature {
   label: string;
   when_off: string;
   enabled: boolean;
-  off_by?: "appliance" | "site" | "company";
+  // "budget": the company's daily AI budget is used up (P2-19); it ends at midnight UTC, not a switch.
+  off_by?: "appliance" | "site" | "company" | "budget";
 }
 
 export interface AiFeatures {
@@ -20,6 +21,8 @@ export interface AiFeatures {
   can_edit: boolean;
   appliance_off: string[];
   switches_unavailable?: boolean;
+  budget_stopped?: { daily_usd: number; spent_usd: number };
+  resets_at?: string;
 }
 
 export const featuresPath = (tid?: string) => (tid ? `tenants/${tid}/ai/features` : "ai/platform/features");
@@ -57,4 +60,5 @@ export const OFF_BY: Record<NonNullable<AiFeature["off_by"]>, string> = {
   appliance: "Turned off in this appliance's settings",
   site: "Turned off by the site admin",
   company: "Turned off by your admin",
+  budget: "Daily AI budget used up",
 };

@@ -24,6 +24,9 @@ type Memory struct {
 	Now   func() time.Time
 	runs  map[string]*ActionRun // action runs by id (P3-02)
 	act   map[ActivityKey]int   // hourly activity (P3-11)
+	ca    *memCustom            // custom actions and the egress allow-list (P3-10)
+	wq    *memQueue             // write queue (P3-14)
+	hooks *memHooks             // webhook subscriptions and deliveries (P3-13)
 }
 
 // NewMemory returns an empty store.

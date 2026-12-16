@@ -108,6 +108,7 @@ const (
 	ByAppliance = "appliance" // AI_GATEWAY_FEATURES_OFF
 	BySite      = "site"      // site admin
 	ByCompany   = "company"   // company admin
+	ByBudget    = "budget"    // the company daily AI budget is used up (P2-19); not a switch
 )
 
 // State is one feature's switch as the console and services see it.

@@ -22,8 +22,10 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/engine"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/events"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/grant"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/netguard"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/secrets"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/store"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/webhooks"
 )
 
 const maxBody = 256 << 10
@@ -44,6 +46,19 @@ type Server struct {
 
 	limitOnce sync.Once
 	limits    *rateLimiter
+
+	cbOnce sync.Once
+	cbs    *breakerSet // custom-action circuit breakers (P3-14)
+
+	// Egress builds the guarded clients of custom actions and webhooks (per-company allow-list, P3-10).
+	Egress     *netguard.Egress
+	allowMu    sync.Mutex
+	allowCache map[string]allowCached
+
+	// WriteQueueWindow is how long a queued write keeps trying (default 24h, P3-14).
+	WriteQueueWindow time.Duration
+	// Hooks fans events out to webhook subscriptions (P3-13); nil turns webhooks off.
+	Hooks *webhooks.Dispatcher
 }
 
 // Handler returns the routes.
@@ -79,6 +94,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/tools/runs", s.authed(s.listActionRuns, supervisors))
 	mux.HandleFunc("GET "+t+"/tools/runs/{run_id}", s.authed(s.getActionRun, supervisors))
 	mux.HandleFunc("POST "+t+"/tools/runs/{run_id}/undo", s.authed(s.undoByPerson, supervisors))
+
+	// No-code REST actions and the outbound address allow-list (P3-10).
+	mux.HandleFunc("GET "+t+"/custom_actions", s.authed(s.listCustomActions, admins))
+	mux.HandleFunc("POST "+t+"/custom_actions", s.authed(s.createCustomAction, admins))
+	mux.HandleFunc("GET "+t+"/custom_actions/templates", s.authed(s.customTemplates, admins))
+	mux.HandleFunc("GET "+t+"/custom_actions/{action_id}", s.authed(s.getCustomAction, admins))
+	mux.HandleFunc("PATCH "+t+"/custom_actions/{action_id}", s.authed(s.updateCustomAction, admins))
+	mux.HandleFunc("DELETE "+t+"/custom_actions/{action_id}", s.authed(s.deleteCustomAction, admins))
+	mux.HandleFunc("POST "+t+"/custom_actions/{action_id}/test", s.authed(s.testCustomAction, admins))
+	mux.HandleFunc("GET "+t+"/egress_allow", s.authed(s.listEgressAllow, admins))
+	mux.HandleFunc("POST "+t+"/egress_allow", s.authed(s.addEgressAllow, admins))
+	mux.HandleFunc("DELETE "+t+"/egress_allow/{entry_id}", s.authed(s.deleteEgressAllow, admins))
+
+	// Write queue (P3-14).
+	mux.HandleFunc("GET "+t+"/write_queue", s.authed(s.listWrites, supervisors))
+	mux.HandleFunc("POST "+t+"/write_queue/{write_id}/retry", s.authed(s.retryWrite, admins))
+	mux.HandleFunc("POST "+t+"/write_queue/{write_id}/discard", s.authed(s.discardWrite, admins))
+
+	// Outbound webhooks (P3-13).
+	mux.HandleFunc("GET /api/v1/integrations/webhook_event_types", s.authed(s.webhookEventTypes, anyone))
+	mux.HandleFunc("GET "+t+"/webhooks", s.authed(s.listWebhookSubs, admins))
+	mux.HandleFunc("POST "+t+"/webhooks", s.authed(s.createWebhookSub, admins))
+	mux.HandleFunc("PATCH "+t+"/webhooks/{webhook_id}", s.authed(s.patchWebhookSub, admins))
+	mux.HandleFunc("DELETE "+t+"/webhooks/{webhook_id}", s.authed(s.deleteWebhookSub, admins))
+	mux.HandleFunc("POST "+t+"/webhooks/{webhook_id}/rotate_secret", s.authed(s.rotateWebhookSecret, admins))
+	mux.HandleFunc("POST "+t+"/webhooks/{webhook_id}/test", s.authed(s.testWebhookSub, admins))
+	mux.HandleFunc("GET "+t+"/webhooks/{webhook_id}/deliveries", s.authed(s.listWebhookDeliveries, admins))
+	mux.HandleFunc("POST "+t+"/webhook_deliveries/{delivery_id}/redeliver", s.authed(s.redeliverWebhook, admins))
 	return mux
 }
 
@@ -178,6 +221,21 @@ func problem(w http.ResponseWriter, status int, code, title, detail string, fe .
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(problemBody{Type: "https://zenconnect.dev/errors/" + code, Title: title,
 		Status: status, Detail: detail, Code: code, Errors: fe})
+}
+
+// problemExt is problem with extension members (RFC 9457 section 3.2).
+func problemExt(w http.ResponseWriter, status int, code, title, detail string, ext map[string]any) {
+	body := map[string]any{"type": "https://zenconnect.dev/errors/" + code, "title": title, "status": status, "code": code}
+	if detail != "" {
+		body["detail"] = detail
+	}
+	for k, v := range ext {
+		body[k] = v
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 func (s *Server) internal(w http.ResponseWriter, r *http.Request, err error) {

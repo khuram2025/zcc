@@ -5,7 +5,7 @@ import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Config } from "./config.js";
-import type { Db } from "./lib/db.js";
+import { requestActor, type Db } from "./lib/db.js";
 import type { SessionStore } from "./auth/sessions.js";
 import type { TokenIssuer } from "./auth/jwt.js";
 import type { Bus } from "./events/bus.js";
@@ -24,9 +24,11 @@ import { userRoutes } from "./routes/users.js";
 import { serviceRoutes } from "./routes/services.js";
 import { recordingRoutes } from "./routes/recordings.js";
 import { coachingRoutes } from "./routes/coaching.js";
+import { askRoutes } from "./routes/ask.js";
 import { liveRoutes } from "./routes/live.js";
 import { aiAgentRoutes } from "./routes/ai-agents.js";
 import { aiAgentRegistryRoutes } from "./routes/ai-agent-registry.js";
+import { aiEvalRoutes } from "./routes/ai-evals.js";
 import { phoneRoutes } from "./routes/phone.js";
 import { callHistoryRoutes } from "./routes/call-history.js";
 import { analyticsCallRoutes } from "./routes/analytics-calls.js";
@@ -39,6 +41,9 @@ import { callRuleRoutes } from "./routes/call-rules.js";
 import type { LiveHub } from "./live/hub.js";
 import { Site } from "./lib/site.js";
 import { siteRoutes } from "./routes/site.js";
+import { apiKeyRoutes } from "./routes/api-keys.js";
+import { publicApiRoutes } from "./public/api.js";
+import { ApiKeyAuth } from "./public/keys.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -64,8 +69,9 @@ export interface Ctx {
   site: Site;
 }
 
-export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Promise<FastifyInstance> {
+export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys?: ApiKeyAuth }): Promise<FastifyInstance> {
   const ctx: Ctx = { ...input, site: input.site ?? new Site(input.cfg, input.db) };
+  const apiKeys = input.apiKeys ?? new ApiKeyAuth(ctx.db);
   const app = Fastify({
     logger: ctx.cfg.production ? { level: "info" } : { level: process.env.LOG_LEVEL ?? "info" },
     // Only trust X-Forwarded-For behind a known reverse proxy, or login rate limits can be bypassed.
@@ -104,8 +110,14 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
   // from POST /auth/token instead of the cookie. A bearer request ignores any cookie, and a
   // browser cannot attach that header to a cross-site request without a CORS preflight (which
   // this API never allows), so bearer calls do not need the CSRF header.
+  // Every request runs with its user available to database transactions (settings history, 094).
+  app.addHook("onRequest", (req, _reply, done) => {
+    requestActor.run({ actor: () => req.principal?.id }, done);
+  });
   app.addHook("onRequest", async (req) => {
     if (!req.url.startsWith("/api/")) return;
+    // The public API (/api/public, ADR 0028) authenticates with API keys only, in its own plugin.
+    if (req.url.startsWith("/api/public/")) return;
     const bearer = bearerToken(req.headers.authorization);
     // LiveKit's webhook signs its own body (routes/meetings.ts) and carries no session.
     if (req.url === "/api/v1/meetings/livekit/webhook") return;
@@ -172,6 +184,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
     await liveRoutes(api, ctx);
     await aiAgentRoutes(api, ctx);
     await aiAgentRegistryRoutes(api, ctx);
+    await aiEvalRoutes(api, ctx);
     await serviceRoutes(api, ctx);
     await recordingRoutes(api, ctx);
     await phoneRoutes(api, ctx);
@@ -184,7 +197,11 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
     await conferenceRoomRoutes(api, ctx);
     await voicemailPolicyRoutes(api, ctx);
     await coachingRoutes(api, ctx);
+    await askRoutes(api, ctx);
+    await apiKeyRoutes(api, { ...ctx, apiKeys });
   }, { prefix: "/api/v1" });
+
+  await app.register(async (pub) => publicApiRoutes(pub, { ...ctx, apiKeys }), { prefix: "/api/public" });
 
   // Built single-page app, with history-API fallback.
   // dist/server -> dist/web when built; server/src -> dist/web when run with tsx.

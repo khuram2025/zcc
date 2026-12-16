@@ -69,6 +69,11 @@ npx tsx e2e/ai-permissions.e2e.ts
 # red on the next poll, AI action feed, actions per hour, header buttons, supervisor view, axe. Stub API.
 npx tsx e2e/integrations-overview.e2e.ts
 
+# Integrations platform screens (P3-10, P3-13, P3-14): courier action from its template with test, allowed
+# addresses, changes waiting for a system, API keys shown once and revoked, webhooks with delivery
+# statistics and signing secret, supervisor view, axe light/dark at 320/768/1440. Stubbed services.
+npx tsx e2e/integrations-platform.e2e.ts
+
 # Customer satisfaction (P1-03) in Analytics > Conversations: score tiles, scores given, by channel, agent,
 # AI agent and queue, the batch's dimensions, the empty-period hint, axe. Stubbed reporting.
 npx tsx e2e/analytics-satisfaction.e2e.ts
@@ -88,16 +93,28 @@ npx tsx e2e/inbox.e2e.ts
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts
+# Ask your contact center (P2-16): why answers with sources that open (topics, conversations, query), the
+# prefilled follow-up campaign, what answers from the reports in Analytics > Ask AI, refusals, axe.
+npx tsx e2e/ask.e2e.ts
 
 # Knowledge base (P2-08): link from AI agents, documents table, file upload as a draft (raw body), cited
 # sections, publish, web page and written article, delete, knowledge set for one AI agent, search as an
 # AI agent, supervisor read-only, axe on page, dialogs and tabs. In-memory conv-intel stand-in.
 npx tsx e2e/knowledge.e2e.ts
+# System page (P6-03/04/09/13): status tiles and services, alerts with acknowledge, channels with a server
+# field error, messages written but not sent, logs search, backups and restore drill, licence in grace
+# (calls never stopped), settings history with revert, export and byte-exact import check/apply, axe.
+# Stubbed ops service.
+npx tsx e2e/system.e2e.ts
 
 # Campaigns page (P4-13): five tiles, campaign table with Active/Scheduled/Finished, selected campaign's
 # funnel, calls per hour with the Now marker and pacing, calling hours from the pack, launch of an AI agent
 # campaign in three steps with the start warning acknowledged, supervisor without launch, axe. Stubbed dialer.
 npx tsx e2e/campaigns.e2e.ts
+
+# AI platform (P2-02, P2-18, P2-19): five-step agent builder (no queue = no publish), evaluation cases,
+# runs and the publish block, usage and daily budgets with the CSV link, axe light/dark at 320/768/1440.
+npx tsx e2e/ai-platform.e2e.ts
 
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then

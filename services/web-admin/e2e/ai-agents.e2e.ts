@@ -2,7 +2,7 @@
  * AI agents page on the agent registry (build plan P2-03). Serves dist/web with an in-memory stand-in for
  * the registry API (server/src/routes/ai-agent-registry.ts: same routes, same publish rules) and checks:
  *   - the table joins registry agents with the voice agent's built-in ones and their live calls;
- *   - an admin creates an agent (id from the name), is told to choose a handover queue before publishing,
+ *   - an admin creates an agent with the builder (id from the name), is told to choose a handover queue before publishing,
  *     saves the draft with a queue, publishes, rolls an older agent back and archives it;
  *   - a supervisor sees the same screen read-only (no create, no publish, no rollback, disabled fields);
  *   - axe (WCAG 2.1 A/AA) on the page and on the open agent, light and dark, 320/768/1440 px, no sideways scroll.
@@ -80,6 +80,9 @@ function serve(session: () => unknown): Promise<{ url: string; close: () => void
         return json(200, { live: 5, source: "voice-agent", agents: [...reg, { id: "noor", name: "Noor", languages: ["ar", "en"], live: 2 }] });
       }
       if (path === `/api/v1/svc/acd/tenants/${TID}/queues`) return json(200, { items: QUEUES });
+      // Evaluations (P2-18): no cases here, so publishing needs none (e2e/ai-platform.e2e.ts covers them).
+      if (/\/ai-agents\/[^/]+\/eval-cases(\/starter)?$/.test(path)) return json(req.method === "POST" ? 201 : 200, { items: [], suite_hash: "0".repeat(32), max: 50 });
+      if (/\/ai-agents\/[^/]+\/eval-runs$/.test(path)) return json(200, { items: [], suite_hash: "0".repeat(32), cases: 0, draft_version: null, published_version: null, available: true, regression_points: 5 });
       if (path === base && req.method === "GET") return json(200, { items: agents.map(listRow) });
       if (path === base && req.method === "POST") {
         const b = await body(req) as { agent_id: string; definition: Ver["definition"]; note?: string };
@@ -170,11 +173,17 @@ try {
     const noor = await rowText(page, "Noor");
     check(noor.includes("Built in") && noor.includes("2 live"), "built-in agent from the voice agent listed read-only", noor);
 
-    // Create: id from the name, no queue yet.
+    // Create with the builder (P2-02): id from the name, English only, no queue yet.
     await page.getByRole("button", { name: "New AI agent" }).click();
     await page.locator("#na-name").fill("Billing help (EN)");
     check((await page.locator("#na-id").inputValue()) === "billing-help-en", "agent id is made from the name", await page.locator("#na-id").inputValue());
-    await page.getByRole("button", { name: "Create draft" }).click();
+    await page.locator("#na-role").fill("Answer billing questions.");
+    await page.locator("#na-lang-ar").click();
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Next" }).click();
+    await page.locator("#na-survey").click(); // the builder asks by default; switched on again below
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Create and evaluate" }).click();
+    await page.getByRole("button", { name: "Open the agent" }).click();
     const dlg = page.getByRole("dialog");
     await dlg.getByText("Draft, version 1").waitFor();
     check((await dlg.innerText()).includes("Draft, not taking calls"), "new agent opens as a draft");

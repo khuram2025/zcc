@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -24,26 +25,36 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tid := r.PathValue("tenant_id")
-	raw, convs, first, err := s.Store.TopicCounts(r.Context(), tid, from, to, lang)
+	rows, hidden, convs, compare, err := s.topicRows(r.Context(), tid, from, to, lang)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	managed, err := s.Store.ManagedTopics(r.Context(), tid)
+	prevFrom := from.Add(-to.Sub(from))
+	writeJSON(w, 200, map[string]any{"from": from, "to": to, "previous_from": prevFrom, "previous_complete": compare,
+		"conversations": convs, "items": rows, "hidden": hidden})
+}
+
+// topicRows is "why customers call" for [from, to): the found topics folded through the company's managed
+// list, with the change against the period of the same length before and a signal per topic.
+func (s *Server) topicRows(ctx context.Context, tid string, from, to time.Time, lang string) (rows []store.TopicRow, hidden []string, convs int, compare bool, err error) {
+	raw, convs, first, err := s.Store.TopicCounts(ctx, tid, from, to, lang)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, nil, 0, false, err
+	}
+	managed, err := s.Store.ManagedTopics(ctx, tid)
+	if err != nil {
+		return nil, nil, 0, false, err
 	}
 	// The previous period counts only when the company has data for (nearly) all of it: a company whose first
 	// conversation is inside the previous period would show every topic as new.
 	prevFrom := from.Add(-to.Sub(from))
-	compare := first != nil && !first.After(prevFrom.Add(24*time.Hour))
-	rows, hidden := store.ApplyTopics(raw, managed, convs, compare)
+	compare = first != nil && !first.After(prevFrom.Add(24*time.Hour))
+	rows, hidden = store.ApplyTopics(raw, managed, convs, compare)
 	// A surge the hourly check raised during the period marks the topic as a new spike.
-	sigs, err := s.Store.Signals(r.Context(), tid, from, to)
+	sigs, err := s.Store.Signals(ctx, tid, from, to)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, nil, 0, false, err
 	}
 	latest := map[string]store.TopicSignal{}
 	for _, g := range sigs {
@@ -60,8 +71,7 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"from": from, "to": to, "previous_from": prevFrom, "previous_complete": compare,
-		"conversations": convs, "items": rows, "hidden": hidden})
+	return rows, hidden, convs, compare, nil
 }
 
 // mood is the daily share of positive and negative customers.

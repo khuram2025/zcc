@@ -53,6 +53,8 @@ const DID: Record<string, string> = {
   create_booking: "Booked an appointment",
   update_case: "Updated a case",
   undo_action: "Undid an earlier action",
+  custom_action_write: "Ran a custom action",
+  custom_action_read: "Looked something up",
   get_record: "Looked up a record",
   search_records: "Searched records",
   crm_lookup_contact: "Looked up the caller",

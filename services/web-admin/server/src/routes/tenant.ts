@@ -1,3 +1,4 @@
+import { recordedSql } from "../lib/recording-status.js";
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
@@ -49,11 +50,11 @@ export async function tenantRoutes(api: FastifyInstance, ctx: Ctx) {
     const r = await ctx.db.tenant(tid, (c) =>
       c.query(
         `SELECT id::text, call_uuid, caller_id_number, destination_number, context, start_stamp, answer_stamp,
-                end_stamp, duration, billsec, hangup_cause, route_tag, recording_path IS NOT NULL AS recorded
-           FROM cdrs
+                end_stamp, duration, billsec, hangup_cause, route_tag, ${recordedSql} AS recorded
+           FROM cdrs c
           WHERE ($1::bigint IS NULL OR id < $1)
             AND ($2 = '' OR caller_id_number ILIKE '%' || $2 || '%' OR destination_number ILIKE '%' || $2 || '%')
-          ORDER BY cdrs.id DESC LIMIT $3`,
+          ORDER BY c.id DESC LIMIT $3`,
         [cursor, q, limit + 1],
       ),
     );

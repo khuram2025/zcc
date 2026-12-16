@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, readJson } from "@/lib/api";
 import { svc, useServiceAvailable } from "@/lib/svc";
 import { getHost } from "@/lib/host-bridge";
 import type { Me } from "@/lib/types";
@@ -600,8 +600,7 @@ export async function uploadFile(tid: string, cid: string, file: File, signal?: 
     body: file,
     signal,
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  const data = await readJson(res,"/collab/upload");
   if (!res.ok) throw new Error(data?.detail ?? data?.title ?? "Upload failed");
   return data as FileRef;
 }

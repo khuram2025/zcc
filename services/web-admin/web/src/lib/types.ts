@@ -1,7 +1,7 @@
 export type Role = "platform_admin" | "tenant_admin" | "supervisor" | "agent" | "developer";
 
 export interface Me {
-  user: { id: string; tenant_id: string | null; email: string; display_name: string; roles: Role[]; sip_subscriber_id: string | null; extension: string | null };
+  user: { id: string; tenant_id: string | null; email: string; display_name: string; roles: Role[]; sip_subscriber_id: string | null; extension: string | null; recording_playback_allowed?: boolean; recording_delete_allowed?: boolean };
   /** demo: a made-up demo company (tenants.demo, migration 066); the console labels its pages "Demo data". */
   tenants: Array<{ id: string; slug: string; name: string; sip_domain: string | null; demo?: boolean }>;
   /**

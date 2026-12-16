@@ -136,12 +136,17 @@ export function simulate(flow: Flow, scenario: SimScenario, opts: SimOptions = {
           const ev = peek();
           if (ev && !("dtmf" in ev) && !("no_input" in ev)) return mismatch("digits or no_input");
           events.shift();
-          if (!ev || "no_input" in ev) {
+          const raw = ev && "dtmf" in ev ? ev.dtmf : "";
+          const digits = node.terminator && raw.endsWith(node.terminator) ? raw.slice(0, -1) : raw;
+          if (!digits) {
+            if (attempt === node.max_attempts && node.on_timeout) {
+              chosen = { port: "on_timeout", to: node.on_timeout };
+              steps.push({ node_id: node.id, type: node.type, say: heard, input: "(no input)", port: chosen.port });
+              continue;
+            }
             steps.push({ node_id: node.id, type: node.type, say: heard, input: "(no input)", note: `attempt ${attempt}/${node.max_attempts}` });
             continue;
           }
-          let digits = ev.dtmf;
-          if (node.terminator && digits.endsWith(node.terminator)) digits = digits.slice(0, -1);
           if (isEmergency(digits)) {
             steps.push({ node_id: node.id, type: node.type, say: heard });
             return emergency(node.id, digits);

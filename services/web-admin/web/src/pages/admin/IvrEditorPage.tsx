@@ -10,7 +10,7 @@ import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { ServiceGate } from "@/lib/svc";
 import { cn } from "@/lib/cn";
 import { relative } from "@/lib/format";
-import { ivr, STATE_LOOK, useRoutingContext, type IvrFlowRecord, type PromptMeta, type ScheduleRecord, type SimResult } from "@/lib/ivr";
+import { ivr, STATE_LOOK, queueTargets, useRoutingContext, type IvrFlowRecord, type PromptMeta, type ScheduleRecord, type SimResult } from "@/lib/ivr";
 import {
   blankFlow, EN_VOICES, issuesByNode, LANGS, langLabel, newNode, retarget, STEP, withPort,
   type FlowDef, type FlowNode, type FlowVersionMeta, type Issue, type NodeType, type TestRunResult, type ValidationResult,
@@ -99,14 +99,14 @@ function Editor({ tid, initial, record: initialRecord, notes }: { tid: string; i
   const node = flow.nodes.find((n) => n.id === selected) ?? null;
 
   // Live checks, a moment after each change.
-  const vctx = useMemo(() => ({ queues: ctx.queues.map((q) => q.name), extensions: ctx.extensions.map((x) => x.number) }), [ctx.queues, ctx.extensions]);
+  const vctx = useMemo(() => ({ queues: queueTargets(ctx.queues), extensions: ctx.extensions.map((x) => x.number) }), [ctx.queues, ctx.extensions]);
   const [debounced, setDebounced] = useState(flow);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(flow), 450);
     return () => clearTimeout(t);
   }, [flow]);
   const validation = useQuery({
-    queryKey: ["ivr", tid, "validate", JSON.stringify(debounced), ctx.ready],
+    queryKey: ["ivr", tid, "validate", JSON.stringify(debounced), ctx.ready, vctx],
     enabled: ctx.ready,
     queryFn: () => ivr<ValidationResult>(tid, "validate", { method: "POST", body: { flow: debounced, context: { ...(vctx.queues.length ? { queues: vctx.queues } : {}), ...(vctx.extensions.length ? { extensions: vctx.extensions } : {}) } } }),
     placeholderData: (p) => p,

@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { authorize, AuthError, ROLE, verifyJwt, type JwksSource, type Principal } from "./auth/jwt.js";
@@ -43,7 +43,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_BODY = 1024 * 1024;
 const here = fileURLToPath(new URL(".", import.meta.url));
 // Works from src/ (tsx) and dist/src/ (compiled).
-const ROOT = resolve(here, here.includes("/dist/") ? "../.." : "..");
+const ROOT = resolve(here, here.includes(sep + "dist" + sep) ? "../.." : "..");
 const WEB_DIR = join(ROOT, "web");
 const SCHEMA_FILE = join(ROOT, "schema", "flow.v1.schema.json");
 
@@ -725,7 +725,7 @@ const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js
 
 async function serveStatic(res: ServerResponse, rel: string, dev: boolean) {
   const path = normalize(join(WEB_DIR, rel));
-  if (!path.startsWith(WEB_DIR + "/") || !MIME[extname(path)]) return problem(res, 404, "not_found", "Not found.");
+  if (!path.startsWith(WEB_DIR + sep) || !MIME[extname(path)]) return problem(res, 404, "not_found", "Not found.");
   let body: Buffer;
   try {
     body = await readFile(path);

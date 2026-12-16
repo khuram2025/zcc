@@ -3,15 +3,16 @@ import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-r
 import { Loader2 } from "lucide-react";
 import { useMe, homePath, tenantHome, useTenantId, findTenant, rememberTenants, tenantPath, isAppliance, isPlatform } from "@/lib/session";
 import type { Me } from "@/lib/types";
-import { AppShell } from "@/layout/AppShell";
 import { LoginPage } from "@/pages/LoginPage";
-import { AccountPage } from "@/pages/AccountPage";
-import { OverviewPage } from "@/pages/admin/OverviewPage";
-import { ExtensionsPage } from "@/pages/admin/ExtensionsPage";
-import { UsersPage } from "@/pages/admin/UsersPage";
-import { UserEditorPage } from "@/pages/admin/UserEditorPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { SetupPage } from "@/pages/SetupPage";
+
+const AppShell = lazy(() => import("@/layout/AppShell").then(m=>({default:m.AppShell})));
+const AccountPage = lazy(() => import("@/pages/AccountPage").then(m=>({default:m.AccountPage})));
+const OverviewPage = lazy(() => import("@/pages/admin/OverviewPage").then(m=>({default:m.OverviewPage})));
+const ExtensionsPage = lazy(() => import("@/pages/admin/ExtensionsPage").then(m=>({default:m.ExtensionsPage})));
+const UsersPage = lazy(() => import("@/pages/admin/UsersPage").then(m=>({default:m.UsersPage})));
+const UserEditorPage = lazy(() => import("@/pages/admin/UserEditorPage").then(m=>({default:m.UserEditorPage})));
 
 // Pages load on first visit, so the sign-in and first screen stay small.
 const named = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
@@ -26,10 +27,12 @@ const BusinessHoursPage = named(() => import("@/pages/admin/BusinessHoursPage"),
 const IntegrationsPage = named(() => import("@/pages/admin/IntegrationsPage"), "IntegrationsPage");
 const ReportsPage = named(() => import("@/pages/live/ReportsPage"), "ReportsPage");
 const AnalyticsPage = named(() => import("@/pages/live/AnalyticsPage"), "AnalyticsPage");
+const IntelligencePage = named(() => import("@/pages/live/IntelligencePage"), "IntelligencePage");
 const InboxPage = named(() => import("@/pages/live/InboxPage"), "InboxPage");
 const CampaignsPage = named(() => import("@/pages/live/CampaignsPage"), "CampaignsPage");
 const TrunksPage = named(() => import("@/pages/admin/TrunksPage"), "TrunksPage");
 const CallRulesPage = named(() => import("@/pages/admin/CallRulesPage"), "CallRulesPage");
+const DialCodesPage = named(() => import("@/pages/admin/DialCodesPage"), "DialCodesPage");
 const ChannelsPage = named(() => import("@/pages/admin/ChannelsPage"), "ChannelsPage");
 const DevicesPage = named(() => import("@/pages/admin/DevicesPage"), "DevicesPage");
 const QualityPage = named(() => import("@/pages/live/QualityPage"), "QualityPage");
@@ -71,6 +74,7 @@ function companyPages() {
     <Route key="extensions" path="extensions" element={<ExtensionsPage />} />,
     <Route key="lines" path="lines" element={<TrunksPage />} />,
     <Route key="call-rules" path="call-rules" element={<CallRulesPage />} />,
+    <Route key="dial-codes" path="dial-codes" element={<DialCodesPage />} />,
     <Route key="users" path="users" element={<UsersPage />} />,
     <Route key="users/:userId" path="users/:userId" element={<UserEditorPage />} />,
     <Route key="departments" path="departments" element={<DepartmentsPage />} />,
@@ -90,6 +94,7 @@ function companyPages() {
     <Route key="wallboard" path="wallboard" element={<WallboardPage />} />,
     <Route key="reports" path="reports" element={<ReportsPage />} />,
     <Route key="analytics" path="analytics" element={<AnalyticsPage />} />,
+    <Route key="intelligence" path="intelligence" element={<IntelligencePage />} />,
     <Route key="inbox" path="inbox" element={<InboxPage />} />,
     <Route key="campaigns" path="campaigns" element={<CampaignsPage />} />,
     <Route key="channels" path="channels" element={<ChannelsPage />} />,
@@ -144,7 +149,7 @@ function SignedInApp() {
       <Route path="/setup" element={<Navigate to={homePath(me)} replace />} />
       <Route path="/login" element={<Navigate to={homePath(me)} replace />} />
       <Route path="/m/:code" element={<MeetingRoute />} />
-      <Route element={<AppShell me={me} />}>
+      <Route element={<Suspense fallback={<div role="status" className="grid min-h-screen place-items-center text-muted-fg">Opening workspace…</div>}><AppShell me={me} /></Suspense>}>
         {!appliance && <Route index element={<Navigate to={homePath(me)} replace />} />}
         <Route path="/account" element={<AccountPage />} />
         {!appliance && <Route path="/platform/tenants" element={<TenantsPage />} />}

@@ -1,3 +1,4 @@
+import { isQueueNumber } from "@/lib/ivr";
 import { useEffect, useState, type ReactNode } from "react";
 import { Plus, Star, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -314,7 +315,15 @@ function ConditionForm({ flow, node, onChange, goTo }: { flow: FlowDef; node: Co
 function RouteForm({ node, ctx, onChange, goTo }: { node: RouteNode; ctx: InspectorCtx; onChange: (n: FlowNode) => void; goTo: GoToFn }) {
   const t = node.target;
   const value = t.kind === "queue" ? t.queue : t.extension;
-  const options = t.kind === "queue" ? ctx.queues.map((q) => ({ value: q.name, label: `${q.label}${q.number ? ` · ${q.number}` : ""}` })) : ctx.extensions.map((x) => ({ value: x.number, label: `${x.number}${x.name ? ` · ${x.name}` : ""}` }));
+  const options = t.kind === "queue"
+    ? ctx.queues.flatMap((q) => {
+        // Preserve the stored identifier when inspecting an imported numbered route.
+        const number = q.number && isQueueNumber(q.number) ? q.number : null;
+        const key = number && (value === number || isQueueNumber(q.name)) ? number : q.name;
+        if (!number && isQueueNumber(q.name)) return [];
+        return [{ value: key, label: `${q.label}${number ? ` · ${number}` : ""}` }];
+      })
+    : ctx.extensions.map((x) => ({ value: x.number, label: `${x.number}${x.name ? ` · ${x.name}` : ""}` }));
   const setValue = (v: string) => onChange({ ...node, target: t.kind === "queue" ? { kind: "queue", queue: v } : { kind: t.kind, extension: v } });
   return (
     <>

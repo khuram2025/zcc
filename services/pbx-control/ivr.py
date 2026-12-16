@@ -458,6 +458,8 @@ class Session:
                 await self.emergency_now()
                 return None
             if not digits:
+                if attempt == tries - 1 and n.get("on_timeout"):
+                    return n["on_timeout"]
                 continue
             if menu:
                 opt = options.get(digits)

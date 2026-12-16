@@ -76,7 +76,8 @@ export function CallIcon({ item, size = "md" }: { item: Pick<HistoryItem, "direc
 
 const who = (i: HistoryItem) => i.party.name ?? (i.party.number ? fmtPhone(i.party.number) : "Unknown caller");
 
-export function CallHistoryView({ tid, ready, onCall, focusNumber, onFocusConsumed }: {
+export function CallHistoryView({ tid, ready, onCall, focusNumber, onFocusConsumed, initialFilter }: {
+  initialFilter?: string | null;
   tid: string;
   ready: boolean;
   onCall: (number: string, name?: string) => void;
@@ -85,7 +86,7 @@ export function CallHistoryView({ tid, ready, onCall, focusNumber, onFocusConsum
   onFocusConsumed: () => void;
 }) {
   const { prefs, save } = usePhonePrefs(tid);
-  const [type, setType] = useState<CallType>(prefs.calls?.default_type ?? "all");
+  const [type, setType] = useState<CallType>(initialFilter === "missed" || initialFilter === "incoming" || initialFilter === "outgoing" ? initialFilter : initialFilter ? "all" : prefs.calls?.default_type ?? "all");
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [preset, setPreset] = useState<DatePreset>("any");
@@ -93,7 +94,7 @@ export function CallHistoryView({ tid, ready, onCall, focusNumber, onFocusConsum
   const [customTo, setCustomTo] = useState("");
   const [scope, setScope] = useState<HistoryFilters["scope"]>("all");
   const [minSeconds, setMinSeconds] = useState(0);
-  const [recorded, setRecorded] = useState(false);
+  const [recorded, setRecorded] = useState(initialFilter === "recorded");
   const [withNumber, setWith] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);

@@ -70,7 +70,7 @@ export interface InsightSettings { mode: "live" | "post_call" | "off"; recording
 export interface RecordingPolicy {
   mode: "always" | "selected" | "on_demand" | "off";
   directions: { inbound: boolean; outbound: boolean; internal: boolean };
-  queue_ids: string[]; extensions: string[]; exclude_extensions: string[];
+  queue_ids: string[]; extensions: string[]; internal_extensions?: string[] | null; exclude_extensions: string[];
   agent_controls: { start: boolean; pause: boolean; stop: boolean };
   retention_days: number;
 }

@@ -148,9 +148,12 @@ post-call job 3 minutes later when the live transcript is empty or unlabelled
 then replaces the live lines (`conversation.source` = `recording`) and the job
 runs at once. conv-intel also follows `call.answered` (with
 `answered_by_extension`) so calls without ACD are analysed. Transcript search
-uses a GIN index on `to_tsvector('kb_text', kb_normalize(text))` (migration
-101, replacing 021's 'simple' index), the knowledge base's Arabic / English
-normalisation and stemmers, so Arabic spellings of a word find each other;
+matches a stored `search_tsv` = `to_tsvector('kb_text', kb_normalize(text))`
+(migrations 101-102, replacing 021's 'simple' index: under FORCE RLS a
+full-text index is never used for zen_app because `@@` is not leakproof, so
+the tenant's lines are scanned and the vector is computed once, on write),
+the knowledge base's Arabic / English normalisation and stemmers, so Arabic
+spellings of a word find each other;
 tracker, reason-keyword, copilot and QA phrase matching and Ask's topic
 matching fold text with the same rules (kbtext.Normalize) (build plan P5-10).
 Call insights live in `insight_call_insights` (migration 021).

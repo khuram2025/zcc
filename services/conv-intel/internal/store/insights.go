@@ -170,13 +170,14 @@ type SearchFilter struct {
 // query's words, newest first, with up to three lines each. Text and query go
 // through kb_normalize and the kb_text configuration (Arabic and English
 // stemmers, migration 086), so Arabic spellings of a word find each other
-// (P5-10, index 101). The highlighted lines are the transcript as spoken.
+// (P5-10; the line's vector is stored, 102). The highlighted lines are the
+// transcript as spoken.
 func (s *Store) SearchTranscripts(ctx context.Context, tid string, f SearchFilter) ([]TranscriptHit, error) {
 	limit := f.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
-	where := []string{"g.tenant_id = $1", "to_tsvector('kb_text'::regconfig, kb_normalize(g.text)) @@ plainto_tsquery('kb_text'::regconfig, kb_normalize($2))"}
+	where := []string{"g.tenant_id = $1", "g.search_tsv @@ plainto_tsquery('kb_text'::regconfig, kb_normalize($2))"}
 	args := []any{tid, f.Query}
 	add := func(cond string, v any) {
 		args = append(args, v)

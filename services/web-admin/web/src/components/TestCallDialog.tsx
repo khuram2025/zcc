@@ -44,6 +44,7 @@ export function TestCallDialog({ tid, aid, name, onClose }: { tid: string; aid: 
   const [text, setText] = useState("");
   const [lastTurn, setLastTurn] = useState<number | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const dbgEnd = useRef<HTMLDivElement>(null);
   const path = (p: string) => `tenants/${tid}/voice/test-calls/${call?.test_call_id}${p}`;
 
   const start = useMutation({
@@ -63,6 +64,7 @@ export function TestCallDialog({ tid, aid, name, onClose }: { tid: string; aid: 
     onSuccess: (d) => setCall((c) => (c ? { ...c, state: d.state, result: d.result, call_control: d.call_control, pending_approvals: [] } : d)),
   });
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [call?.transcript.length]);
+  useEffect(() => { dbgEnd.current?.scrollIntoView({ block: "end" }); }, [call?.trace.length, call?.latency.length, call?.state]);
 
   const ended = call?.state === "ended";
   const busy = say.isPending || decide.isPending;
@@ -165,6 +167,7 @@ export function TestCallDialog({ tid, aid, name, onClose }: { tid: string; aid: 
                   {c.action === "transfer" && c.target ? `Would transfer to ${c.target.type} ${c.target.value}` : `Would ${c.action}`} (recorded, not sent to the phone system)</p>
               ))}
               {call.result && <p className="font-medium">Ended: {call.result.outcome}{call.result.handoff_reason ? ` (${call.result.handoff_reason})` : ""}</p>}
+              <div ref={dbgEnd} />
             </div>
           </section>
         </div>

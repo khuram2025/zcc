@@ -90,7 +90,7 @@ check_quality() {
   yes=$(gets quality /tenants/:t/analytics/calls /tenants/:t/coaching/moments /svc/conv-intel/tenants/:t/scorecards /svc/conv-intel/tenants/:t/evaluations \
     /svc/conv-intel/tenants/:t/quality/coverage /svc/recordings/tenants/:t/recordings)
   no=$(gets quality /tenants/:t/live/snapshot /tenants/:t/audit /tenants/:t/security /svc/reporting/tenants/:t/reporting/catalog \
-    /svc/integrations/tenants/:t/connections /svc/conv-intel/tenants/:t/copilot/approvals /tenants/:t/api-keys)
+    /svc/integrations/tenants/:t/integrations/connections /svc/conv-intel/tenants/:t/copilot/approvals /tenants/:t/api-keys)
   rec=$(http quality GET "/tenants/$T/cdrs/$REC/recording"); admrec=$(http tenant_admin GET "/tenants/$T/cdrs/$REC/recording")
   info "quality reviewer: call history, coaching, scorecards, evaluations, coverage, recordings list: $yes"
   info "  wallboard, audit log, sign-in settings, reports, integrations, copilot approvals, API keys: $no; a recording $rec (administrator $admrec, no file)"
@@ -101,7 +101,7 @@ check_quality() {
 
 check_integrations() {
   local yes no key
-  yes=$(gets integration_admin /tenants/:t/api-keys /svc/integrations/tenants/:t/connections /svc/integrations/tenants/:t/webhooks /svc/integrations/tenants/:t/custom_actions)
+  yes=$(gets integration_admin /tenants/:t/api-keys /svc/integrations/tenants/:t/integrations/connections /svc/integrations/tenants/:t/integrations/webhooks /svc/integrations/tenants/:t/integrations/custom_actions)
   key=$(http integration_admin POST "/tenants/$T/api-keys" '{"name": "phase6j", "scopes": ["callbacks:read"]}')
   no=$(gets integration_admin /tenants/:t/audit /tenants/:t/users /tenants/:t/analytics/calls /svc/conv-intel/tenants/:t/scorecards /tenants/:t/security)
   info "integration admin: API keys, connections, webhooks, custom actions $yes, new key $key; audit, people, call history, scorecards, sign-in settings $no"

@@ -188,7 +188,7 @@ them; SAML is left for a customer that has only SAML.
 - Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
   (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
   report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
-- Still refused: Ask (coaching: section 12; recordings: section 15; messaging: section 16).
+- Ask: section 17 (coaching: section 12; recordings: section 15; messaging: section 16).
 
 ### 11. Call intelligence for supervisors limited to their own queues
 
@@ -277,6 +277,15 @@ them; SAML is left for a customer that has only SAML.
   `customer_id` is shown as for agents. The live inbox stream gives them refresh hints only (an event does not say
   its queue). Lists that are company-wide and tied to no queue (surveys, reminders) and customer merges answer
   403. With this, web-admin drops the supervisor role for no service (`UNSCOPED_SERVICES` is empty).
+
+### 17. Ask for supervisors limited to their own queues
+
+- "What" questions go to reporting with the person's token, so the query (by the built-in rules or the model) runs
+  through the scoped engine like any report (section 10), and the model is offered only their queues and agents
+  (the known values for AI agents, scorecards, intents and languages stay company-wide labels). The answer carries
+  `scope: "own_queues"`. "Why" questions read every queue's conversations (conv-intel's company-wide reasons), so
+  web-admin answers them with a refusal that says so, without calling a service. With this, nothing a supervisor
+  may use is refused outright for being limited, except the company-wide lists named in sections 10, 11 and 16.
 
 ## Consequences
 

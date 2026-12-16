@@ -100,4 +100,22 @@ func TestSupervisorScope(t *testing.T) {
 	}
 	others := e.want(e.do("GET", base+"/runs", admin, nil), 200).json(t)["items"].([]any)
 	e.want(e.do("GET", base+"/runs/"+others[0].(map[string]any)["id"].(string), sara, nil), 404)
+	// Ask: the model is offered only their queues and agents, and the answer is limited like any query.
+	e.gw.req = ""
+	ans := e.want(e.do("POST", base+"/analytics/ask", sara, map[string]any{"question": "Tell me something interesting about the queues lately"},
+		"X-AI-Gateway-Token", "svc-token"), 200).json(t)
+	if e.gw.req == "" || !strings.Contains(e.gw.req, "Sales") || strings.Contains(e.gw.req, "Support") {
+		t.Fatalf("the model was offered other queues: %.400s", e.gw.req)
+	}
+	if ans["status"] != "answered" {
+		t.Fatalf("ask: %v", ans)
+	}
+	// The fake model asks for offered by queue over the last 7 days.
+	bilal7 := queues(admin, `{"metrics":["offered"],"dimensions":["queue"],"filters":[{"dimension":"agent","values":["1002"]}],"period":{"preset":"last_7_days"}}`)
+	for _, r := range ans["result"].(map[string]any)["rows"].([]any) {
+		m := r.(map[string]any)
+		if m["queue"] == "Support" && m["offered"].(float64) != bilal7["Support"] {
+			t.Fatalf("ask answered with all of Support: %v (Bilal's %v)", m, bilal7["Support"])
+		}
+	}
 }

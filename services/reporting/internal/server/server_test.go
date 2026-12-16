@@ -38,10 +38,12 @@ func (m *fakeMailer) Send(_ context.Context, to []string, subject, _ string, att
 	return nil
 }
 
-type fakeGW struct{ token string }
+type fakeGW struct{ token, req string }
 
-func (g *fakeGW) Chat(_ context.Context, _, token string, _ nlq.ChatRequest) (*nlq.ChatResponse, error) {
+func (g *fakeGW) Chat(_ context.Context, _, token string, req nlq.ChatRequest) (*nlq.ChatResponse, error) {
 	g.token = token
+	b, _ := json.Marshal(req)
+	g.req = string(b)
 	args := json.RawMessage(`{"metrics":["offered","service_level_pct"],"dimensions":["queue"],"period":{"preset":"last_7_days"}}`)
 	return &nlq.ChatResponse{StopReason: "tool_use", Provider: "mock-local", Model: "mock",
 		ToolCalls: []nlq.ToolCall{{ID: "c1", Name: nlq.ToolName, Arguments: args, Policy: &nlq.Decision{Decision: "allow", Arguments: args}}}}, nil

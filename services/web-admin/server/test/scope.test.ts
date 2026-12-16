@@ -162,8 +162,13 @@ suite("Supervisors scoped by queue (P6-05)", () => {
     expect((await play("boss", "supportQueue")).status).not.toBe(403);
   });
 
-  it("refuses the areas that cannot be cut down to a queue yet", async () => {
-    expect((await c.sara!.post(`/tenants/${acme}/ask`, { question: "How many calls today?" })).status).toBe(403);
+  it("answers a limited supervisor's questions about numbers (reporting limits them) but not why-questions", async () => {
+    // No reporting service in tests: the question gets past web-admin's check and fails to reach it (503), not 403.
+    expect((await c.sara!.post(`/tenants/${acme}/ask`, { question: "How many calls today?" })).status).toBe(503);
+    const why = await c.sara!.post(`/tenants/${acme}/ask`, { question: "Why are customers calling about refunds?" });
+    expect(why.status).toBe(200);
+    expect(why.body).toMatchObject({ kind: "refused", status: "rejected", scope: "own_queues" });
+    expect(why.body.message).toMatch(/queues you supervise/);
   });
 
   it("lets a limited supervisor coach only their team", async () => {

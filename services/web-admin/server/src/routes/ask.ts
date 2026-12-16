@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
-import { Problem, forbidden } from "../lib/problem.js";
+import { Problem } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
 import { serviceUrl } from "./services.js";
 import { supervisorScope } from "../auth/scope.js";
@@ -63,8 +63,10 @@ export async function askRoutes(api: FastifyInstance, ctx: Ctx) {
   api.post<{ Params: { tid: string } }>("/tenants/:tid/ask", async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, ["supervisor", "tenant_admin"]);
-    // Answers come from every queue's data: not for a supervisor limited to their own queues (migration 115).
-    if (await supervisorScope(ctx.db, tid, principal)) throw forbidden("Questions about the data cover every queue, so they are not available to supervisors limited to their own queues");
+    // A supervisor limited to their own queues (migration 115, ADR 0035 s17): "what" questions are answered by
+    // reporting, which limits every query (and the queues and agents it offers the model) to theirs; "why"
+    // questions read every queue's conversations, so they are refused here.
+    const limited = !!(await supervisorScope(ctx.db, tid, principal));
     const b = parse(Ask, req.body);
     const started = Date.now();
     const c = classify(b.question);
@@ -73,6 +75,9 @@ export async function askRoutes(api: FastifyInstance, ctx: Ctx) {
 
     if (c.kind === "refused") {
       out = { kind: "refused", status: "rejected", question: b.question, message: c.message, numbers: [], sources: [], next_step: null };
+    } else if (c.kind === "why" && limited) {
+      out = { kind: "refused", status: "rejected", question: b.question, numbers: [], sources: [], next_step: null,
+        message: "Questions about why customers call read every queue's conversations, so they are not available while you see only the queues you supervise. Ask for numbers about your queues instead." };
     } else if (c.kind === "why") {
       const why = await call<Record<string, unknown>>("conv-intel", `tenants/${tid}/ask/why`, { question: b.question, time_zone: tz },
         await ctx.issuer.mint({ sub: principal.id, aud: "conv-intel", tid, roles }));
@@ -104,6 +109,7 @@ export async function askRoutes(api: FastifyInstance, ctx: Ctx) {
       };
     }
     out.latency_ms = Date.now() - started;
+    if (limited) out.scope = "own_queues";
     await ctx.db.tenant(tid, (tx) => audit(tx, tid, principal.id, "ask.question", "ask", {
       kind: c.kind, status: out.status, question: b.question.slice(0, 200),
     }));

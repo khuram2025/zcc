@@ -16,7 +16,7 @@
 #   recordings the recordings service lists and opens only their queue's and agents' recordings (others 404)
 #   inbox      the messaging inbox lists and opens only their queue's and agents' conversations (others 404);
 #              company-wide surveys refuse them
-#   refused    Ask refuses them; out-of-scope recordings 403
+#   refused    Ask answers their number questions (limited) and refuses why-questions; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
 #   tests/phase6i_test.sh            all checks (they build on each other: run them together)
@@ -267,14 +267,15 @@ check_inbox() {
 }
 
 check_refused() {
-  local ask rec bossrp
-  ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
+  local ask rec bossrp askscope why
+  ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}'); askscope=$(jq -r '.scope // "-"' "$WORK/out")
+  http sara POST "/tenants/$T/ask" '{"question": "Why are customers calling about refunds?"}' >/dev/null; why=$(jq -r '.kind' "$WORK/out")
   rec=$(http sara GET "/tenants/$T/cdrs/${CDR[support]}/recording"); local own; own=$(http sara GET "/tenants/$T/cdrs/${CDR[sales]}/recording")
   bossrp=$(reports boss)
-  info "limited Sara: ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
-  [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
-    pass refused "Ask refuses a limited supervisor, and recordings outside their queue are 403" ||
-    fail refused "ask $ask rec $rec own $own boss $bossrp"
+  info "limited Sara: ask $ask ($askscope), why-question $why, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
+  [ "$ask" = 200 ] && [ "$askscope" = own_queues ] && [ "$why" = refused ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
+    pass refused "Ask answers a limited supervisor's number questions from their queues and refuses why-questions; recordings outside their queue are 403" ||
+    fail refused "ask $ask/$askscope why $why rec $rec own $own boss $bossrp"
 }
 
 check_report() {

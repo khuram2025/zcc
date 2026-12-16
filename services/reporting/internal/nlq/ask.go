@@ -237,7 +237,7 @@ const http403 = 403
 // byRules answers with the built-in rules when they cover the question and the query compiles. done is
 // false when the model should take it.
 func (a *Asker) byRules(ctx context.Context, tid, question, tz string, ans *Answer) (bool, error) {
-	queues, agents, err := a.Store.Entities(ctx, tid)
+	queues, agents, err := a.entities(ctx, tid)
 	if err != nil {
 		return false, nil
 	}
@@ -338,7 +338,7 @@ func (a *Asker) systemPrompt(ctx context.Context, tid, tz string) (string, error
 	if err != nil {
 		loc = time.UTC
 	}
-	queues, agents, err := a.Store.Entities(ctx, tid)
+	queues, agents, err := a.entities(ctx, tid)
 	if err != nil {
 		return "", err
 	}
@@ -420,6 +420,33 @@ func oneLine(s string) string {
 
 // knownValues reads recent distinct values of free-text dimensions so the model
 // can map "the billing bot" onto an exact value.
+// entities is the company's queues and agents, cut down to the caller's scope: a supervisor limited to their own
+// queues (ADR 0035 s17) is offered, and can name, only theirs. Their questions run through the same scoped engine.
+func (a *Asker) entities(ctx context.Context, tid string) (queues, agents []store.Entity, err error) {
+	queues, agents, err = a.Store.Entities(ctx, tid)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sc := report.ScopeFrom(ctx); sc != nil {
+		queues, agents = keepIDs(queues, sc.Queues), keepIDs(agents, sc.Agents)
+	}
+	return queues, agents, nil
+}
+
+func keepIDs(es []store.Entity, ids []string) []store.Entity {
+	in := map[string]bool{}
+	for _, id := range ids {
+		in[id] = true
+	}
+	out := []store.Entity{}
+	for _, e := range es {
+		if in[e.ID] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (a *Asker) knownValues(ctx context.Context, tid string) (map[string][]string, error) {
 	out := map[string][]string{}
 	q := map[string]string{

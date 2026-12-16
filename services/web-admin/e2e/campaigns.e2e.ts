@@ -293,7 +293,7 @@ try {
     check(await page.getByText("1 do-not-call number left out").count() > 0, "launch says how many do-not-call numbers were left out");
 
     // Do-not-call list tab from the header.
-    await page.getByRole("button", { name: "Do-not-call list" }).click();
+    await page.getByRole("button", { name: "Do-not-call list", exact: true }).click();
     await page.waitForURL(/view=dnc/);
     check(page.url().includes("view=dnc"), "Do-not-call list opens the do-not-call tab");
     check(errors.length === 0, "no page errors (admin)", errors);

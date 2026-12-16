@@ -266,6 +266,18 @@
               "additionalProperties": false
             }
           },
+          "end_conversation": {
+            "effect": "allow",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "outcome": { "enum": ["resolved"] },
+                "summary": { "type": "string", "maxLength": 500 }
+              },
+              "required": ["outcome"],
+              "additionalProperties": false
+            }
+          },
           "collect_dtmf": {
             "effect": "allow",
             "max_calls_per_conversation": 6,

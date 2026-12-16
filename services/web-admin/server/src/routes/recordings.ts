@@ -54,6 +54,28 @@ export function parseRange(h: string | undefined, size: number): { start: number
   return { start, end };
 }
 
+/**
+ * The recording file of a call, checked to sit under <recordings>/<company sip domain>/ after resolving
+ * symlinks (the files have no protection of their own). Throws the problem to show when it cannot be used.
+ * Callers decide who may hear it first.
+ */
+export async function locateRecording(ctx: Ctx, recordingPath: string, sipDomain: string): Promise<{ file: string; size: number }> {
+  const dir = ctx.cfg.recordingsDir;
+  if (!dir) throw new Problem(503, "recordings_unavailable", "Recordings unavailable", "This console cannot reach the recordings storage yet.");
+  const rel = relativeRecording(recordingPath, ctx.cfg.fsRecordingsDir);
+  if (!rel || rel.split("/")[0] !== sipDomain) throw new Problem(404, "recording_missing", "Recording not found", "The recording for this call is not stored where expected.");
+  try {
+    const root = await realpath(dir);
+    const file = await realpath(`${root}/${rel}`);
+    if (!file.startsWith(`${root}${sep}${sipDomain}${sep}`)) throw new Error("outside");
+    const st = await stat(file);
+    if (!st.isFile()) throw new Error("not a file");
+    return { file, size: st.size };
+  } catch {
+    throw new Problem(404, "recording_missing", "Recording not found", "The recording file is not on this system. It may still be writing, or it was removed.");
+  }
+}
+
 export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
   // Browsers ask for the start of a file more than once; log one playback per user and call a minute.
   const recent = new Map<string, number>();
@@ -107,23 +129,7 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
     }
     if (!row.recording_path) throw new Problem(404, "not_recorded", "Not recorded", "This call was not recorded.");
 
-    const dir = ctx.cfg.recordingsDir;
-    if (!dir) throw new Problem(503, "recordings_unavailable", "Recordings unavailable", "This console cannot reach the recordings storage yet.");
-    const rel = relativeRecording(row.recording_path, ctx.cfg.fsRecordingsDir);
-    if (!rel || rel.split("/")[0] !== row.sip_domain) throw new Problem(404, "recording_missing", "Recording not found", "The recording for this call is not stored where expected.");
-
-    let file: string;
-    let size: number;
-    try {
-      const root = await realpath(dir);
-      file = await realpath(`${root}/${rel}`);
-      if (!file.startsWith(`${root}${sep}${row.sip_domain}${sep}`)) throw new Error("outside");
-      const st = await stat(file);
-      if (!st.isFile()) throw new Error("not a file");
-      size = st.size;
-    } catch {
-      throw new Problem(404, "recording_missing", "Recording not found", "The recording file is not on this system. It may still be writing, or it was removed.");
-    }
+    const { file, size } = await locateRecording(ctx, row.recording_path, row.sip_domain);
 
     const range = parseRange(req.headers.range, size);
     if (range === "invalid") {

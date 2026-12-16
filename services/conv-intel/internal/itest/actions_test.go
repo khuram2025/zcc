@@ -122,6 +122,10 @@ func fakeIntegrations(t *testing.T, invoked *[]map[string]any, mu *sync.Mutex) *
 		case "create_ticket":
 			_, _ = io.WriteString(w, `{"result":{"ticket_id":"T-1001","created":true},"run_id":"0193d2a8-0000-7000-8000-000000000001","grant_id":"g"}`)
 		case "update_case":
+			if args["case_id"] == "CS-OK" {
+				_, _ = io.WriteString(w, `{"result":{"case_id":"CS-OK","updated":true},"run_id":"0193d2a8-0000-7000-8000-000000000002","grant_id":"g"}`)
+				return
+			}
 			w.WriteHeader(502)
 			_, _ = io.WriteString(w, `{"status":502,"code":"upstream_error","title":"The connected system did not complete the action","detail":"timeout"}`)
 		}

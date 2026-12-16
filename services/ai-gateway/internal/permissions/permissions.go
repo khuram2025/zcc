@@ -176,9 +176,9 @@ func reason(r Row) string {
 	case policy.EffDeny:
 		return fmt.Sprintf("This company does not allow %s to use %s", Label(r.Actor), r.Tool)
 	case policy.EffApprove:
-		return fmt.Sprintf("This company needs approval when %s uses %s", Label(r.Actor), r.Tool)
+		return fmt.Sprintf("This company needs approval for %s to use %s", Label(r.Actor), r.Tool)
 	case policy.EffConfirm:
-		return fmt.Sprintf("This company needs the customer to confirm when %s uses %s", Label(r.Actor), r.Tool)
+		return fmt.Sprintf("This company needs the customer's confirmation for %s to use %s", Label(r.Actor), r.Tool)
 	}
 	return ""
 }

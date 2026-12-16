@@ -26,17 +26,19 @@ type CopilotAction struct {
 	ByRoles           []string        `json:"by_roles"`
 	CustomerConfirmed bool            `json:"customer_confirmed"`
 	DurationMS        int             `json:"duration_ms"`
+	ApprovalID        *string         `json:"approval_id"`
+	ApprovedBy        *string         `json:"approved_by"`
 	CreatedAt         time.Time       `json:"created_at"`
 }
 
 const copilotActionCols = `id, suggestion_id, tool, args_sha256, status, reason, summary, result, run_id, grant_id, tool_call_id,
-	by_user, by_roles, customer_confirmed, coalesce(duration_ms, 0), created_at`
+	by_user, by_roles, customer_confirmed, coalesce(duration_ms, 0), approval_id, approved_by, created_at`
 
 func scanCopilotAction(r pgx.Row) (CopilotAction, error) {
 	var a CopilotAction
 	var res []byte
 	err := r.Scan(&a.ID, &a.SuggestionID, &a.Tool, &a.ArgsSHA256, &a.Status, &a.Reason, &a.Summary, &res, &a.RunID, &a.GrantID,
-		&a.ToolCallID, &a.By, &a.ByRoles, &a.CustomerConfirmed, &a.DurationMS, &a.CreatedAt)
+		&a.ToolCallID, &a.By, &a.ByRoles, &a.CustomerConfirmed, &a.DurationMS, &a.ApprovalID, &a.ApprovedBy, &a.CreatedAt)
 	if len(res) > 0 {
 		a.Result = res
 	}
@@ -57,16 +59,18 @@ func (s *Store) AddCopilotAction(ctx context.Context, tid, convID, callID string
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		var err error
 		out, err = scanCopilotAction(tx.QueryRow(ctx, `INSERT INTO insight_copilot_actions (tenant_id, conversation_id, suggestion_id, tool,
-			args_sha256, status, reason, summary, result, run_id, grant_id, tool_call_id, by_user, by_roles, customer_confirmed, duration_ms)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			args_sha256, status, reason, summary, result, run_id, grant_id, tool_call_id, by_user, by_roles, customer_confirmed, duration_ms,
+			approval_id, approved_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 			RETURNING `+copilotActionCols, tid, convID, a.SuggestionID, a.Tool, a.ArgsSHA256, a.Status, a.Reason, trunc(a.Summary, 200), res,
-			a.RunID, a.GrantID, a.ToolCallID, a.By, a.ByRoles, a.CustomerConfirmed, a.DurationMS))
+			a.RunID, a.GrantID, a.ToolCallID, a.By, a.ByRoles, a.CustomerConfirmed, a.DurationMS, a.ApprovalID, a.ApprovedBy))
 		if err != nil {
 			return err
 		}
 		detail, _ := json.Marshal(map[string]any{"call_id": callID, "tool": a.Tool, "status": a.Status, "reason": a.Reason,
 			"args_sha256": a.ArgsSHA256, "run_id": a.RunID, "grant_id": a.GrantID, "tool_call_id": a.ToolCallID,
-			"suggestion_id": a.SuggestionID, "roles": a.ByRoles, "customer_confirmed": a.CustomerConfirmed, "copilot_action_id": out.ID})
+			"suggestion_id": a.SuggestionID, "roles": a.ByRoles, "customer_confirmed": a.CustomerConfirmed, "copilot_action_id": out.ID,
+			"copilot_approval_id": a.ApprovalID, "approved_by": a.ApprovedBy})
 		var actor *string
 		if uuidLike(a.By) {
 			actor = &a.By

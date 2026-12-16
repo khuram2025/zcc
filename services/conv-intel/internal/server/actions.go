@@ -49,11 +49,12 @@ func (s *Server) listActions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, tid := r.Context(), r.PathValue("tenant_id")
 	out := struct {
-		Available bool                  `json:"available"`
-		Note      string                `json:"note,omitempty"`
-		Catalogue []actionView          `json:"catalogue"`
-		Proposals []store.Suggestion    `json:"proposals"`
-		Runs      []store.CopilotAction `json:"runs"`
+		Available bool                    `json:"available"`
+		Note      string                  `json:"note,omitempty"`
+		Catalogue []actionView            `json:"catalogue"`
+		Proposals []store.Suggestion      `json:"proposals"`
+		Runs      []store.CopilotAction   `json:"runs"`
+		Approvals []store.CopilotApproval `json:"approvals"`
 	}{Catalogue: []actionView{}, Proposals: []store.Suggestion{}}
 	cat, err := s.Actions.Catalogue(ctx, tid)
 	switch {
@@ -81,6 +82,14 @@ func (s *Server) listActions(w http.ResponseWriter, r *http.Request) {
 	if out.Runs, err = s.Store.CopilotActions(ctx, tid, conv.ID); err != nil {
 		s.fail(w, err)
 		return
+	}
+	s.expireApprovals(ctx, tid)
+	if out.Approvals, err = s.Store.CopilotApprovals(ctx, tid, conv.ID); err != nil {
+		s.fail(w, err)
+		return
+	}
+	for i := range out.Approvals {
+		out.Approvals[i].Arguments = nil
 	}
 	writeJSON(w, 200, out)
 }
@@ -157,24 +166,71 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		suggestionID = &in.SuggestionID
 	}
 
-	started := time.Now()
 	roles := append([]string(nil), c.Roles...)
 	sort.Strings(roles)
-	rec := store.CopilotAction{SuggestionID: suggestionID, Tool: act.Name, ArgsSHA256: argsHash(args), ToolCallID: "copilot-" + newID(),
-		By: c.Subject, ByRoles: roles, CustomerConfirmed: in.CustomerConfirmed}
+	saved, d, err := s.attempt(ctx, tid, conv, attempt{Action: act, Args: args, Person: gateway.Person{UserID: c.Subject, Roles: roles},
+		CustomerConfirmed: in.CustomerConfirmed, SuggestionID: suggestionID, ToolCallID: "copilot-" + newID(), SelfApprove: true})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := struct {
+		store.CopilotAction
+		Approval *store.CopilotApproval `json:"approval,omitempty"`
+	}{CopilotAction: saved}
+	if saved.Status == "needs_approval" && len(d.ApproverRoles) > 0 && s.ApprovalWait > 0 {
+		// Route it to a supervisor (P3-04's approval queue) instead of dropping it.
+		ap, err := s.Store.AddCopilotApproval(context.WithoutCancel(ctx), tid, store.CopilotApproval{ConversationID: conv.ID,
+			CallID: conv.CallID, AgentExtension: conv.AgentExtension, SuggestionID: suggestionID, Tool: act.Name, Arguments: args,
+			ArgsSHA256: saved.ArgsSHA256, Reasons: d.Reasons, ApproverRoles: d.ApproverRoles, ToolCallID: saved.ToolCallID,
+			CustomerConfirmed: in.CustomerConfirmed, RequestedBy: c.Subject, RequestedRoles: roles}, s.ApprovalWait)
+		if err != nil {
+			s.Log.Warn("copilot approval: file", "tool", act.Name, "err", err)
+		} else {
+			out.Approval = &ap
+			s.publishApproval(tid, "approval_requested", ap, nil)
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// attempt is one authorization + invocation of a catalogue action for a person.
+type attempt struct {
+	Action            actions.Action
+	Args              []byte
+	Person            gateway.Person
+	Approvals         []gateway.Approval
+	SelfApprove       bool // the person's own approval counts when they hold an approver role
+	CustomerConfirmed bool
+	SuggestionID      *string
+	ToolCallID        string
+	ApprovalID        *string
+	ApprovedBy        *string
+}
+
+// attempt asks the AI gateway for the binding check under the person's permission and the copilot's
+// (on_behalf_of), invokes the action with the grant on allow, records the outcome (row + audit) and
+// publishes the transcript chip. It returns the record and the gateway's last decision.
+func (s *Server) attempt(ctx context.Context, tid string, conv store.Conversation, at attempt) (store.CopilotAction, gateway.Decision, error) {
+	started := time.Now()
+	act, args := at.Action, at.Args
+	rec := store.CopilotAction{SuggestionID: at.SuggestionID, Tool: act.Name, ArgsSHA256: argsHash(args), ToolCallID: at.ToolCallID,
+		By: at.Person.UserID, ByRoles: at.Person.Roles, CustomerConfirmed: at.CustomerConfirmed, ApprovalID: at.ApprovalID,
+		ApprovedBy: at.ApprovedBy}
+	person := at.Person
 	areq := gateway.AuthorizeRequest{TenantID: tid, ConversationID: conv.CallID, ToolCallID: rec.ToolCallID, Tool: act.Name,
-		Arguments: args, CallerConfirmed: in.CustomerConfirmed, OnBehalfOf: &gateway.Person{UserID: c.Subject, Roles: roles}}
+		Arguments: args, CallerConfirmed: at.CustomerConfirmed, OnBehalfOf: &person, Approvals: at.Approvals}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	d, err := s.Engine.Gateway.Authorize(actx, areq)
-	if err == nil && d.Decision == "needs_approval" {
-		// The person's own approval counts only when they hold an approver role.
-		for _, role := range roles {
+	if err == nil && d.Decision == "needs_approval" && at.SelfApprove {
+		n := len(areq.Approvals)
+		for _, role := range person.Roles {
 			if slices.Contains(d.ApproverRoles, role) {
-				areq.Approvals = append(areq.Approvals, gateway.Approval{Role: role, By: c.Subject})
+				areq.Approvals = append(areq.Approvals, gateway.Approval{Role: role, By: person.UserID})
 			}
 		}
-		if len(areq.Approvals) > 0 {
+		if len(areq.Approvals) > n {
 			d, err = s.Engine.Gateway.Authorize(actx, areq)
 		}
 	}
@@ -219,29 +275,44 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 	case d.Decision == "needs_confirmation":
 		rec.Status, rec.Reason = "needs_confirmation", reason("Ask the customer to agree, tick Customer agreed and run it again. "+strings.Join(d.Reasons, "; "))
 	case d.Decision == "needs_approval":
-		who := strings.Join(d.ApproverRoles, " or ")
-		rec.Status, rec.Reason = "needs_approval", reason(fmt.Sprintf("Only a %s can run this. %s", strings.ReplaceAll(firstNonEmpty(who, "supervisor"), "_", " "), strings.Join(d.Reasons, "; ")))
+		who := strings.ReplaceAll(firstNonEmpty(strings.Join(d.ApproverRoles, " or "), "supervisor"), "_", " ")
+		msg := fmt.Sprintf("Only a %s can run this. %s", who, strings.Join(d.Reasons, "; "))
+		if at.SelfApprove && s.ApprovalWait > 0 && len(d.ApproverRoles) > 0 {
+			msg = fmt.Sprintf("Sent to a %s for approval; it runs when they approve. %s", who, strings.Join(d.Reasons, "; "))
+		}
+		rec.Status, rec.Reason = "needs_approval", reason(msg)
 	default:
 		rec.Status, rec.Reason = "refused", reason(firstNonEmpty(strings.Join(d.Reasons, "; "), "Not allowed by policy"))
 	}
 	rec.Summary = actionSummary(act.Name, rec.Status, rec.Result)
+	if rec.Status == "needs_approval" && at.SelfApprove && s.ApprovalWait > 0 && len(d.ApproverRoles) > 0 {
+		rec.Summary = actionLabel(act.Name) + ": waiting for approval"
+	}
 	rec.DurationMS = int(time.Since(started).Milliseconds())
 	saved, err := s.Store.AddCopilotAction(context.WithoutCancel(ctx), tid, conv.ID, conv.CallID, rec)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return saved, d, err
 	}
+	s.publishRun(tid, conv, saved)
+	return saved, d, nil
+}
+
+func (s *Server) publishRun(tid string, conv store.Conversation, saved store.CopilotAction) {
 	s.Pub.Publish(tid, events.Event{Name: "action_run", CallID: conv.CallID, Data: map[string]any{
 		"call_id": conv.CallID, "copilot_action_id": saved.ID, "tool": saved.Tool, "status": saved.Status, "summary": saved.Summary,
 		"reason": saved.Reason, "run_id": saved.RunID, "suggestion_id": saved.SuggestionID, "by": saved.By,
+		"approval_id": saved.ApprovalID, "approved_by": saved.ApprovedBy,
 		"agent_extension": conv.AgentExtension, "queue_id": conv.QueueID, "at": saved.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}})
-	writeJSON(w, 200, saved)
+}
+
+func actionLabel(tool string) string {
+	return strings.ToUpper(tool[:1]) + strings.ReplaceAll(tool[1:], "_", " ")
 }
 
 // actionSummary is the transcript chip's text.
 func actionSummary(tool, status string, result json.RawMessage) string {
-	label := strings.ToUpper(tool[:1]) + strings.ReplaceAll(tool[1:], "_", " ")
+	label := actionLabel(tool)
 	switch status {
 	case "refused":
 		return label + ": not allowed"

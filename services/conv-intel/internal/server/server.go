@@ -20,6 +20,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/knowledge"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/media"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/qa"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/store"
@@ -27,15 +28,20 @@ import (
 
 // Server serves the API.
 type Server struct {
-	Store    *store.Store
-	Engine   *engine.Engine
-	Actions  *actions.Client // copilot actions (P2-11); nil: not set up
-	Pub      events.Publisher
-	Verifier *auth.Verifier
-	Media    *media.Handler
-	STT      *media.STT
-	Log      *slog.Logger
-	Ready    func(context.Context) error
+	Store   *store.Store
+	Engine  *engine.Engine
+	Actions *actions.Client // copilot actions (P2-11); nil: not set up
+	// ApprovalWait is how long an agent's copilot action waits for a supervisor (0: not routed, refused).
+	ApprovalWait time.Duration
+	Pub          events.Publisher
+	Verifier     *auth.Verifier
+	Media        *media.Handler
+	STT          *media.STT
+	Log          *slog.Logger
+	Ready        func(context.Context) error
+	// Knowledge base (ADR 0028): the indexer to wake after an upload, and what "add a web page" may reach.
+	KB          *knowledge.Indexer
+	FetchPolicy knowledge.FetchPolicy
 }
 
 type ctxKey struct{}
@@ -75,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/wrap-up", s.authed(people, s.wrapUp))
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/actions", s.authed(people, s.listActions))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/actions", s.authed(people, s.runAction))
+	mux.HandleFunc("GET "+t+"/copilot/approvals", s.authed(sup, s.listApprovals))
+	mux.HandleFunc("POST "+t+"/copilot/approvals/{id}/decision", s.authed(sup, s.decideApproval))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/feedback", s.authed(people, s.feedback))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
 
@@ -107,7 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/knowledge/articles/{id}", s.authed(people, s.getArticle))
 	mux.HandleFunc("PUT "+t+"/knowledge/articles/{id}", s.authed(admin, s.putArticle))
 	mux.HandleFunc("DELETE "+t+"/knowledge/articles/{id}", s.authed(admin, s.deleteArticle))
-	mux.HandleFunc("GET "+t+"/knowledge/search", s.authed(people, s.search))
+	s.knowledgeRoutes(mux, t, people, sup, admin)
 	return mux
 }
 
@@ -1058,6 +1066,9 @@ func (s *Server) createArticle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Store.SaveArticle(r.Context(), r.PathValue("tenant_id"), a)
+	if err == nil {
+		s.indexArticle(r, r.PathValue("tenant_id"), out.ID)
+	}
 	s.respond(w, 201, out, err)
 }
 
@@ -1078,6 +1089,9 @@ func (s *Server) putArticle(w http.ResponseWriter, r *http.Request) {
 	}
 	a.ID = r.PathValue("id")
 	out, err := s.Store.SaveArticle(r.Context(), r.PathValue("tenant_id"), a)
+	if err == nil {
+		s.indexArticle(r, r.PathValue("tenant_id"), out.ID)
+	}
 	s.respond(w, 200, out, err)
 }
 
@@ -1087,24 +1101,6 @@ func (s *Server) deleteArticle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
-}
-
-func (s *Server) search(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	query := q.Get("q")
-	if strings.TrimSpace(query) == "" || len(query) > 1000 {
-		problem(w, 400, "invalid", "q: 1-1000 characters", "")
-		return
-	}
-	lim := 5
-	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 && l <= 20 {
-		lim = l
-	}
-	items, err := s.Store.Search(r.Context(), r.PathValue("tenant_id"), query, q.Get("lang"), lim)
-	if items == nil {
-		items = []store.SearchHit{}
-	}
-	s.respond(w, 200, map[string]any{"items": items}, err)
 }
 
 // ---------- helpers ----------

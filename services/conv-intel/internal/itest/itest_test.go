@@ -35,6 +35,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/gateway"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/knowledge"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/media"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/server"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/speech"
@@ -60,7 +61,12 @@ type env struct {
 	gwBodies chan string
 	events   chan *nats.Msg
 	acts     *actions.Client // copilot actions; tests set BaseURL to a fake integrations service
+	st       *store.Store
+	kb       *knowledge.Indexer
 }
+
+// startApprovalWait is the copilot approval wait of servers that start() makes (0: not routed).
+var startApprovalWait time.Duration
 
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
 	t.Helper()
@@ -241,9 +247,13 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.Actions = e.acts
 	e.eng = eng
 	ver := &auth.Verifier{Issuer: "zenconnect", Audience: "conv-intel", Keys: auth.StaticKeys{"k1": pub}}
-	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log,
+	e.st = st
+	e.kb = &knowledge.Indexer{Store: st, Log: log, Interval: 200 * time.Millisecond}
+	go e.kb.Run(ctx)
+	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log, ApprovalWait: startApprovalWait,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
-		STT:   &media.STT{Speech: eng.Speech, Log: log}}
+		STT:   &media.STT{Speech: eng.Speech, Log: log},
+		KB:    e.kb, FetchPolicy: knowledge.FetchPolicy{AllowPrivate: true}}
 	e.srv = httptest.NewServer(srv.Handler())
 	t.Cleanup(e.srv.Close)
 	eng.MediaURL = "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/media/v1/streams"

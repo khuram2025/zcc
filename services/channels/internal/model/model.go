@@ -181,6 +181,13 @@ type BotConfig struct {
 	Route        string `json:"route,omitempty"` // ai-gateway route, default "chat"
 	SystemPrompt string `json:"system_prompt,omitempty"`
 	MaxTurns     int    `json:"max_turns,omitempty"` // default 6, then hand over
+	// AgentID names an AI agent the company published in the console (registry 071, ADR 0026). The
+	// agent's instructions, tools and hand-over queue then apply (P4-03, ADR 0030). Empty: the plain bot
+	// with SystemPrompt and no business tools.
+	AgentID string `json:"agent_id,omitempty"`
+	// EmailAutoSend lets an email account send AI replies without a person's approval (P4-05). Off by
+	// default: the AI writes a draft and a person approves it. Only an administrator can set it.
+	EmailAutoSend bool `json:"email_auto_send,omitempty"`
 }
 
 // Conversation is one thread with a customer on one channel.
@@ -222,6 +229,8 @@ type Conversation struct {
 	BotTurns              int        `json:"bot_turns"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
+	// ResolvedBy is set at close by core.ResolvedBy (088, ADR 0030): ai, agent or none.
+	ResolvedBy string `json:"resolved_by,omitempty"`
 
 	// Filled by list/get for the desktop.
 	Customer *Customer `json:"customer,omitempty"`
@@ -333,4 +342,73 @@ type Template struct {
 	Name     string   `json:"name"`
 	Language string   `json:"language"`
 	Params   []string `json:"params,omitempty"`
+}
+
+// AI session states (088).
+const (
+	AIActive     = "active"
+	AIPaused     = "paused"
+	AITakenOver  = "taken_over"
+	AIHandedOver = "handed_over"
+	AIEnded      = "ended"
+)
+
+// AISession is an AI agent's work on one conversation (chn_ai_sessions, 088).
+type AISession struct {
+	ConversationID string     `json:"conversation_id"`
+	AgentID        string     `json:"agent_id"`
+	AgentVersion   *int       `json:"agent_version"`
+	AgentName      string     `json:"agent_name"`
+	State          string     `json:"state"`
+	PausedUntil    *time.Time `json:"paused_until"`
+	PausedBy       string     `json:"paused_by,omitempty"`
+	TakenOverBy    string     `json:"taken_over_by,omitempty"`
+	TakenOverAt    *time.Time `json:"taken_over_at"`
+	Language       string     `json:"language,omitempty"`
+	Turns          int        `json:"turns"`
+	ToolCalls      int        `json:"tool_calls"`
+	Outcome        string     `json:"outcome,omitempty"`
+	HandoverReason string     `json:"handover_reason,omitempty"`
+	Summary        string     `json:"summary,omitempty"`
+	StartedAt      time.Time  `json:"started_at"`
+	LastTurnAt     *time.Time `json:"last_turn_at"`
+	EndedAt        *time.Time `json:"ended_at"`
+}
+
+// AIStep is one source the AI read or one action it took (chn_ai_steps, 088).
+type AIStep struct {
+	ID             string          `json:"id"`
+	ConversationID string          `json:"conversation_id"`
+	Turn           int             `json:"turn"`
+	Kind           string          `json:"kind"` // source | action | control
+	Tool           string          `json:"tool"`
+	Label          string          `json:"label"`
+	System         string          `json:"system,omitempty"` // crm | records | knowledge | history | test_data | zenconnect
+	Status         string          `json:"status"`
+	Summary        string          `json:"summary,omitempty"`
+	ToolCallID     string          `json:"tool_call_id,omitempty"`
+	GrantID        string          `json:"grant_id,omitempty"`
+	RunID          string          `json:"run_id,omitempty"`
+	ArgsSHA256     string          `json:"args_sha256,omitempty"`
+	Pending        json.RawMessage `json:"-"`
+	AuditID        int64           `json:"audit_id"`
+	MS             *int            `json:"ms"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+// AIDraft is an email reply written by an AI agent and waiting for a person (chn_ai_drafts, 089).
+type AIDraft struct {
+	ID               string     `json:"id"`
+	ConversationID   string     `json:"conversation_id"`
+	ReplyToMessageID string     `json:"reply_to_message_id,omitempty"`
+	AgentID          string     `json:"agent_id"`
+	AgentVersion     *int       `json:"agent_version"`
+	Subject          string     `json:"subject,omitempty"`
+	Text             string     `json:"text"`
+	Status           string     `json:"status"`
+	Edited           bool       `json:"edited"`
+	SentMessageID    string     `json:"sent_message_id,omitempty"`
+	DecidedBy        string     `json:"decided_by,omitempty"`
+	DecidedAt        *time.Time `json:"decided_at"`
+	CreatedAt        time.Time  `json:"created_at"`
 }

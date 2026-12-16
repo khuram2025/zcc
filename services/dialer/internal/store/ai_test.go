@@ -93,6 +93,36 @@ func TestAICampaignOnPostgres(t *testing.T) {
 		t.Fatalf("%d best-time dials outside their hour (%v)", hour15, err)
 	}
 
+	// A provisional result (pbx-control's call.ai_ended) never replaces the voice agent's own report, and fills an
+	// empty one; the voice agent's report then replaces it.
+	var withAI, emptyAI string
+	if err := a.QueryRow(ctx, `SELECT id FROM dialer_attempts WHERE campaign_id = $1 AND ai_outcome = 'contained' LIMIT 1`, c.ID).Scan(&withAI); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.QueryRow(ctx, `UPDATE dialer_attempts SET ai_outcome = NULL, ai_flow_outcome = NULL WHERE id = (SELECT id FROM dialer_attempts
+	    WHERE campaign_id = $1 AND ai_outcome IS NOT NULL AND id <> $2 LIMIT 1) RETURNING id`, c.ID, withAI).Scan(&emptyAI); err != nil {
+		t.Fatal(err)
+	}
+	prov := campaign.AIResult{Outcome: "handoff", FlowOutcome: "handoff", HandoffReason: "runtime_lost", Provisional: true}
+	if err := s.SaveAIResult(ctx, ta, withAI, prov); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAIResult(ctx, ta, emptyAI, prov); err != nil {
+		t.Fatal(err)
+	}
+	outcomeOf := func(id string) (o string) {
+		if err := a.QueryRow(ctx, `SELECT coalesce(ai_outcome, '') FROM dialer_attempts WHERE id = $1`, id).Scan(&o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	if outcomeOf(withAI) != "contained" || outcomeOf(emptyAI) != "handoff" {
+		t.Fatalf("provisional AI result: %q %q", outcomeOf(withAI), outcomeOf(emptyAI))
+	}
+	if err := s.SaveAIResult(ctx, ta, emptyAI, campaign.AIResult{Outcome: "contained", FlowOutcome: "resolved"}); err != nil || outcomeOf(emptyAI) != "contained" {
+		t.Fatalf("voice.ended after a provisional result: %v %q", err, outcomeOf(emptyAI))
+	}
+
 	// Contact hours: per number, every dial; tenant B sees nothing.
 	h, err := s.ContactHours(ctx, ta, "+447700000001")
 	if err != nil || h[15].Dials < 3 {

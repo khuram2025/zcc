@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -191,10 +192,13 @@ func (e *Engine) OnAIResult(ctx context.Context, r AIResult) bool {
 	}
 	e.unlock(ctx)
 	if attemptID == "" {
+		e.log().Info("voice.ended for a call that is not a campaign attempt here", "call", r.CallID)
 		return false
 	}
 	if err := e.Store.SaveAIResult(ctx, e.TID, attemptID, r); err != nil {
 		e.log().Error("save AI result", "attempt", attemptID, "err", err)
+	} else {
+		e.log().Info("AI result", "attempt", attemptID, "call", r.CallID, "outcome", r.Outcome, "flow_outcome", r.FlowOutcome)
 	}
 	if c.ID == "" || r.Outcome != "contained" {
 		return true
@@ -207,6 +211,51 @@ func (e *Engine) OnAIResult(ctx context.Context, r AIResult) bool {
 		e.log().Info("AI disposition not applied", "attempt", attemptID, "code", code, "err", err)
 	}
 	return true
+}
+
+// provisionalAIResult turns pbx-control's call.ai_ended into an AI result for the attempt (open, or closed in the
+// last two hours) when the voice agent's voice.ended has not filled it: how the session ended is known from
+// the media side even if the runtime's report is late or lost (the runtime died, the bus dropped it). The
+// runtime's own report replaces it when it comes (lock held).
+func (e *Engine) provisionalAIResult(a *Attempt, ev CallEvent) {
+	attemptID := ""
+	switch {
+	case a != nil:
+		if a.AIOutcome != "" {
+			return
+		}
+		attemptID = a.ID
+	default:
+		ra, ok := e.recentAI[ev.CallID]
+		if !ok {
+			return
+		}
+		attemptID = ra.attemptID
+	}
+	r := AIResult{CallID: ev.CallID, SessionID: ev.SessionID, AgentID: ev.AgentID, EndedAt: ev.At, Provisional: true}
+	switch ev.Reason {
+	case "handoff":
+		r.Outcome, r.FlowOutcome = "handoff", "handoff"
+	case "caller_hangup":
+		r.Outcome, r.FlowOutcome = "abandoned", "hangup"
+	case "no_end_frame": // the runtime vanished; pbx-control sent the caller to people
+		r.Outcome, r.FlowOutcome, r.HandoffReason = "handoff", "handoff", "runtime_lost"
+	default: // an end frame: the runtime finished the call
+		if validAIOutcome(ev.Outcome) {
+			r.Outcome = ev.Outcome
+		} else {
+			r.Outcome, r.FlowOutcome = "contained", ev.Outcome
+		}
+	}
+	if a != nil {
+		applyAIResult(a, r)
+	}
+	tid := e.TID
+	e.later(func(ctx context.Context) {
+		if err := e.Store.SaveAIResult(ctx, tid, attemptID, r); err != nil && !errors.Is(err, ErrNotFound) {
+			e.log().Error("save provisional AI result", "attempt", attemptID, "err", err)
+		}
+	})
 }
 
 func validAIOutcome(o string) bool {

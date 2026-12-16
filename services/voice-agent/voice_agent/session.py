@@ -359,7 +359,9 @@ class VoiceSession:
         await self._publish("started", {"agent_id": self.agent.id, "agent_name": self.agent.name,
                                         "language": self.lang, "ai_profile": self.profile.name,
                                         "mode": self.mode, "contact_id": self.info.contact_id,
-                                        "flow_id": self.info.flow_id})
+                                        "flow_id": self.info.flow_id,
+                                        "direction": "outbound" if self.info.inputs.get("direction") == "outbound"
+                                        else "inbound"})
         reader = self._spawn(self._read_transport())
         watchdog = self._spawn(self._watchdog())
         try:

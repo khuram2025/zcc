@@ -325,6 +325,9 @@ func (m *MemStore) SaveAIResult(_ context.Context, _, attemptID string, r AIResu
 	if !ok {
 		return ErrNotFound
 	}
+	if r.Provisional && a.AIOutcome != "" {
+		return nil
+	}
 	applyAIResult(a, r)
 	return nil
 }

@@ -130,13 +130,14 @@ check_campaign() {
   info "start: $(dialer_api POST "/campaigns/$CAMP/start" '{"acknowledge_warnings":true}' | jq -c '{status: (.campaign.status // .status), warnings: [(.warnings // [])[] | .code]}')"
   for i in $(seq 1 180); do
     atts=$(dialer_api GET "/campaigns/$CAMP/attempts?limit=100" | jq -c '.items // []')
-    n_done=$(jq '[.[] | select(.outcome != null and (.ai_outcome != null or .outcome != "connected"))] | length' <<<"$atts")
+    n_done=$(jq '[.[] | select(.dialed_at != null and .outcome != null and (.ai_outcome != null or .outcome != "connected"))] | length' <<<"$atts")
     [ "$n_done" -ge $N ] && break; sleep 1
   done
   wait "$LAB"; local rl=$?; LAB=""
   RECS=$(dialer_api GET "/campaigns/$CAMP/records?limit=100" | jq -c '.items // []')
   STATS=$(dialer_api GET "/campaigns/$CAMP/stats")
-  ATTS=$atts
+  ATTS=$(jq -c '[.[] | select(.dialed_at != null)]' <<<"$atts")  # dialled attempts; a blocked number logs one without a dial
+  info "attempts without a dial (compliance refusals): $(jq -c '[.[] | select(.dialed_at == null) | {phone, outcome}]' <<<"$atts")"
   local calls voice
   calls=$(zc collect ZC_CALL "$s_call"); voice=$(zc collect ZC_VOICE "$s_voice")
   printf '%s\n' "$calls" > "$WORK/calls.jsonl"; printf '%s\n' "$voice" > "$WORK/voice.jsonl"
@@ -154,17 +155,29 @@ check_campaign() {
   [ "$(jq '[.[] | select(.abandoned == true)] | length' <<<"$ATTS")" -eq 0 ] || bad+=("abandoned attempts")
   jq -e '[.[] | select(.external_ref == "p4b-noconsent" and .status == "blocked" and .block_reason == "no_consent")] | length == 1' <<<"$RECS" >/dev/null || bad+=("number without consent not blocked")
   [ "$(jq '[.[] | select(.phone | endswith("'$((base + 9))'"))] | length' <<<"$ATTS")" -eq 0 ] || bad+=("number without consent was dialled")
+  [ "$(jq length <<<"$ATTS")" -eq $N ] || bad+=("$(jq length <<<"$ATTS") dials, expected $N")
   jq -e '(.live.abandon.rate_pct // 0) <= (.live.abandon.limit_pct // 3)' <<<"$STATS" >/dev/null || bad+=("abandon rate over the limit")
   [ "$started" -ge $N ] || bad+=("call.ai_started $started")
+  [ ${#bad[@]} -eq 0 ] || diagnose_ai
   if [ ${#bad[@]} -eq 0 ]; then pass campaign "AI agent campaign: $N lab customers answered by AI agent support (disclosure said on every call, AMD human), the number without AI consent blocked before dialling, no abandoned call"
   else fail campaign "${bad[*]}"; fi
+}
+
+diagnose_ai() {  # on a campaign failure: what the voice agent and dialer said about these calls
+  local ids
+  ids=$(jq -r '.[] | .call_id // empty' <<<"$ATTS" | paste -sd'|')
+  info "voice.ended for campaign calls: $(jq -c 'select(.event.type == "zc.voice.ended") | .event.data | {call_id, outcome, flow_outcome, handoff_reason, disclosed}' "$WORK/voice.jsonl" | grep -E "${ids:-none}" | tr '\n' ' ')"
+  info "call.ai_ended: $(jq -c 'select(.event.type == "zc.call.ai_ended") | .event.data | {call_id, reason, outcome}' "$WORK/calls.jsonl" | grep -E "${ids:-none}" | tr '\n' ' ')"
+  info "voice sessions still checkpointed: $(zc kv-keys zc_voice_sessions s. 2>/dev/null | grep -c . || true)"
+  echo "     voice-agent log:"; "${DC[@]}" logs --since 10m voice-agent 2>&1 | grep -E "session .* (started|ended)|Traceback|ERROR|WARNING" | tail -n 20 | sed 's/^/       /'
+  echo "     dialer log:"; "${DC[@]}" logs --since 10m dialer 2>&1 | grep -E "AI result|voice.ended|ai_ended|error" | tail -n 20 | sed 's/^/       /'
 }
 
 check_crm() {
   [ -n "$CAMP" ] || { fail crm "needs the campaign check first"; return; }
   local i atts done_n ids runs bad=()
   for i in $(seq 1 90); do  # 15 s grace after each call, then the writer's next pass
-    atts=$(dialer_api GET "/campaigns/$CAMP/attempts?limit=100" | jq -c '[(.items // [])[] | select(.outcome != null)]')
+    atts=$(dialer_api GET "/campaigns/$CAMP/attempts?limit=100" | jq -c '[(.items // [])[] | select(.outcome != null and .dialed_at != null)]')
     done_n=$(jq '[.[] | select(.crm_status == "written" or .crm_status == "failed")] | length' <<<"$atts")
     [ "$done_n" -ge "$(jq length <<<"$atts")" ] && break; sleep 1
   done

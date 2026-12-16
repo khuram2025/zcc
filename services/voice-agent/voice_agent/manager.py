@@ -162,9 +162,14 @@ class SessionManager:
                 await self.durable.save(session)  # before the caller hears anything
             except Exception as e:
                 log.warning("checkpoint of %s not written: %s", sid, e)
+        direction = "outbound" if p.info.inputs.get("direction") == "outbound" else "inbound"
+        log.info("session %s started: call %s agent %s %s", sid, p.info.call_id, p.info.agent_id, direction)
+        result = None
         try:
-            await session.run()
+            result = await session.run()
         finally:
+            log.info("session %s ended: call %s outcome %s", sid, p.info.call_id,
+                     result.outcome if result else "interrupted")
             self.live.pop(sid, None)
             self.tenant_of.pop(sid, None)
             if self.durable is not None:

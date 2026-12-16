@@ -44,8 +44,8 @@ SUP=$(tok tenant_admin,supervisor channels 00000000-0000-4000-8000-00000000002b)
 chapi() {  # method path [body] [token] -> body
   curl -s -X "$1" -H "Authorization: Bearer ${4:-$SUP}" -H 'Content-Type: application/json' ${3:+-d "$3"} "$CH/api/v1/tenants/$TA$2"
 }
-visitor() {  # key token text -> body
-  jq -nc --arg t "$3" '{text: $t}' | curl -s -X POST -H "Authorization: Bearer $2" -H 'Content-Type: application/json' --data-binary @- "$CH/public/v1/widgets/$1/messages"
+visitor() {  # key token text [conversation] -> body
+  jq -nc --arg t "$3" --arg c "${4:-}" '{text: $t} + (if $c == "" then {} else {conversation_id: $c} end)' | curl -s -X POST -H "Authorization: Bearer $2" -H 'Content-Type: application/json' --data-binary @- "$CH/public/v1/widgets/$1/messages"
 }
 session() { curl -s -X POST -H 'Content-Type: application/json' -d '{}' "$CH/public/v1/widgets/$1/sessions" | jq -r '.token // empty'; }
 surveys() { chapi GET "/surveys?from=$(date -u -d '-1 hour' +%FT%TZ)"; }
@@ -85,7 +85,7 @@ check_chat() {
   [ "$(asked_n "$CONV")" = 1 ] || bad+=("no question after close")
   sv=$(survey_of "$CONV")
   jq -e '.status == "sent" and .handled_by == "chat_bot" and .channel == "chat"' <<<"$sv" >/dev/null || bad+=("survey row $sv")
-  visitor "$KEY" "$VT" "٤" >/dev/null
+  visitor "$KEY" "$VT" "٤" "$CONV" >/dev/null
   sleep 1
   sv=$(survey_of "$CONV"); st=$(chapi GET "/conversations/$CONV" | jq -r .status)
   info "after the answer: $sv; conversation $st"
@@ -99,7 +99,7 @@ check_chat() {
 check_stop() {
   local bad=() sv cust opted
   bot_chat "My order is late"
-  visitor "$KEY" "$VT" "STOP" >/dev/null
+  visitor "$KEY" "$VT" "STOP" "$CONV" >/dev/null
   sleep 1
   sv=$(survey_of "$CONV")
   cust=$(chapi GET "/conversations/$CONV" | jq -r '.customer_id // empty')
@@ -108,7 +108,7 @@ check_stop() {
   jq -e '.status == "declined" and .score == null' <<<"$sv" >/dev/null || bad+=("not declined: $sv")
   [ "$opted" = t ] || bad+=("customer not opted out")
   # They write again (the chat reopens with the bot) and it is closed again: no second question.
-  visitor "$KEY" "$VT" "Any news on my order?" >/dev/null
+  visitor "$KEY" "$VT" "Any news on my order?" "$CONV" >/dev/null
   sleep 2
   chapi POST "/conversations/$CONV/close" '{}' >/dev/null
   sleep 2
@@ -158,7 +158,7 @@ check_report() {
   voice=$(jq -r '.results[] | select(.key == "ch") | .result.rows[] | select(.channel == "voice") | .surveys_answered' <<<"$out")
   ai=$(jq -c '[.results[] | select(.key == "ai") | .result.rows[] | select(.ai_agent != null)]' <<<"$out")
   info "report: answered $rn avg $ravg (database $sql_n, $sql_avg); chat $chat voice $voice; by AI agent $ai"
-  [ -n "$rn" ] && [ "$rn" = "$sql_n" ] && [ "$(printf '%.2f' "${ravg:-0}")" = "$(printf '%.2f' "${sql_avg:-0}")" ] || bad+=("totals differ: $(head -c 300 <<<"$out")")
+  [ -n "$rn" ] && [ "$rn" = "$sql_n" ] && [ "$ravg" != null ] && [ "$(printf '%.2f' "$ravg")" = "$(printf '%.2f' "${sql_avg:-0}")" ] || bad+=("totals differ: $(head -c 300 <<<"$out")")
   [ "${chat:-0}" -ge 1 ] && [ "${voice:-0}" -ge 1 ] || bad+=("by channel")
   [ "$(jq 'map(.surveys_answered) | add // 0' <<<"$ai")" -ge 1 ] || bad+=("by AI agent")
   if [ ${#bad[@]} -eq 0 ]; then pass report "surveys source matches the database today ($rn answers, average $ravg); chat and voice rows; AI agent rows"

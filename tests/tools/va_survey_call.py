@@ -35,7 +35,9 @@ async def run(tenant: str, phone: str, answer: str) -> dict:
     catalog = AgentCatalog.load(os.environ["VOICE_AGENT_AGENTS_FILE"])
     agent = catalog.agent(tenant, "support")
     assert agent is not None, "no support agent"
-    agent = dataclasses.replace(agent, survey=Survey(enabled=True))
+    # Only the "resolved" outcome, so that the mock model's end_call (first enum value) resolves the call.
+    agent = dataclasses.replace(agent, survey=Survey(enabled=True),
+                                outcomes={k: v for k, v in agent.outcomes.items() if k == "resolved"})
     profile = catalog.profile("dev_sim")
     tokens = Ed25519Minter.from_file(os.environ["SERVICE_SIGNING_KEY_FILE"],
                                      kid=os.environ.get("SERVICE_SIGNING_KEY_ID", "voice-agent"))

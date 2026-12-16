@@ -65,6 +65,10 @@ npx tsx e2e/audit.e2e.ts
 # export link, supervisor read-only, axe. In-memory ai-gateway stand-in.
 npx tsx e2e/ai-permissions.e2e.ts
 
+# Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
+# coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
+npx tsx e2e/call-intelligence.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

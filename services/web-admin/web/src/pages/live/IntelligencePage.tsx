@@ -1,4 +1,5 @@
 import {Operations} from "@/components/Operations";
+import {CallIntelligence} from "./CallIntelligence";
 import {publicPilot} from "@/lib/pilot";
 import {useMe} from "@/lib/session";
 import { useRef, useState } from "react";
@@ -22,7 +23,7 @@ export function IntelligencePage(){
  const me=useMe().data?.user;
  const allowed=publicPilot&&me?.extension==="1001"&&me?.roles.includes("tenant_admin")&&me?.recording_playback_allowed===true;
  const [samples,setSamples]=useState(false);
- if(!allowed)return <SampleLab/>;
+ if(!allowed)return <CallIntelligence/>;
  return <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
    <div className="flex flex-wrap items-center justify-between gap-4">
     <div><h1 className="text-2xl font-semibold tracking-tight">Call intelligence</h1>

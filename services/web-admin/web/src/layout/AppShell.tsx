@@ -83,7 +83,7 @@ export function navFor(me: Me, tid: string | undefined): NavItem[] {
       { to: "/platform/ai", label: "AI providers", icon: Sparkles, roles: ["platform_admin"], group: "Platform" },
     );
   }
-  if(publicPilot&&tid) items.splice(items.findIndex(x=>x.label==="Analytics")+1,0,{to:tenantPath(tid,"intelligence"),label:"Call intelligence",icon:Sparkles,roles:["supervisor","tenant_admin"],user:true,group:"Contact center"});
+  if(tid) items.splice(items.findIndex(x=>x.label==="Analytics")+1,0,{to:tenantPath(tid,"intelligence"),label:"Call intelligence",icon:Sparkles,roles:["supervisor","tenant_admin"],user:true,group:"Contact center"});
   if(publicPilot&&tid) items.splice(2,0,{to:"/agent?tab=practice",label:"Role practice",icon:Headset,roles:["agent","tenant_admin","supervisor","developer"],group:"Workspace",user:true});
   const roles = rolesIn(me);
   return items.filter((i) => i.roles.some((r) => roles.has(r)));

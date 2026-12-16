@@ -33,10 +33,10 @@ const MOCK: Record<string, string[]> = {
   "Contact center": ["Live wallboard", "AI agents", "Campaigns", "Analytics", "Call intelligence", "Reports", "Quality", "Recordings", "Integrations"],
 };
 /**
- * Known differences from the mock, kept on purpose: "Call intelligence" waits for its page (P2-15; outside
- * the pilot it has no server side yet), and "Team call history" stays because the live console has it.
+ * Known difference from the mock, kept on purpose: "Team call history" stays because the live console has it.
+ * (Call intelligence joined the menu with its page, P2-15.)
  */
-const NOT_YET = new Set(["Call intelligence"]);
+const NOT_YET = new Set<string>();
 const EXTRA: Record<string, string[]> = { "Contact center": ["Team call history"] };
 const AGENT: Record<string, string[]> = {
   Workspace: ["Home", "Agent desktop", "Phone & people", "My calls", "Voicemail"],
@@ -107,7 +107,7 @@ try {
       for (const x of EXTRA[g] ?? []) want[g]!.splice(want[g]!.indexOf("Recordings"), 0, x);
     }
     // Group headings are upper-cased by CSS only; the DOM text is the group name.
-    check(same(got, want), "admin menu matches the deck's mock (less: Call intelligence until P2-15; plus: Team call history)", got);
+    check(same(got, want), "admin menu matches the deck's mock (plus: Team call history)", got);
     const badge = page.getByTestId("ai-live-count");
     await badge.waitFor({ timeout: 5000 }).catch(() => {});
     check((await badge.textContent().catch(() => null)) === "14 live", "AI agents shows the live count", await badge.textContent().catch(() => null));

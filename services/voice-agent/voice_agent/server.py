@@ -9,6 +9,9 @@
 - POST /api/v1/tenants/{tid}/voice/sessions/{id}/approvals/{approval_id}  {approved}
 - POST /api/v1/tenants/{tid}/voice/sessions/{id}/end
 - GET  /api/v1/tenants/{tid}/voice/agents
+- POST /api/v1/tenants/{tid}/voice/test-calls   {agent_id, definition?, version?, facts?}  test call (P2-04)
+- GET  /api/v1/tenants/{tid}/voice/test-calls/{id}   debug view; POST .../say {text}, .../dtmf {digits},
+       .../approvals/{approval_id} {approved}, .../end
 - NATS zc.<tid>.voice.cmd.{session_open,takeover,whisper,approve,end} (queue group voice-agent)
 """
 
@@ -25,11 +28,13 @@ from aiohttp import WSMsgType, web
 
 from .auth import AuthError, JwtVerifier, Principal
 from .manager import OpenError, SessionManager
+from .testcall import TestCallError, TestCalls
 from .ws_transport import WebSocketTransport
 
 log = logging.getLogger("voice_agent.server")
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 ACTIONS = ("session_open", "takeover", "whisper", "approve", "end")
 
 
@@ -46,8 +51,9 @@ Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 class App:
     def __init__(self, manager: SessionManager, *, verifier: JwtVerifier | None, dev_insecure_auth: bool = False,
-                 ready: Callable[[], bool] = lambda: True):
+                 ready: Callable[[], bool] = lambda: True, tests: TestCalls | None = None):
         self.m = manager
+        self.tests = tests
         self.verifier = verifier
         self.dev_insecure_auth = dev_insecure_auth
         self.ready = ready
@@ -67,6 +73,13 @@ class App:
         r.add_post(base + "/sessions/{sid}/approvals/{aid}", self.guard(self.cmd("approve"), "supervise"))
         r.add_post(base + "/sessions/{sid}/end", self.guard(self.cmd("end"), "supervise"))
         r.add_get(base + "/agents", self.guard(self.list_agents, "watch"))
+        # Test calls from the console (P2-04): typed, simulated speech, dry-run tools, full debug view.
+        r.add_post(base + "/test-calls", self.guard(self.test_start, "supervise"))
+        r.add_get(base + "/test-calls/{cid}", self.guard(self.test_get, "supervise"))
+        r.add_post(base + "/test-calls/{cid}/say", self.guard(self.test_say, "supervise"))
+        r.add_post(base + "/test-calls/{cid}/dtmf", self.guard(self.test_dtmf, "supervise"))
+        r.add_post(base + "/test-calls/{cid}/approvals/{aid}", self.guard(self.test_approve, "supervise"))
+        r.add_post(base + "/test-calls/{cid}/end", self.guard(self.test_end, "supervise"))
 
     # --- auth ---
     async def principal(self, req: web.Request) -> Principal:
@@ -199,6 +212,54 @@ class App:
 
 
 # --- NATS commands --------------------------------------------------------------------------------
+
+
+    # --- test calls (P2-04) ---
+    async def _test(self, fn: Callable[[], Awaitable[dict[str, Any]]]) -> web.Response:
+        if self.tests is None:
+            return problem(503, "test_calls_off", "Test calls are not available on this voice agent")
+        try:
+            return web.json_response(await fn())
+        except TestCallError as e:
+            return problem(e.status, e.code, "Test call", e.message)
+
+    async def test_start(self, req: web.Request, p: Principal) -> web.Response:
+        body = await self.body(req)
+        aid = str(body.get("agent_id") or "")
+        if not AGENT_ID_RE.match(aid):
+            return problem(400, "invalid", "agent_id is required (lowercase letters, digits, - and _)")
+        definition = body.get("definition")
+        if definition is not None and not isinstance(definition, dict):
+            return problem(400, "invalid", "definition must be an object")
+        facts = body.get("facts") if isinstance(body.get("facts"), dict) else None
+        tests = self.tests
+        return await self._test(lambda: tests.start(  # type: ignore[union-attr]
+            req.match_info["tid"], by=p.subject, agent_id=aid, definition=definition,
+            version=str(body.get("version") or "")[:40], facts=facts,
+            caller_number=str(body.get("caller_number") or "")[:20] or None))
+
+    async def test_get(self, req: web.Request, p: Principal) -> web.Response:
+        async def run() -> dict[str, Any]:
+            return self.tests.get(req.match_info["tid"], req.match_info["cid"]).debug()  # type: ignore[union-attr]
+        return await self._test(run)
+
+    async def test_say(self, req: web.Request, p: Principal) -> web.Response:
+        body = await self.body(req)
+        return await self._test(lambda: self.tests.say(req.match_info["tid"], req.match_info["cid"],  # type: ignore[union-attr]
+                                                       str(body.get("text") or "")))
+
+    async def test_dtmf(self, req: web.Request, p: Principal) -> web.Response:
+        body = await self.body(req)
+        return await self._test(lambda: self.tests.press(req.match_info["tid"], req.match_info["cid"],  # type: ignore[union-attr]
+                                                         str(body.get("digits") or "")))
+
+    async def test_approve(self, req: web.Request, p: Principal) -> web.Response:
+        body = await self.body(req)
+        return await self._test(lambda: self.tests.approve(  # type: ignore[union-attr]
+            req.match_info["tid"], req.match_info["cid"], req.match_info["aid"], bool(body.get("approved")), by=p.subject))
+
+    async def test_end(self, req: web.Request, p: Principal) -> web.Response:
+        return await self._test(lambda: self.tests.end(req.match_info["tid"], req.match_info["cid"]))  # type: ignore[union-attr]
 
 
 async def handle_nats_command(m: SessionManager, subject: str, payload: bytes) -> dict[str, Any]:

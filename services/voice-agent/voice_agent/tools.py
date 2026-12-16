@@ -94,9 +94,13 @@ class ToolRunner:
             await self._http.close()
 
     async def run(self, spec: ToolSpec, arguments: dict[str, Any], *, tenant_id: str, call_id: str,
-                  grant: str | None = None, tool_call_id: str = "") -> Any:
+                  grant: str | None = None, tool_call_id: str = "", dry_run: bool = False) -> Any:
+        """dry_run (test calls, P2-04): integration actions are checked but change nothing; plain HTTP
+        tools are not called at all, since nothing tells them it is a test."""
         ex = spec.executor or {}
         kind = ex.get("type", "mock")
+        if dry_run and kind == "http":
+            return {"test_call": True, "not_run": f"{spec.name} calls an outside address; a test call does not run it"}
         if kind == "mock":
             delay = float(ex.get("delay_ms", 0)) / 1000
             if delay:
@@ -131,7 +135,9 @@ class ToolRunner:
             if tok:
                 headers["Authorization"] = f"Bearer {tok}"
             body = {"arguments": arguments, "conversation_id": call_id, "tool_call_id": tool_call_id}
-            if grant:
+            if dry_run:
+                body["dry_run"] = True
+            elif grant:
                 body["grant"] = grant
             try:
                 async with http.post(url, json=body, headers=headers,

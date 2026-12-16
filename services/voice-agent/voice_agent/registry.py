@@ -39,6 +39,10 @@ class Registry:
         self._task: asyncio.Task[None] | None = None
         self._watcher: Any = None
 
+    def prepare(self, aid: str, raw: dict[str, Any]) -> dict[str, Any]:
+        """A definition as the registry would run it (executors limited, their addresses set): test calls."""
+        return self._definition(aid, raw)
+
     def _definition(self, aid: str, raw: dict[str, Any]) -> dict[str, Any]:
         d = dict(raw)
         tools = []

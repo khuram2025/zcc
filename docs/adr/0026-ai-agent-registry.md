@@ -59,6 +59,20 @@ identity to verify).
 - The key must name the same company and agent as the value.
 - A company agent with the same id as a file agent wins for that company only.
 
+### Test calls (P2-04)
+
+Before publishing, a company admin or supervisor can talk to any saved version (draft by default) from the AI
+agents page. web-admin reads the version's definition, audits `ai_agent.test_call` and asks the voice agent to
+start a test call (`POST /api/v1/tenants/{tid}/voice/test-calls`); the turns then go straight to the voice agent
+through `/svc/voice-agent`. The voice agent builds the agent exactly as the registry would (same executor rules)
+and runs it on the simulated line: typed caller, simulated recognition and speech, the real model and gateway
+policy. A test call cannot change real records: integration actions are sent with `dry_run` (checked, audited as
+checked, nothing changes) unless the tool says `"safe_for_tests": true`, plain HTTP tools are not called, events
+stay in memory (no reports, wallboard or recordings) and transfers are recorded only. The debug view shows what
+was heard, the replies, each tool's proposal and binding check with the gateway's reasons, the dry run's result,
+and each turn's stage delays. Speaking into the browser or calling from a phone is later work: both need the
+media path with a real speech provider.
+
 ## Consequences
 
 - `GET /voice/agents` on the voice agent now says where each agent came from (`source` file or

@@ -190,6 +190,71 @@ paths:
         "200": { $ref: "#/components/responses/Ok" }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tid}/voice/test-calls:
+    parameters: [ { $ref: "#/components/parameters/tid" } ]
+    post:
+      summary: Start a test call (build plan P2-04)
+      description: >-
+        Supervisors, tenant admins and services (web-admin starts them with the agent's saved definition). Typed
+        caller, simulated line, speech recognition and speech; the real model, gateway policy and tools, but tools
+        run as dry runs unless the agent's tool has safe_for_tests, plain HTTP tools are not called, events stay in
+        memory and call control is recorded only. At most 3 per company; idle ones end after 10 minutes.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id: { type: string }
+                definition: { type: object, description: "The agent's definition (registry shape); without it, a live agent of the company" }
+                version: { type: string, description: "Label shown in the debug view, e.g. version 3 (draft)" }
+                facts: { type: object, description: "Verified facts as the IVR would set them, e.g. identity.verified" }
+      responses:
+        "200": { description: "The test call after the greeting", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tid}/voice/test-calls/{cid}:
+    parameters: [ { $ref: "#/components/parameters/tid" }, { name: cid, in: path, required: true, schema: { type: string } } ]
+    get:
+      summary: The whole debug view of a test call
+      responses:
+        "200": { description: "Test call", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tid}/voice/test-calls/{cid}/say:
+    parameters: [ { $ref: "#/components/parameters/tid" }, { name: cid, in: path, required: true, schema: { type: string } } ]
+    post:
+      summary: The caller says a line; answers once the agent has replied (only what is new, plus turn_ms)
+      requestBody: { content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: "What is new", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tid}/voice/test-calls/{cid}/dtmf:
+    parameters: [ { $ref: "#/components/parameters/tid" }, { name: cid, in: path, required: true, schema: { type: string } } ]
+    post:
+      summary: The caller presses keys
+      requestBody: { content: { application/json: { schema: { type: object, required: [digits], properties: { digits: { type: string } } } } } }
+      responses:
+        "200": { description: "What is new", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
+  /api/v1/tenants/{tid}/voice/test-calls/{cid}/approvals/{aid}:
+    parameters:
+      - { $ref: "#/components/parameters/tid" }
+      - { name: cid, in: path, required: true, schema: { type: string } }
+      - { name: aid, in: path, required: true, schema: { type: string } }
+    post:
+      summary: The tester approves or refuses an action waiting for a supervisor
+      requestBody: { content: { application/json: { schema: { type: object, required: [approved], properties: { approved: { type: boolean } } } } } }
+      responses:
+        "200": { description: "What is new", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tid}/voice/test-calls/{cid}/end:
+    parameters: [ { $ref: "#/components/parameters/tid" }, { name: cid, in: path, required: true, schema: { type: string } } ]
+    post:
+      summary: Hang up the test call
+      responses:
+        "200": { description: "The whole debug view", content: { application/json: { schema: { $ref: "#/components/schemas/TestCall" } } } }
   /api/v1/tenants/{tid}/voice/sessions/{sid}/end:
     parameters: [ { $ref: "#/components/parameters/tid" }, { $ref: "#/components/parameters/sid" } ]
     post:
@@ -223,6 +288,26 @@ components:
               code: { type: string }
               detail: { type: string }
   schemas:
+    TestCall:
+      type: object
+      properties:
+        test_call_id: { type: string }
+        agent: { type: object, properties: { id: { type: string }, name: { type: string }, version: { type: string } } }
+        state: { type: string }
+        turns: { type: integer }
+        transcript: { type: array, items: { type: object, properties: { role: { type: string }, text: { type: string }, at: { type: string } } } }
+        trace:
+          type: array
+          description: "Tool steps: proposed (gateway decision), checked (binding check), ran (dry_run, ms, arguments, result) or failed"
+          items: { type: object }
+        latency: { type: array, items: { type: object }, description: "Per turn: endpoint_ms, stt_final_ms, model_first_text_ms, tts_ms, eot_to_first_audio_ms" }
+        events: { type: array, items: { type: object } }
+        pending_approvals: { type: array, items: { type: object } }
+        call_control: { type: array, items: { type: object }, description: "Transfers and hang-ups, recorded only" }
+        result: { type: [object, "null"] }
+        simulated: { type: array, items: { type: string } }
+        turn_ms: { type: integer }
+        timed_out: { type: boolean }
     SessionOpen:
       type: object
       required: [call_id, agent_id]

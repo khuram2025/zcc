@@ -84,6 +84,9 @@ class SessionInfo:
     flow_id: str | None = None
     inputs: dict[str, Any] = field(default_factory=dict)
     facts: dict[str, Any] = field(default_factory=dict)  # verified facts established before the AI (IVR)
+    # A test call from the console (P2-04): tools run as dry runs unless marked safe_for_tests, and each
+    # step is kept in trace (in memory only) for the debug view.
+    test: bool = False
 
 
 @dataclass
@@ -141,6 +144,7 @@ class VoiceSession:
         self.languages_used = [self.lang]
         self.history: list[dict[str, Any]] = []
         self.transcript: list[dict[str, Any]] = []
+        self.trace: list[dict[str, Any]] = []  # test calls only (P2-04): tool steps with arguments and results
         self.facts: dict[str, Any] = json.loads(json.dumps(info.facts))
         self.guidance: list[str] = []
         self.state = "starting"
@@ -238,6 +242,10 @@ class VoiceSession:
         if approvals:
             ctx["approvals"] = approvals
         return ctx
+
+    def _trace(self, kind: str, **data: Any) -> None:
+        if self.info.test:
+            self.trace.append({"kind": kind, "turn": self.turns, "at": now_iso(), **data})
 
     def _lexicon(self, lang: str) -> dict[str, str]:
         return self.agent.lexicon.get(lang) or self.agent.lexicon.get(lang.split("-")[0]) or {}
@@ -871,6 +879,7 @@ class VoiceSession:
         confirmed = False
         approvals: list[dict[str, Any]] = []
         policy = call.policy or {}
+        self._trace("proposed", tool=call.name, arguments=call.arguments, decision=decision, reasons=policy.get("reasons", []))
         for _ in range(4):
             if decision == "deny":
                 self.tool_denials += 1
@@ -891,6 +900,8 @@ class VoiceSession:
             policy = await self.d.brain.authorize(self.info.tenant_id, self.info.call_id, call,
                                                   self._context(confirmed=confirmed, approvals=approvals))
             decision = policy.get("decision", "deny")
+            self._trace("checked", tool=call.name, decision=decision, reasons=policy.get("reasons", []),
+                        confirmed=confirmed, approvals=len(approvals))
             if decision == "allow":
                 return await self._run_tool(call.name, policy.get("arguments") or call.arguments,
                                             grant=policy.get("grant"), tool_call_id=call.id)
@@ -912,9 +923,10 @@ class VoiceSession:
             return {"error": "unknown_tool"}
         self.tools_called += 1
         t0 = time.monotonic()
+        dry = self.info.test and not spec.safe_for_tests
         task = asyncio.ensure_future(self.d.tools.run(spec, args, tenant_id=self.info.tenant_id,
                                                       call_id=self.info.call_id, grant=grant,
-                                                      tool_call_id=tool_call_id))
+                                                      tool_call_id=tool_call_id, dry_run=dry))
         try:
             await asyncio.wait_for(asyncio.shield(task), self._scaled(self.agent.hold_after_ms / 1000))
         except TimeoutError:
@@ -928,9 +940,12 @@ class VoiceSession:
         try:
             result = await task
         except ToolExecutionError as e:
+            self._trace("failed", tool=name, arguments=args, dry_run=dry, error=str(e)[:200],
+                        ms=round((time.monotonic() - t0) * 1000))
             await self._publish("tool_failed", {"tool": name, "error": str(e)[:200]})
             return {"error": "tool_failed"}
         ms = round((time.monotonic() - t0) * 1000)
+        self._trace("ran", tool=name, arguments=args, dry_run=dry, result=result, ms=ms)
         log.info("session %s tool %s done in %dms", self.info.session_id, name, ms)
         # names and timing only: arguments and results can hold customer data
         self._bg(self._publish("tool_called", {"tool": name, "ms": ms, "turn": self.turns}))

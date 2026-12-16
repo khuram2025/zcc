@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, bootstrapAdmin, client, freshDatabase, makeApp } from "./helpers.js";
 import { KV_BUCKET, syncPublishedAgents } from "../src/routes/ai-agent-registry.js";
@@ -146,5 +148,44 @@ suite("AI agent registry (P2-01)", () => {
     const d = await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ name: "Noor 3" }) });
     expect(d.body).toMatchObject({ draft_version: 3, published_version: null });
     expect((await admin.get(`/tenants/${acme}/ai-agents/noor`)).body).toMatchObject({ status: "draft", name: "Noor 3" });
+  });
+  it("starts a test call of the draft on the voice agent (P2-04), for supervisors too, audited", async () => {
+    const got: Array<{ url: string; auth: string; body: Record<string, unknown> }> = [];
+    const stub = createServer((req, res) => {
+      let b = "";
+      req.on("data", (c) => (b += c));
+      req.on("end", () => {
+        got.push({ url: req.url ?? "", auth: String(req.headers.authorization ?? ""), body: JSON.parse(b || "{}") });
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ test_call_id: "tc-1", transcript: [{ role: "agent", text: "Hello" }] }));
+      });
+    });
+    await new Promise<void>((ok) => stub.listen(0, "127.0.0.1", ok));
+    process.env.VOICE_AGENT_URL = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+    try {
+      const sup = await as("sup@acme.test");
+      const r = await sup.post(`/tenants/${acme}/ai-agents/noor/test-calls`, { caller_verified: true });
+      expect(r.status).toBe(201);
+      expect(r.body.test_call_id).toBe("tc-1");
+      expect(got[0]!.url).toBe(`/api/v1/tenants/${acme}/voice/test-calls`);
+      expect(got[0]!.auth).toMatch(/^Bearer ey/);
+      expect(got[0]!.body).toMatchObject({ agent_id: "noor", version: "version 3 (draft)", definition: { name: "Noor 3" },
+        facts: { identity: { verified: true, otp_verified: true } } });
+      // An older version by number; no facts unless asked.
+      const v1 = await sup.post(`/tenants/${acme}/ai-agents/noor/test-calls`, { version: 1 });
+      expect(v1.status).toBe(201);
+      expect(got[1]!.body).toMatchObject({ version: "version 1" });
+      expect(got[1]!.body.facts).toBeUndefined();
+      expect((await sup.post(`/tenants/${acme}/ai-agents/noor/test-calls`, { version: 99 })).status).toBe(404);
+      expect((await sup.post(`/tenants/${acme}/ai-agents/nobody/test-calls`, {})).status).toBe(404);
+      const other = await as("admin@globex.test");
+      expect([403, 404]).toContain((await other.post(`/tenants/${acme}/ai-agents/noor/test-calls`, {})).status);
+      const log = await dbi.admin.query("SELECT action, detail FROM audit_log WHERE tenant_id = $1 AND action = 'ai_agent.test_call' ORDER BY id", [acme]);
+      expect(log.rows.map((x) => x.detail.version)).toEqual([3, 1]);
+      process.env.VOICE_AGENT_URL = "http://127.0.0.1:9";
+      expect((await sup.post(`/tenants/${acme}/ai-agents/noor/test-calls`, {})).status).toBe(503);
+    } finally {
+      delete process.env.VOICE_AGENT_URL;
+      stub.close();
+    }
   });
 });

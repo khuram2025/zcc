@@ -45,6 +45,10 @@ npx tsx e2e/navigation.e2e.ts
 # supervisor read-only, axe on page and agent dialog. In-memory registry stand-in.
 npx tsx e2e/ai-agents.e2e.ts
 
+# Test call from the AI agents page (P2-04): start, typed turns, tool steps with decisions and dry runs,
+# stage timings, approval, end with the recorded transfer, supervisor, axe. Stubbed voice agent.
+npx tsx e2e/test-call.e2e.ts
+
 # Live wallboard (P1-04, P1-10): tiles, hourly chart, definitions, target banner and flags with live clear, axe.
 npx tsx e2e/wallboard.e2e.ts
 

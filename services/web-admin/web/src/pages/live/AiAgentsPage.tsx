@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Bot, FileClock, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
+import { Archive, Bot, FileClock, PhoneCall, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
 import { useAiAgentsLive } from "@/lib/aiAgents";
 import {
   AGENT_ID, idFromName, starterDefinition, statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
@@ -16,6 +16,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable, KpiTile, StatusPill, type Column } from "@/components/ds";
+import { TestCallDialog } from "@/components/TestCallDialog";
 
 const LANG: Record<string, string> = { ar: "Arabic", en: "English" };
 const language = (code: string) => LANG[code.split("-")[0]!.toLowerCase()] ?? code;
@@ -59,6 +60,7 @@ export function AiAgentsPage() {
   const reg = useRegistryAgents(tid);
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [testing, setTesting] = useState<{ aid: string; name: string } | null>(null);
   const noRegistry = reg.isError && isMissing(reg.error);
 
   const rows = useMemo<Row[]>(() => {
@@ -144,7 +146,8 @@ export function AiAgentsPage() {
             : reg.isLoading || live.isLoading ? "Loading AI agents" : canEdit ? "No AI agents yet. Create one to start." : "No AI agents yet"}
         />
       </div>
-      {open && <AgentDialog tid={tid} aid={open} canEdit={canEdit} onClose={() => setOpen(null)} />}
+      {open && <AgentDialog tid={tid} aid={open} canEdit={canEdit} onClose={() => setOpen(null)} onTest={(aid, name) => { setOpen(null); setTesting({ aid, name }); }} />}
+      {testing && <TestCallDialog tid={tid} aid={testing.aid} name={testing.name} onClose={() => setTesting(null)} />}
       {creating && <NewAgentDialog tid={tid} onClose={() => setCreating(false)} onCreated={(aid) => { setCreating(false); setOpen(aid); }} />}
     </div>
   );
@@ -193,7 +196,7 @@ function NewAgentDialog({ tid, onClose, onCreated }: { tid: string; onClose: () 
   );
 }
 
-function AgentDialog({ tid, aid, canEdit, onClose }: { tid: string; aid: string; canEdit: boolean; onClose: () => void }) {
+function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid: string; canEdit: boolean; onClose: () => void; onTest: (aid: string, name: string) => void }) {
   const detail = useRegistryAgent(tid, aid);
   const versions = useAgentVersions(tid, aid);
   const queues = useQueues(tid);
@@ -246,6 +249,13 @@ function AgentDialog({ tid, aid, canEdit, onClose }: { tid: string; aid: string;
               <h3 id="ag-def" className="text-[14px] font-semibold">
                 {a.draft ? `Draft, version ${a.draft.version}` : `Version ${a.published?.version} (live)`}
               </h3>
+              <span className="flex-1" />
+              {a.status !== "archived" && (
+                <Button size="sm" variant="secondary" disabled={dirty || json !== null} title={dirty || json !== null ? "Save the draft first" : undefined}
+                  onClick={() => onTest(aid, a.name)}>
+                  <PhoneCall className="h-3.5 w-3.5" />Test call
+                </Button>
+              )}
               {canEdit && (
                 <Button size="sm" variant="ghost" onClick={() => { if (json === null) { setJson(JSON.stringify(def, null, 2)); } else { const d = current(); if (d) { setDef(d); setJson(null); } } }}>
                   {json === null ? "Edit as JSON" : "Back to the form"}

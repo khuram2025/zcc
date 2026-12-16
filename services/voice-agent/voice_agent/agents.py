@@ -56,6 +56,8 @@ class ToolSpec:
     facts: dict[str, str] = field(default_factory=dict)  # fact path -> key in the tool's result
     confirm_prompt: dict[str, str] = field(default_factory=dict)
     slow_ok: bool = False  # don't play a holding phrase even when slow
+    # Runs for real in a test call from the console (P2-04); otherwise a test call makes it a dry run.
+    safe_for_tests: bool = False
 
     def wire(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description, "parameters": self.parameters}

@@ -5,6 +5,7 @@ import { audit } from "../lib/audit.js";
 import type { Db, Tx } from "../lib/db.js";
 import { conflict, notFound, Problem } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
+import { serviceUrl } from "./services.js";
 import { makeEvent } from "../events/envelope.js";
 import type { Bus } from "../events/bus.js";
 
@@ -19,6 +20,9 @@ import type { Bus } from "../events/bus.js";
  *   GET    /tenants/:tid/ai-agents/:aid/versions         every version, newest first
  *   POST   /tenants/:tid/ai-agents/:aid/publish          {version?}: publish the draft, or roll back to a version
  *   POST   /tenants/:tid/ai-agents/:aid/archive          take the agent off calls
+ *   POST   /tenants/:tid/ai-agents/:aid/test-calls       {version?, caller_verified?}: start a test call (P2-04) of the
+ *                                                        draft (default), the live version or any version; the turns
+ *                                                        then go to the voice agent through /svc/voice-agent
  *
  * Publishing copies the definition to the NATS key-value bucket zc_ai_agents (key <tid>.<agent_id>),
  * which the voice agent watches: the next call uses it, no restart. Archiving deletes the key. An
@@ -116,6 +120,7 @@ const NewAgent = z.object({
 }).strict();
 const SaveDraft = z.object({ definition: Definition, note: z.string().max(200).optional() }).strict();
 const Publish = z.object({ version: z.number().int().positive().optional() }).strict();
+const TestCall = z.object({ version: z.number().int().positive().optional(), caller_verified: z.boolean().optional() }).strict();
 
 interface AgentRow {
   agent_id: string; name: string; status: "draft" | "published" | "archived";
@@ -300,6 +305,41 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
     const ev = makeEvent({ tenantId: tid, domain: "ai", event: "agent.published", data: { agent_id: aid, version: pub.version, previous_version: pub.previous } });
     await ctx.bus.publish(ev.subject, ev.envelope);
     return { agent_id: aid, status: "published", published_version: pub.version, synced };
+  });
+
+  // Test call (P2-04): the voice agent runs the chosen version with simulated speech and dry-run tools.
+  api.post<P>(`${base}/:aid/test-calls`, async (req, reply) => {
+    const { tid, aid } = req.params;
+    const { principal } = await requireTenant(req, ctx.db, tid, [...VIEW]);
+    const b = parse(TestCall, req.body ?? {});
+    const picked = await ctx.db.tenant(tid, async (c) => {
+      const a = await loadAgent(c, tid, aid);
+      const version = b.version ?? a.draft_version ?? a.published_version;
+      if (!version) throw conflict("nothing_to_test", "This agent has no version to test");
+      const v = await definitionOf(c, tid, aid, version);
+      if (!v) throw notFound("Version");
+      await audit(c, tid, principal.id, "ai_agent.test_call", aid, { version });
+      const label = version === a.draft_version ? `version ${version} (draft)` : version === a.published_version ? `version ${version} (live)` : `version ${version}`;
+      return { version, label, definition: v.definition };
+    });
+    const url = serviceUrl("voice-agent");
+    if (!url) throw new Problem(503, "voice_agent_unavailable", "Test calls need the voice agent", "The voice agent is not installed here");
+    const token = await ctx.issuer.mint({ sub: "service:web-admin", aud: "voice-agent", tid, roles: [], act: { sub: principal.id }, ttlSeconds: 60 });
+    const facts = b.caller_verified ? { identity: { verified: true, otp_verified: true } } : undefined;
+    let res: Response;
+    try {
+      res = await fetch(`${url}/api/v1/tenants/${tid}/voice/test-calls`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ agent_id: aid, definition: picked.definition, version: picked.label, facts }),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch {
+      throw new Problem(503, "voice_agent_unavailable", "Test calls need the voice agent", "The voice agent did not answer");
+    }
+    const body = await res.json().catch(() => ({}));
+    reply.code(res.ok ? 201 : res.status).type(res.ok ? "application/json" : "application/problem+json");
+    return body;
   });
 
   api.post<P>(`${base}/:aid/archive`, async (req) => {

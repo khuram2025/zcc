@@ -22,6 +22,7 @@ from .providers import ProviderRegistry
 from .registry import Registry
 from .server import App, subscribe_commands
 from .session import Deps
+from .testcall import TestCalls
 from .tools import ToolRunner
 
 DEV_AGENTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "agents.dev.json")
@@ -98,8 +99,13 @@ async def amain() -> None:
     dev_auth = env("VOICE_AGENT_DEV_INSECURE_AUTH") == "1"
     if dev_auth:
         log.warning("VOICE_AGENT_DEV_INSECURE_AUTH=1: REST calls without a token are treated as platform admin")
+    # Test calls from the console (P2-04): the same executor rules as the registry's agents.
+    test_prepare = Registry(catalog, knowledge_url=env("VOICE_AGENT_KNOWLEDGE_URL", "http://127.0.0.1:8102"),
+                            integrations_url=env("VOICE_AGENT_INTEGRATIONS_URL", "http://127.0.0.1:8095")).prepare
+    tests = TestCalls(catalog, brain, tool_runner, prepare=test_prepare,
+                      speed=float(env("VOICE_AGENT_TEST_CALL_SPEED", "3")))
     app = App(manager, verifier=verifier, dev_insecure_auth=dev_auth,
-              ready=lambda: nc is None or nc.is_connected)
+              ready=lambda: nc is None or nc.is_connected, tests=tests)
     sub = await subscribe_commands(nc, manager) if nc else None
     agents_registry = None
     if nc and env("VOICE_AGENT_REGISTRY", "1") != "0":
@@ -128,6 +134,7 @@ async def amain() -> None:
         await sub.unsubscribe()
     if agents_registry:
         await agents_registry.stop()
+    await tests.close()
     await manager.drain(float(env("VOICE_AGENT_DRAIN_SECONDS", "30")))
     await runner.cleanup()
     await registry.close()

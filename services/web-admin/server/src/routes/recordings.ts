@@ -1,9 +1,10 @@
+import { recordedSql } from "../lib/recording-status.js";
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { sep } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant } from "../auth/principal.js";
+import { isPlatformAdmin, requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
 import { Problem, forbidden, notFound } from "../lib/problem.js";
 import { isMyCall } from "./call-history.js";
@@ -74,13 +75,18 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
     const { principal, roles } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "agent"]);
 
     const row = await ctx.db.tenant(tid, async (c) => {
+      // Check before looking up a call, including ranged requests and downloads.
+      if (!isPlatformAdmin(principal)) {
+        const access = await c.query("SELECT recording_playback_allowed FROM web_users WHERE id = $1 AND NOT disabled", [principal.id]);
+        if (access.rows[0]?.recording_playback_allowed !== true) throw forbidden("Recording playback is disabled for this user");
+      }
       const r = await c.query<{ id: string; recording_path: string | null; caller_id_number: string | null; destination_number: string | null; sip_domain: string }>(
         "id" in by
-          ? `SELECT c.id::text, c.recording_path, c.caller_id_number, c.destination_number, t.sip_domain
+          ? `SELECT c.id::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
                FROM cdrs c JOIN tenants t ON t.id = c.tenant_id WHERE c.id = $1`
-          : `SELECT c.id::text, c.recording_path, c.caller_id_number, c.destination_number, t.sip_domain
+          : `SELECT c.id::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
                FROM cdrs c JOIN tenants t ON t.id = c.tenant_id WHERE c.call_uuid = $1
-              ORDER BY (c.recording_path IS NOT NULL) DESC, c.id DESC LIMIT 1`,
+              ORDER BY ${recordedSql} DESC, c.id DESC LIMIT 1`,
         ["id" in by ? by.id : by.uuid],
       );
       const cdr = r.rows[0];

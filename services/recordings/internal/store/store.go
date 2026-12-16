@@ -70,6 +70,25 @@ func mapErr(err error) error {
 	return err
 }
 
+// UserAccess only reduces the privileges supplied by the token and policy.
+type UserAccess struct {
+	Playback bool
+	Delete   bool
+	Controls bool
+}
+
+func (s *Store) RecordingAccess(ctx context.Context, tid, user string) (UserAccess, error) {
+	var a UserAccess
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT recording_playback_allowed, recording_delete_allowed, recording_controls_allowed
+			FROM web_users WHERE id=$1 AND tenant_id=$2 AND NOT disabled`, user, tid).Scan(&a.Playback, &a.Delete, &a.Controls)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserAccess{}, ErrNotFound
+	}
+	return a, err
+}
+
 // ---------- policy ----------
 
 // PolicyRow is a stored policy.

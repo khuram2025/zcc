@@ -141,7 +141,7 @@ paths:
   /api/v1/tenants/{tenant_id}/directory:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:
-      summary: The Team directory - every extension (with its person, if any) and every person without one
+      summary: The Team directory - each visible extension (with its person, if any) and every person without one
       description: >
         Extensions nobody signs in with (a reception desk phone) are listed with user_id null: they can
         be called and show their line state, but cannot be chatted with. Disabled people are left out.

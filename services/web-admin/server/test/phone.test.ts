@@ -89,6 +89,24 @@ suite("phone features for native clients and the console", () => {
     }
   });
 
+  it("omits hidden staff and shared phones before phonebook search and pagination", async () => {
+    await dbi.admin.query(
+      "INSERT INTO extension_settings (tenant_id,subscriber_id,hidden) VALUES ($1,$2,true),($1,$3,true) ON CONFLICT (subscriber_id) DO UPDATE SET hidden=true",
+      [acme, ids.acme1002, ids.acme1003],
+    );
+    try {
+      const path = `/tenants/${acme}/directory`;
+      const d = await alice.get(path + "?limit=1");
+      expect(d.body.items.map((x: any) => x.extension)).toEqual(["1001"]);
+      expect(d.body.truncated).toBe(false);
+      for (const q of ["1002", "bob", "lobby", "1003"]) {
+        expect((await alice.get(path + "?q=" + q)).body.items).toEqual([]);
+      }
+    } finally {
+      await dbi.admin.query("UPDATE extension_settings SET hidden=false WHERE tenant_id=$1", [acme]);
+    }
+  });
+
   it("lists the tenant's directory to its members only, without e-mail addresses", async () => {
     const r = await alice.get(`/tenants/${acme}/directory`);
     expect(r.status).toBe(200);

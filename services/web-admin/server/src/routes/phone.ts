@@ -96,7 +96,8 @@ export async function phoneRoutes(api: FastifyInstance, ctx: Ctx) {
         `SELECT s.username AS extension, s.display_name AS name, u.display_name AS person, s.id::text AS id, u.id::text AS user_id
            FROM sip_subscribers s
            LEFT JOIN web_users u ON u.sip_subscriber_id = s.id AND NOT u.disabled
-          WHERE $1 = '' OR s.username LIKE $1 || '%' OR s.display_name ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%'
+          WHERE NOT EXISTS (SELECT 1 FROM extension_settings x WHERE x.subscriber_id = s.id AND x.hidden)
+            AND ($1 = '' OR s.username LIKE $1 || '%' OR s.display_name ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%')
           ORDER BY s.username
           LIMIT $2`,
         [q.replace(/[%_\\]/g, ""), limit + 1],

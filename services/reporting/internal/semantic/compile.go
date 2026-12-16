@@ -137,7 +137,8 @@ func (c *Catalog) sourceQuery(b *builder, p *Plan, src string, rng Range, tz, fr
 			}
 		}
 	}
-	alias := strings.Fields(s.From)[1]
+	fields := strings.Fields(s.From)
+	alias := fields[len(fields)-1]
 	dimExprs := make([]string, len(p.Spec.Dimensions))
 	for i, d := range p.Spec.Dimensions {
 		def := c.Dimensions[d]

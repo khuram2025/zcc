@@ -25,8 +25,11 @@ async function main() {
   if (!jwks && !devInsecureAuth) throw new Error("Set AUTH_JWKS_URL (web-admin's /api/v1/auth/jwks.json) or AUTH_MODE=dev-insecure");
 
   let store: FlowStore;
-  if (env.DATABASE_URL) store = new PostgresFlowStore(env.DATABASE_URL);
-  else {
+  if (env.DATABASE_URL) {
+    const size = Number(env.IVR_DB_POOL_SIZE ?? 5);
+    if (!Number.isSafeInteger(size) || size < 1 || size > 100) throw new Error("IVR_DB_POOL_SIZE must be an integer from 1 to 100");
+    store = new PostgresFlowStore(env.DATABASE_URL, size);
+  } else {
     if (env.NODE_ENV === "production") throw new Error("DATABASE_URL is required in production");
     log("warn", "DATABASE_URL unset: flows are kept in memory and lost on restart.");
     store = new MemoryFlowStore();

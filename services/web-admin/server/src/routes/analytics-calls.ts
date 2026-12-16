@@ -49,31 +49,28 @@ const NOT_PICKED_UP = ["NO_ANSWER", "ORIGINATOR_CANCEL", "NO_USER_RESPONSE", "AL
 export function allCallsSql(where: string[], tail: string): string {
   return `
     WITH base AS (
-      SELECT c.id, c.call_uuid, c.caller_id_number, c.destination_number, c.start_stamp,
-             CASE WHEN ql.queued THEN ql.answered_at ELSE c.answer_stamp END AS answer_stamp, c.end_stamp, c.duration,
-             CASE WHEN ql.answered_at IS NOT NULL THEN greatest(0, extract(epoch FROM c.end_stamp - ql.answered_at))::int
-                  WHEN ql.queued THEN 0 ELSE c.billsec END AS billsec,
+      SELECT c.id, c.call_uuid, c.caller_id_number, outcome.destination AS destination_number, c.start_stamp,
+             outcome.answered, outcome.answered_at AS answer_stamp, c.end_stamp, c.duration,
+             outcome.talk_seconds AS billsec,
              c.hangup_cause, c.call_class, ${recordedSql} AS recorded,
-             r.direction AS rdir, r.caller_id_name, coalesce(r.answered_by_extension, ql.extension) AS answered_by_extension,
-             coalesce(r.queue_id, ql.queue_id) AS queue_id, r.extensions,
+             r.direction AS rdir, r.caller_id_name, outcome.extension AS answered_by_extension,
+             outcome.queue_id AS queue_id, r.extensions,
              r.destination_number AS dialled,
              cs.username AS from_ext, coalesce(cu.display_name, cs.display_name) AS from_dir,
              ds.username AS to_ext, coalesce(du.display_name, ds.display_name) AS to_dir,
              coalesce(au.display_name, asub.display_name) AS answered_by_name,
              q.display_name AS queue_name, t.name AS trunk_name, ch.cost::float8 AS cost, ch.currency
         FROM cdrs c
-        LEFT JOIN rpt_calls r ON r.call_id = c.call_uuid::text
-        LEFT JOIN LATERAL (SELECT true AS queued, min(l.answered_at) AS answered_at,
-                                  (array_agg(l.extension ORDER BY l.answered_at) FILTER (WHERE l.answered_at IS NOT NULL))[1] AS extension,
-                                  (array_agg(l.queue_id ORDER BY l.answered_at NULLS LAST, l.leg_started_at DESC))[1] AS queue_id
-                             FROM rpt_queue_legs l WHERE l.call_id = c.call_uuid::text HAVING count(*) > 0) ql ON true
+        LEFT JOIN rpt_calls r ON r.tenant_id = c.tenant_id AND r.call_id = c.call_uuid::text
+        LEFT JOIN LATERAL rpt_call_outcome(c.tenant_id, c.call_uuid::text, c.destination_number,
+          coalesce(c.caller_extension, c.caller_id_number), c.answer_stamp, c.end_stamp, c.billsec) outcome ON true
         LEFT JOIN LATERAL (SELECT id, username, display_name FROM sip_subscribers WHERE username = coalesce(c.caller_extension, c.caller_id_number) LIMIT 1) cs ON true
         LEFT JOIN web_users cu ON cu.sip_subscriber_id = cs.id AND NOT cu.disabled
-        LEFT JOIN LATERAL (SELECT id, username, display_name FROM sip_subscribers WHERE username = c.destination_number LIMIT 1) ds ON true
+        LEFT JOIN LATERAL (SELECT id, username, display_name FROM sip_subscribers WHERE username = outcome.destination LIMIT 1) ds ON true
         LEFT JOIN web_users du ON du.sip_subscriber_id = ds.id AND NOT du.disabled
-        LEFT JOIN LATERAL (SELECT id, display_name FROM sip_subscribers WHERE username = coalesce(r.answered_by_extension, ql.extension) LIMIT 1) asub ON true
+        LEFT JOIN LATERAL (SELECT id, display_name FROM sip_subscribers WHERE username = outcome.extension LIMIT 1) asub ON true
         LEFT JOIN web_users au ON au.sip_subscriber_id = asub.id AND NOT au.disabled
-        LEFT JOIN acd_queues q ON q.id = coalesce(r.queue_id, ql.queue_id)
+        LEFT JOIN acd_queues q ON q.id = outcome.queue_id
         LEFT JOIN sip_trunks t ON t.id = c.trunk_id
         LEFT JOIN call_charges ch ON ch.cdr_id = c.id
     ), x AS (
@@ -85,7 +82,7 @@ export function allCallsSql(where: string[], tail: string): string {
         FROM base b
     ), y AS (
       SELECT x.*,
-             CASE WHEN x.answer_stamp IS NOT NULL THEN 'answered'
+             CASE WHEN x.answered THEN 'answered'
                   WHEN x.answer_stamp IS NULL AND x.direction = 'inbound' AND x.queue_id IS NOT NULL THEN 'missed'
                   WHEN x.hangup_cause = 'USER_BUSY' THEN 'busy'
                   WHEN x.hangup_cause IS NULL OR x.hangup_cause = ANY ('{${NOT_PICKED_UP.join(",")}}'::text[]) THEN

@@ -33,6 +33,7 @@ type Server struct {
 }
 
 type ctxKey struct{}
+type permissionKey struct{}
 
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -46,6 +47,14 @@ func (s *Server) Handler() http.Handler {
 	sup := roles("supervisor", "tenant_admin")
 	admin := roles("tenant_admin")
 
+	mux.HandleFunc("GET "+t+"/recording-storage", s.authed(admin, func(w http.ResponseWriter, r *http.Request) {
+		state, err := s.Engine.Storage(r.Context(), r.PathValue("tenant_id"))
+		if err != nil {
+			s.fail(w, engine.ErrCapacity)
+			return
+		}
+		writeJSON(w, 200, state)
+	}))
 	mux.HandleFunc("GET "+t+"/recording-policy", s.authed(people, s.getPolicy))
 	mux.HandleFunc("PUT "+t+"/recording-policy", s.authed(admin, s.putPolicy))
 
@@ -125,7 +134,29 @@ func (s *Server) authed(allow access, h http.HandlerFunc) http.HandlerFunc {
 			problem(w, 404, "not_found", "Not found", "")
 			return
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
+		ctx := context.WithValue(r.Context(), ctxKey{}, c)
+		// The console issues UUID subjects. Keep service and platform credentials
+		// separate from tenant accounts. Re-read user limits even for existing JWTs.
+		if !c.IsService() && !c.HasRole("platform_admin") {
+			if !uuidRe.MatchString(strings.ToLower(c.Subject)) {
+				problem(w, 403, "forbidden", "A tenant user account is required", "")
+				return
+			}
+			a, err := s.Store.RecordingAccess(ctx, tid, c.Subject)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			if strings.Contains(r.Pattern, "/recordings") {
+				deleting := r.Method == http.MethodDelete && strings.HasSuffix(r.Pattern, "/{id}")
+				if (deleting && !a.Delete) || (!deleting && !a.Playback) {
+					problem(w, 403, "forbidden", "Recording access is disabled for this user", "")
+					return
+				}
+			}
+			ctx = context.WithValue(ctx, permissionKey{}, a)
+		}
+		h(w, r.WithContext(ctx))
 	}
 }
 
@@ -390,12 +421,19 @@ func (s *Server) allowed(ctx context.Context, c *auth.Claims, tid, callID string
 	if p.Mode == policy.ModeOff {
 		return controls{}, true, nil
 	}
+	a, restricted := ctx.Value(permissionKey{}).(store.UserAccess)
 	if !agentOnly(c) {
+		if restricted && !a.Controls {
+			return controls{}, true, nil
+		}
 		return controls{true, true, true, true}, true, nil
 	}
 	call, live := s.Engine.LiveCall(tid, callID)
 	if ext := ownExt(c); !live || ext == "" || (call.Agent != ext && !slices.Contains(call.Extensions, ext)) {
 		return controls{}, false, nil
+	}
+	if restricted && !a.Controls {
+		return controls{}, true, nil
 	}
 	return controls{p.AgentMay(policy.Start), p.AgentMay(policy.Pause), p.AgentMay(policy.Resume), p.AgentMay(policy.Stop)}, true, nil
 }
@@ -419,6 +457,9 @@ func (s *Server) callState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctl = controls{}
+	}
+	if a, ok := r.Context().Value(permissionKey{}).(store.UserAccess); ok && !a.Playback {
+		st.Recording = nil
 	}
 	writeJSON(w, 200, map[string]any{"live": st.Live, "state": st.State, "recording": st.Recording, "controls": ctl})
 }
@@ -476,6 +517,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		problem(w, 409, "payment_pause", "Recording is held by a payment pause", "It resumes by itself when the payment step ends.")
 	case errors.Is(err, engine.ErrNoPhoneSystem):
 		problem(w, 503, "phone_system_unavailable", "Phone system not connected", "")
+	case errors.Is(err, engine.ErrCapacity):
+		problem(w, 507, "recording_capacity", "Recording storage unavailable", "Check recording storage in the admin console.")
 	case errors.Is(err, engine.ErrCommand):
 		problem(w, 502, "phone_system_refused", "The phone system did not carry this out", err.Error())
 	default:

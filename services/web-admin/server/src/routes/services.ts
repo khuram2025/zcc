@@ -42,7 +42,7 @@ export const SERVICES: Record<string, ServiceDef> = {
   reporting: { aud: "reporting", port: 8104 },
   dialer: { aud: "dialer", port: 8105 },
   collab: { aud: "collab", port: 8107, streams: [/^tenants\/[0-9a-f-]{36}\/stream$/] },
-  recordings: { aud: "recordings", port: 8108, publicGets: ["recording-policy/default"] },
+  recordings: { aud: "recordings", port: 8108, platformRole: true, publicGets: ["recording-policy/default"] },
   // Live AI calls and the AI agent catalogue (voice/sessions, voice/agents); supervisors watch and take over.
   "voice-agent": { aud: "voice-agent", port: 8101 },
 };

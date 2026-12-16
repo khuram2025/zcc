@@ -32,6 +32,26 @@ paths:
       responses:
         "200": { description: Policy, content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
 
+  /api/v1/tenants/{tenant_id}/recording-storage:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Recording storage and admission status for tenant administrators
+      responses:
+        "200":
+          description: Tenant file usage and shared filesystem capacity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quota_bytes: { type: integer }
+                  used_bytes: { type: integer }
+                  available_bytes: { type: integer }
+                  reserve_bytes: { type: integer }
+                  status: { type: string, enum: [disabled, ready, low_space, quota_reached] }
+        "403": { description: Administrator required }
+        "507": { description: Cannot measure storage }
+
   /api/v1/tenants/{tenant_id}/recording-policy:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:

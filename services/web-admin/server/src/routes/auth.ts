@@ -101,6 +101,14 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
       const r = await ctx.db.tenant(p.tenant_id!, (c) => c.query("SELECT id, slug, name, sip_domain, demo FROM tenants"));
       tenants = r.rows;
     }
+    let recordingPlayback = isPlatformAdmin(p);
+    let recordingDelete = false;
+    if (p.tenant_id) {
+      const a = await ctx.db.tenant(p.tenant_id, (c) =>
+        c.query("SELECT recording_playback_allowed, recording_delete_allowed FROM web_users WHERE id=$1 AND NOT disabled", [p.id]));
+      recordingPlayback = a.rows[0]?.recording_playback_allowed === true;
+      recordingDelete = recordingPlayback && p.roles.includes("tenant_admin") && a.rows[0]?.recording_delete_allowed === true;
+    }
     let extension: string | null = null;
     if (p.sip_subscriber_id && p.tenant_id) {
       const r = await ctx.db.tenant(p.tenant_id, (c) =>
@@ -113,7 +121,7 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     // with ZC_DEPLOYMENT=multi.
     const companyId = ctx.site.appliance ? (p.tenant_id ?? site?.id ?? null) : null;
     return {
-      user: { ...p, extension },
+      user: { ...p, extension, recording_playback_allowed: recordingPlayback, recording_delete_allowed: recordingDelete },
       tenants,
       site: { deployment: ctx.cfg.deployment, company_id: companyId, setup_needed: ctx.site.appliance && !site },
     };

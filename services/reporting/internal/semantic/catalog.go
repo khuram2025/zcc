@@ -105,23 +105,14 @@ const waitBand = `CASE WHEN %[1]s.wait_seconds IS NULL THEN NULL
 const callDirection = `coalesce(r.direction, CASE WHEN c.call_class = 'internal' THEN 'internal'
   WHEN c.call_class IS NOT NULL AND c.call_class <> '' THEN 'outbound' ELSE 'unknown' END)`
 
-// callQueue sums up a call's queue visits (those in the period, give or take a day): whether an agent answered it, when, and who. Calls
-// that reach a queue or an IVR are answered by the phone system itself (to play prompts and hold
-// music), so cdrs.answer_stamp alone would count a caller who hung up in the queue as answered.
-const callQueue = `LEFT JOIN (SELECT ql.call_id, min(ql.answered_at) AS answered_at,
-    (array_agg(ql.extension ORDER BY ql.answered_at) FILTER (WHERE ql.answered_at IS NOT NULL))[1] AS extension, true AS queued
-  FROM rpt_queue_legs ql WHERE ql.call_id IS NOT NULL
-   AND ql.leg_started_at >= {from} - interval '1 day' AND ql.leg_started_at < {to} + interval '1 day'
- GROUP BY ql.call_id) q ON q.call_id = c.call_uuid::text`
+// Use the same outcome as the phone and call detail report. Restricted reports
+// use the internal extension only and never read caller ID or recording paths.
+const callQueue = `LEFT JOIN LATERAL rpt_call_outcome(c.tenant_id, c.call_uuid::text, c.destination_number,
+  c.caller_extension, c.answer_stamp, c.end_stamp, c.billsec) q ON true`
 
-// callAnswered: answered by a person (or an AI agent), not just picked up to queue the caller.
-const callAnswered = `(c.answer_stamp IS NOT NULL AND (q.queued IS NULL OR q.answered_at IS NOT NULL))`
-
-// callAnsweredAt is when a person answered: the agent's answer for queue calls.
-const callAnsweredAt = `coalesce(q.answered_at, c.answer_stamp)`
-
-// callTalk is the answered time in seconds: from the agent's answer for queue calls.
-const callTalk = `(CASE WHEN q.answered_at IS NOT NULL THEN greatest(0, extract(epoch FROM (c.end_stamp - q.answered_at)))::int WHEN q.queued THEN 0 ELSE c.billsec END)`
+const callAnswered = `q.answered`
+const callAnsweredAt = `q.answered_at`
+const callTalk = `q.talk_seconds`
 
 const callStatus = `CASE WHEN ` + callAnswered + ` THEN 'answered' WHEN c.answer_stamp IS NOT NULL THEN 'abandoned'
   WHEN c.hangup_cause = 'USER_BUSY' THEN 'busy'
@@ -237,9 +228,9 @@ func build() *Catalog {
 			Expr:        "count(*) FILTER (WHERE " + answered + " AND l.within_sla)",
 			Description: "Contacts answered within the queue's service level threshold"},
 		{Name: "service_level_pct", Label: "Service level %", Unit: UnitPercent,
-			Expr: "round((100.0 * count(*) FILTER (WHERE " + answered + " AND l.within_sla) / NULLIF(count(*) FILTER (WHERE " + answered +
-				") + count(*) FILTER (WHERE " + abandoned + " AND NOT l.short_abandon), 0))::numeric, 1)",
-			Description: "Answered within SLA / (answered + abandoned - short abandons) x 100, the same formula as the live wallboard"},
+			Expr: "CASE WHEN count(l.within_sla) = 0 AND count(l.answered_at) > 0 THEN NULL ELSE round((100.0 * count(*) FILTER (WHERE " + answered + " AND l.within_sla) / NULLIF(count(*) FILTER (WHERE " + answered +
+				") + count(*) FILTER (WHERE " + abandoned + " AND NOT l.short_abandon), 0))::numeric, 1) END",
+			Description: "Answered within SLA / (answered + abandoned - short abandons) x 100, blank when answered calls have no SLA measurement"},
 		{Name: "abandon_rate_pct", Label: "Abandon rate %", Unit: UnitPercent,
 			Expr: "round((100.0 * count(*) FILTER (WHERE " + abandoned + " AND NOT l.short_abandon) / NULLIF(count(*) - count(*) FILTER (WHERE " +
 				short + "), 0))::numeric, 1)",
@@ -339,7 +330,7 @@ func build() *Catalog {
 
 	// --- calls: every call (CDR), enriched with call events --------------------------------
 	k := &Source{
-		Name: "calls", Label: "Calls", From: "cdrs c", TimeCol: "c.start_stamp",
+		Name: "calls", Label: "Calls", From: AggregateCalls, TimeCol: "c.start_stamp",
 		Description: "Every call the phone system handled (one CDR per call), with direction from call events.",
 		Joins: map[string]string{
 			"ev": "LEFT JOIN rpt_calls r ON r.tenant_id = c.tenant_id AND r.call_id = c.call_uuid::text",
@@ -348,10 +339,10 @@ func build() *Catalog {
 		Dims: map[string]sourceDim{
 			"direction":          {Expr: callDirection, Needs: []string{"ev"}},
 			"hangup_cause":       {Expr: "c.hangup_cause"},
-			"answered_extension": {Expr: "coalesce(r.answered_by_extension, q.extension)", Needs: []string{"ev", "q"}},
+			"answered_extension": {Expr: "q.extension", Needs: []string{"ev", "q"}},
 			"call_status":        {Expr: callStatus, Needs: []string{"q"}},
 			"duration_band":      {Expr: "(" + durationBand + ")", Needs: []string{"q"}},
-			"extension":          {Expr: "coalesce(r.answered_by_extension, q.extension, c.caller_extension)", Needs: []string{"ev", "q"}},
+			"extension":          {Expr: "coalesce(q.extension, c.caller_extension)", Needs: []string{"ev", "q"}},
 			"call_class":         {Expr: "c.call_class"},
 			"trunk":              {Expr: "c.trunk_id", Filter: `%[1]s.trunk_id IN (SELECT id FROM sip_trunks WHERE id::text = ANY(%[2]s) OR lower(name) = ANY(%[3]s))`},
 		},

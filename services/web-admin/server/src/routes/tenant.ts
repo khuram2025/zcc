@@ -7,6 +7,12 @@ import { decodeCursor, encodeCursor, limitOf } from "../lib/audit.js";
 type P = { Params: { tid: string } };
 type Q = { Querystring: { limit?: string; cursor?: string; q?: string; direction?: string } };
 
+// FreeSWITCH can end a call in a named routing step. Present the dialled
+// number for these calls while retaining the original value for diagnostics.
+const displayDestination = `CASE WHEN c.destination_number ~ '^(zc_|zxd_[0-9]+$|zx_cause$)'
+  THEN coalesce(nullif(r.destination_number, ''), c.destination_number) ELSE c.destination_number END`;
+const callsWithReport = `FROM cdrs c LEFT JOIN rpt_calls r ON r.tenant_id=c.tenant_id AND r.call_id=c.call_uuid::text`;
+
 export async function tenantRoutes(api: FastifyInstance, ctx: Ctx) {
   // Overview: tenant, counts, and today's call stats from CDRs.
   api.get<P>("/tenants/:tid/overview", async (req) => {
@@ -33,8 +39,9 @@ export async function tenantRoutes(api: FastifyInstance, ctx: Ctx) {
           GROUP BY h ORDER BY h`,
       );
       const recent = await c.query(
-        `SELECT id::text, caller_id_number, destination_number, start_stamp, billsec, hangup_cause, answer_stamp IS NOT NULL AS answered
-           FROM cdrs ORDER BY start_stamp DESC LIMIT 6`,
+        `SELECT c.id::text, c.caller_id_number, ${displayDestination} AS destination_number, c.start_stamp,
+                c.billsec, c.hangup_cause, c.answer_stamp IS NOT NULL AS answered
+           ${callsWithReport} ORDER BY c.start_stamp DESC LIMIT 6`,
       );
       return { tenant: t.rows[0], counts: counts.rows[0], today: today.rows[0], hourly: hourly.rows, recent_calls: recent.rows };
     });
@@ -49,11 +56,13 @@ export async function tenantRoutes(api: FastifyInstance, ctx: Ctx) {
     const q = (req.query.q ?? "").trim();
     const r = await ctx.db.tenant(tid, (c) =>
       c.query(
-        `SELECT id::text, call_uuid, caller_id_number, destination_number, context, start_stamp, answer_stamp,
-                end_stamp, duration, billsec, hangup_cause, route_tag, ${recordedSql} AS recorded
-           FROM cdrs c
-          WHERE ($1::bigint IS NULL OR id < $1)
-            AND ($2 = '' OR caller_id_number ILIKE '%' || $2 || '%' OR destination_number ILIKE '%' || $2 || '%')
+        `SELECT c.id::text, c.call_uuid, c.caller_id_number, ${displayDestination} AS destination_number,
+                c.destination_number AS raw_destination, c.context, c.start_stamp, c.answer_stamp,
+                c.end_stamp, c.duration, c.billsec, c.hangup_cause, c.route_tag, ${recordedSql} AS recorded
+           ${callsWithReport}
+          WHERE ($1::bigint IS NULL OR c.id < $1)
+            AND ($2 = '' OR c.caller_id_number ILIKE '%' || $2 || '%' OR c.destination_number ILIKE '%' || $2 || '%'
+                 OR r.destination_number ILIKE '%' || $2 || '%')
           ORDER BY c.id DESC LIMIT $3`,
         [cursor, q, limit + 1],
       ),

@@ -180,12 +180,38 @@ paths:
               type: object
               properties:
                 summary: { type: string, maxLength: 4000 }
-                disposition: { type: string, description: One of the tenant's disposition codes }
+                disposition: { type: string, description: One of the tenant's disposition (outcome) codes }
+                reason: { type: string, description: "One of the tenant's contact reason codes (settings.reasons); empty clears it" }
                 fields: { type: object, additionalProperties: { type: string } }
                 status: { type: string, enum: [draft, confirmed] }
       responses:
         "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/Summary" } } } }
         "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/wrap-up:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
+    get:
+      summary: The wrap-up for the agent desktop (the agent of the call, supervisor, tenant_admin)
+      description: >-
+        The draft conv-intel writes when the conversation ends (null until it is ready) and the company's outcome
+        (dispositions) and contact reason lists, which agents cannot read from the settings.
+      responses:
+        "200":
+          description: Wrap-up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, status, dispositions, reasons]
+                properties:
+                  call_id: { type: string }
+                  status: { type: string, enum: [live, ended] }
+                  ended_at: { type: [string, "null"], format: date-time }
+                  post_call_status: { type: string, enum: [none, pending, done, failed] }
+                  summary: { oneOf: [{ $ref: "#/components/schemas/Summary" }, { type: "null" }] }
+                  dispositions: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
+                  reasons: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
+        "404": { $ref: "#/components/responses/Problem" }
 
   /api/v1/tenants/{tenant_id}/conversations/{call_id}/suggestions/{id}/feedback:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }, { $ref: "#/components/parameters/Id" }]
@@ -761,6 +787,16 @@ components:
               code: { type: string }
               label: { type: string }
               keywords: { type: array, items: { type: string } }
+        reasons:
+          type: array
+          description: Contact reasons the wrap-up proposes one of (keywords pick one when there is no model)
+          items:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string }
+              label: { type: string }
+              keywords: { type: array, items: { type: string } }
         escalation_phrases: { type: array, items: { type: string } }
         compliance_prompts:
           type: array
@@ -903,13 +939,22 @@ components:
       properties:
         summary: { type: string }
         disposition: { type: [string, "null"] }
+        reason: { type: [string, "null"], description: A code from the tenant's contact reasons }
         fields: { type: object, additionalProperties: { type: string } }
         method: { type: string, enum: [model, extractive, human] }
         model: { type: [string, "null"] }
         status: { type: string, enum: [draft, confirmed] }
         confirmed_by: { type: [string, "null"] }
         confirmed_at: { type: [string, "null"], format: date-time }
+        generated_at: { type: [string, "null"], format: date-time, description: When the draft was written }
+        edited: { type: [boolean, "null"], description: "Set on confirmation: the agent changed the draft's text, outcome or reason (null: no draft)" }
         updated_at: { type: string, format: date-time }
+    WrapOption:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string }
+        label: { type: string }
     Criterion:
       type: object
       required: [id, label, method, weight]

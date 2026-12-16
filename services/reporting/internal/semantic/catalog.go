@@ -195,6 +195,13 @@ func build() *Catalog {
 			Values: []string{"resolved", "handed_over", "abandoned", "callback", "voicemail", "failed"}},
 		{Name: "survey_score", Label: "Survey score", Kind: DimAttribute, Description: "The customer's 1-5 answer",
 			Values: []string{"1", "2", "3", "4", "5"}},
+		{Name: "contact_reason", Label: "Contact reason", Kind: DimAttribute,
+			Description: "Why the customer got in touch: a code from the company's reason list (wrap-up)"},
+		{Name: "wrap_up_outcome", Label: "Wrap-up outcome", Kind: DimAttribute,
+			Description: "The outcome code chosen at wrap-up from the company's list (resolved, follow_up, escalated, ...)"},
+		{Name: "wrap_up_method", Label: "Wrap-up written by", Kind: DimAttribute,
+			Description: "model (AI draft), extractive (drafted from the transcript without a model) or human",
+			Values:      []string{"model", "extractive", "human"}},
 		{Name: "scorecard", Label: "Scorecard", Kind: DimAttribute, Description: "Quality scorecard name"},
 		{Name: "evaluator", Label: "Evaluator", Kind: DimAttribute, Description: "ai or human", Values: []string{"ai", "human"}},
 		{Name: "sentiment", Label: "Customer sentiment", Kind: DimAttribute, Description: "positive, neutral or negative",
@@ -515,6 +522,37 @@ func build() *Catalog {
 			Description: "Answers of 4 or 5 / answers x 100"},
 		{Name: "surveys_declined", Label: "Surveys declined", Unit: UnitCount, Additive: true,
 			Expr: "count(*) FILTER (WHERE s.status = 'declined')", Description: "Customers who said no or asked never to be surveyed"},
+	})
+
+	// --- wrapups: the wrap-up drafted at hang-up and what the agent did with it (P2-12, 080 rpt_wrapups) ----
+	wu := &Source{
+		Name: "wrapups", Label: "Wrap-ups", From: "rpt_wrapups w", TimeCol: "w.at",
+		Description: "One row per conversation with a wrap-up summary: when the draft was ready, whether the agent confirmed or edited it.",
+		Dims: map[string]sourceDim{
+			"channel":         {Expr: "w.channel"},
+			"language":        {Expr: "w.language"},
+			"extension":       {Expr: "w.agent_extension"},
+			"queue":           {Expr: "w.queue_id", Filter: surveyQueueFilter},
+			"contact_reason":  {Expr: "w.reason"},
+			"wrap_up_outcome": {Expr: "w.disposition"},
+			"wrap_up_method":  {Expr: "w.method"},
+		},
+	}
+	addSource(c, wu, []*Metric{
+		{Name: "wrapups_drafted", Label: "Wrap-ups drafted", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE w.generated_at IS NOT NULL)", Description: "Conversations whose wrap-up was drafted when they ended"},
+		{Name: "wrapups_confirmed", Label: "Wrap-ups confirmed", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE w.status = 'confirmed')", Description: "Wrap-ups the agent saved"},
+		{Name: "wrapups_edited", Label: "Wrap-ups edited", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE w.edited)", Description: "Confirmed wrap-ups where the agent changed the text, outcome or reason"},
+		{Name: "wrapup_edited_pct", Label: "Edited wrap-ups %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE w.edited) / NULLIF(count(*) FILTER (WHERE w.edited IS NOT NULL), 0))::numeric, 1)",
+			Description: "Edited / confirmed drafts x 100 (wrap-ups written without a draft are left out)"},
+		{Name: "wrapup_ready_avg_seconds", Label: "Wrap-up ready after", Unit: UnitSeconds,
+			Expr: "round(avg(w.ready_seconds)::numeric, 1)", Description: "Average seconds from the end of the conversation to the draft"},
+		{Name: "wrapup_ready_5s_pct", Label: "Ready within 5 s %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE w.ready_seconds <= 5) / NULLIF(count(*) FILTER (WHERE w.ready_seconds IS NOT NULL), 0))::numeric, 1)",
+			Description: "Drafts ready within 5 seconds of the end / drafts x 100"},
 	})
 
 	// --- qa: quality evaluations -------------------------------------------------------------

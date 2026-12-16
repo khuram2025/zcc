@@ -264,6 +264,16 @@ paths:
     post:
       summary: "Check now (tenant admins, 10 a minute per company): seals waiting entries, walks the company's chain and the AI action runs of the last 8 days, stores and returns the check, writes audit.check.passed|failed and publishes zc.<tid>.audit.check.passed|failed."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "429": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/privacy/erase:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    post:
+      summary: "Erase one customer's personal data from every store of the company (tenant admins; P6-06, ADR 0034, migration 104). Body {phones?: string[] (max 10), emails?: string[] (max 10), customer_ids?: uuid[] (max 10), dry_run?: boolean (default true), reference?: string}. A dry run counts and rolls back. An erasure asks the recordings service to delete the customer's recordings (legal hold wins), then deletes customer records, chats, transcripts, campaign records, callbacks and directory entries and masks numbers in call, billing and queue records. Kept: do-not-call and block lists, the audit log. Identifiers are never stored: the request and audit entry (privacy.erase or privacy.erase_preview) carry a salted subject_hash. -> {id, dry_run, status: done|partial, subject_hash, counts, kept, recordings}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/privacy/requests:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Erasure requests and dry runs, newest first (tenant admins, last 100): {items:[{id, kind: erase|dry_run, subject_hash, status, counts, kept, reference, requested_by, created_at, completed_at}]}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/live/snapshot:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Live calls, agents, queues and AI alerts", responses: { "200": { description: OK } } }

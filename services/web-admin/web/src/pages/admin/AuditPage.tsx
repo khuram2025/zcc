@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Download, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
+import { Activity, Download, Eraser, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorText } from "@/lib/api";
 import { tenantPath, useTenantId } from "@/lib/session";
@@ -27,6 +27,8 @@ interface Check {
 interface Integrity { last_check: Check | null; last_nightly: Check | null; head: { seq: string; hash: string; sealed_at: string } | null; unsealed: number }
 
 const LABEL: Record<string, string> = {
+  "privacy.erase": "Erased a customer's data",
+  "privacy.erase_preview": "Previewed a customer data erasure",
   "auth.login": "Signed in",
   "auth.password_changed": "Changed own password",
   "pbx.extension_created": "Created extension",
@@ -180,7 +182,10 @@ export function AuditPage() {
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <PageHeader title="Audit log" description="Who did what, and when: people, AI agents and the copilot. Entries cannot be edited or deleted, and a nightly check proves it."
-        actions={<Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/system?tab=history"))}><Activity className="size-4" /> System and settings history</Button>} />
+        actions={<>
+          <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/privacy"))}><Eraser className="size-4" /> Customer data</Button>
+          <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/system?tab=history"))}><Activity className="size-4" /> System and settings history</Button>
+        </>} />
       <IntegrityCard tid={tid} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">

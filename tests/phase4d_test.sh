@@ -111,7 +111,7 @@ ORIG=$(body "$(api GET "$CH/reminder_settings" "$CADMIN")")
 settings() {  # quiet_start quiet_end
   api PUT "$CH/reminder_settings" "$CADMIN" "{\"enabled\":true,\"time_zone\":\"UTC\",\"quiet_start\":\"$1\",\"quiet_end\":\"$2\",\"sms_account_id\":\"$ACC\",\"whatsapp_template\":\"appointment_reminder\",\"whatsapp_language\":\"en\"}"
 }
-r=$(api POST "$CH/channel_accounts" "$CADMIN" "{\"kind\":\"sms\",\"name\":\"p4d reminders $$\",\"config\":{\"provider\":\"twilio\",\"account_sid\":\"ACp4d$(printf '%027d' 0)\",\"from_number\":\"+15550100400\",\"api_base\":\"http://$GW:$PORT\",\"queue_name\":\"p4d_unrouted\"},\"secrets\":{\"auth_token\":\"$TOKEN\"}}")
+r=$(api POST "$CH/channel_accounts" "$CADMIN" "{\"kind\":\"sms\",\"name\":\"p4d reminders $$\",\"config\":{\"provider\":\"twilio\",\"account_sid\":\"AC$(printf '%032d' 4)\",\"from_number\":\"+15550100400\",\"api_base\":\"http://$GW:$PORT\",\"queue_name\":\"p4d_unrouted\"},\"secrets\":{\"auth_token\":\"$TOKEN\"}}")
 ACC=$(body "$r" | jq -r '.id // empty')
 [ -n "$ACC" ] || { echo "SMS account not created: ${r:0:300}"; exit 1; }
 r=$(api POST "$INT/connections" "$IADMIN" "{\"connector\":\"sandbox\",\"name\":\"p4d bookings $$\",\"config\":{}}")

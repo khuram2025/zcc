@@ -29,7 +29,7 @@ func TestSupervisorScope(t *testing.T) {
 	}
 	for _, x := range []struct {
 		name, num, sup string
-		into          *string
+		into           *string
 	}{{"sales", "8000", "{1005}", &sales}, {"support", "8001", "{}", &support}} {
 		if err := db.QueryRow(ctx, `INSERT INTO acd_queues (tenant_id, name, display_name, number, supervisor_extensions)
 		    VALUES ($1, $2, $2, $3, $4) RETURNING id::text`, A, x.name, x.num, x.sup).Scan(x.into); err != nil {

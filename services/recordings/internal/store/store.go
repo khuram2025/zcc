@@ -388,21 +388,21 @@ func collect(rows pgx.Rows) ([]Recording, error) {
 
 // Filter narrows a recording list.
 type Filter struct {
-	From, To   *time.Time
-	Direction  string
-	Extension  string // agent_extension or any extension on the call
-	QueueID    string
-	Status     string
-	LegalHold  *bool
-	CallID     string
-	OnlyExt    string // agents: only calls with this extension
+	From, To  *time.Time
+	Direction string
+	Extension string // agent_extension or any extension on the call
+	QueueID   string
+	Status    string
+	LegalHold *bool
+	CallID    string
+	OnlyExt   string // agents: only calls with this extension
 	// Supervisors limited to their own queues: only calls through these queues or with these extensions.
 	Scoped      bool
 	ScopeQueues []string
 	ScopeExts   []string
-	Limit      int
-	CursorTime *time.Time
-	CursorID   string
+	Limit       int
+	CursorTime  *time.Time
+	CursorID    string
 }
 
 // List returns recordings newest first, with keyset pagination.

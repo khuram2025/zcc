@@ -83,6 +83,10 @@ type liveConv struct {
 	replyBusy   bool           // a suggested reply is being written (P2-09)
 	replyNext   *store.Segment // the newest customer sentence that came in meanwhile
 	detected    map[string]Chip
+	// Live translation (P2-10): the customer's latest language, the call's state, the slots in flight.
+	customerLang string
+	translation  string
+	translateSem chan struct{}
 }
 
 func key(tid, callID string) string { return tid + "/" + callID }

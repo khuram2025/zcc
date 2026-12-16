@@ -97,6 +97,7 @@ All use the ADR 0003 envelope, `correlationid` = `call_id`, `subject` = `call/<c
 | `live.segment_partial` | core NATS only, not stored: `speaker`, `text`, `lang`, `start_ms`, `end_ms` |
 | `sentiment_scored` | `speaker` (always `customer`), `score` (-1..1), `label`, `trend` (rising, steady, falling), `method`, `at`, `segment_end_ms` |
 | `suggestion_made` | `suggestion_id`, `kind` (reply, next_action, knowledge, compliance, action), `source` (rule, knowledge, model), `title`, `text`, `citations [{article_id, title}]`; kind action also `action {tool, arguments}` (P2-11); P2-09 replies also `language`, `english` (the reply in English when the customer's language is not English), `rephrase_of` |
+| `segment_translated` | a live line in the other side's language (P2-10): `segment_id`, `seq`, `speaker`, `lang` (source), `target_lang`, `translation`, `translation_ms` |
 | `suggestion_used` | the agent pressed Use reply (P2-09): `suggestion_id`, `by`, `at` |
 | `detected_updated` | core NATS and stream, the live "detected so far" chips (P2-09): `chips [{kind, label, value}]` (kind language, reference, email, sentiment, wants_person) |
 | `action_run` | a copilot action the agent ran (P2-11, ADR 0023 section 9): `copilot_action_id`, `tool`, `status` (succeeded, failed, refused, needs_approval, needs_confirmation), `summary` (chip text), `reason`, `run_id`, `suggestion_id`, `by`, `approval_id`, `approved_by`, `at` |
@@ -186,6 +187,18 @@ memory per live call, published as `detected_updated` when they change and
 served at `GET .../conversations/{call_id}/detected`. Migration 106 adds
 `language`, `english`, `rephrase_of`, `used_at`, `used_by` to
 `insight_suggestions`.
+
+### 11. Live translation (P2-10, added 2026-12-16)
+
+Each finished live segment not in its reader's language is translated through the AI gateway route
+`translate` (its own task in the model catalogue; the copilot off switch covers it): the customer's lines
+into the agents' language (setting `translate_to`, default `en`), the agent's lines into the customer's latest
+language. The source language is the recognizer's, else the letters. At most three translations run at once
+per call, and one not ready within 1400 ms of the segment is dropped, so a late line never appears out of
+place (the plan's target is 1.5 s). The translation is stored on the segment (`translation`,
+`translation_lang`, `translation_ms`, migration 107, same card-number rule and erasure as the text) and
+published as `segment_translated`. With only the offline mock there is no translation and
+`GET .../detected` reports `translation: no_model`; `live_translation: false` turns it off (`off`).
 
 ## Consequences
 

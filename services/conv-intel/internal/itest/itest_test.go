@@ -129,6 +129,14 @@ func (e *env) do(method, path, tok string, body any) (int, map[string]any) {
 	return resp.StatusCode, out
 }
 
+var translateRe = regexp.MustCompile(`(?s)<to>([a-z-]+)</to>\s*<text>(.*)</text>`)
+
+// fakeTranslations: what the fake model answers for the live translation test (P2-10).
+var fakeTranslations = map[string]string{
+	"الانترنت عندي يقطع من الصبح، رقم الطلب ORD-12345":  "My internet has been dropping since the morning, order number ORD-12345",
+	"I'm sorry about that, let me check your line now.": "أنا آسف على ذلك، دعني أفحص خطك الآن.",
+}
+
 // fakeGateway answers like services/ai-gateway: a real-looking provider for
 // tenant "real", the offline mock for everyone else. It records every
 // request body so the test can prove no card number reached a model.
@@ -162,6 +170,19 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 		}
 		var out any
 		switch req.Route {
+		case "translate": // live translation (P2-10)
+			m := translateRe.FindStringSubmatch(req.Messages[0].Content)
+			if m == nil {
+				break
+			}
+			if strings.Contains(m[2], "SLOW") {
+				time.Sleep(2 * time.Second)
+			}
+			t, ok := fakeTranslations[m[2]]
+			if !ok {
+				t = "[" + m[1] + "] " + m[2]
+			}
+			out = map[string]any{"translation": t}
 		case "copilot":
 			cites := []string{"not-offered"}
 			if m := artRe.FindStringSubmatch(req.Messages[0].Content); m != nil {

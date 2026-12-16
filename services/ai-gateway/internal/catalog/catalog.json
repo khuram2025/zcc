@@ -121,6 +121,18 @@
       ]
     },
     {
+      "id": "translate", "kind": "llm", "label": "Live translation",
+      "description": "Each live transcript line in the other side's language (Arabic and English) on the agent desktop. Runs on every line, within 1.5 seconds.",
+      "used_by": ["conv-intel"],
+      "recommendations": [
+        { "tier": "recommended", "model": "claude-haiku-5-5", "why": "Fast and accurate on short Arabic and English lines at the lowest price; it runs on every line of every call." },
+        { "tier": "budget", "model": "qwen3.7-flash", "why": "Provisional low-cost text option through OpenRouter. Have a bilingual reviewer check it on your own calls before relying on it." },
+        { "tier": "alternative", "model": "gpt-6-luna", "options": { "openai": { "reasoning_effort": "none" }, "openrouter": { "reasoning": { "effort": "none" } } }, "why": "A second vendor in the same price class." },
+        { "tier": "premium", "model": "gemini-4-hydrogen", "why": "Better with Gulf and Levantine dialect and mixed Arabic and English lines." },
+        { "tier": "on_prem", "model": "qwen4-35b-a3b", "why": "Open weights for on-premises sites; measure its delay on your hardware." }
+      ]
+    },
+    {
       "id": "call-insights", "kind": "llm", "label": "Call insights",
       "description": "Topics, call reason and action items for every call (JSON). Runs once per call alongside the summary.",
       "used_by": ["conv-intel"],

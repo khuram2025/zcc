@@ -505,6 +505,10 @@ type Segment struct {
 	EndMS      int64     `json:"end_ms"`
 	Confidence float32   `json:"confidence,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
+	// The live translation (P2-10): the segment in TranslationLang, ready TranslationMS after it arrived.
+	Translation     string `json:"translation,omitempty"`
+	TranslationLang string `json:"translation_lang,omitempty"`
+	TranslationMS   int    `json:"translation_ms,omitempty"`
 }
 
 var longDigits = regexp.MustCompile(`[0-9]{13,}`)
@@ -536,18 +540,33 @@ func (s *Store) AddSegment(ctx context.Context, tid, convID string, seg Segment)
 func (s *Store) Segments(ctx context.Context, tid, convID string) ([]Segment, error) {
 	var out []Segment
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT seq, speaker, text, COALESCE(lang, ''), start_ms, end_ms, COALESCE(confidence, 0), created_at
+		rows, err := tx.Query(ctx, `SELECT seq, speaker, text, COALESCE(lang, ''), start_ms, end_ms, COALESCE(confidence, 0), created_at,
+			COALESCE(translation, ''), COALESCE(translation_lang, ''), COALESCE(translation_ms, 0)
 			FROM insight_segments WHERE conversation_id = $1 ORDER BY seq`, convID)
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Segment, error) {
 			var g Segment
-			return g, r.Scan(&g.Seq, &g.Speaker, &g.Text, &g.Lang, &g.StartMS, &g.EndMS, &g.Confidence, &g.CreatedAt)
+			return g, r.Scan(&g.Seq, &g.Speaker, &g.Text, &g.Lang, &g.StartMS, &g.EndMS, &g.Confidence, &g.CreatedAt,
+				&g.Translation, &g.TranslationLang, &g.TranslationMS)
 		})
 		return err
 	})
 	return out, mapErr(err)
+}
+
+// SetTranslation stores a segment's live translation (P2-10).
+func (s *Store) SetTranslation(ctx context.Context, tid, convID string, seq int, text, lang string, ms int) error {
+	text = SafeText(text)
+	if len(text) > 8000 {
+		text = text[:8000]
+	}
+	return mapErr(s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE insight_segments SET translation = $3, translation_lang = $4, translation_ms = $5
+			WHERE conversation_id = $1 AND seq = $2`, convID, seq, text, lang, ms)
+		return err
+	}))
 }
 
 // ---------- suggestions and alerts ----------

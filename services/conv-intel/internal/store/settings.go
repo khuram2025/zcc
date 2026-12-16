@@ -2,8 +2,11 @@ package store
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var langCode = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$`)
 
 // Settings is a tenant's conversation-intelligence configuration
 // (insight_settings.settings). Missing fields take defaults.
@@ -36,6 +39,20 @@ type Settings struct {
 	// Trackers are phrases to count on every call (cancellation intent,
 	// competitor names, complaints...), shown per call and across calls.
 	Trackers []Tracker `json:"trackers"`
+	// LiveTranslation translates live transcript segments through the AI gateway (P2-10); nil means on.
+	// TranslateTo is the agents' language (default "en"): customer segments are translated into it and agent
+	// segments into the customer's language.
+	LiveTranslation *bool  `json:"live_translation,omitempty"`
+	TranslateTo     string `json:"translate_to,omitempty"`
+}
+
+// Translation reports whether live translation is on and the agents' language.
+func (s Settings) Translation() (bool, string) {
+	to := s.TranslateTo
+	if to == "" {
+		to = "en"
+	}
+	return s.LiveTranslation == nil || *s.LiveTranslation, to
 }
 
 // Tracker is a named list of phrases spotted in transcripts.
@@ -195,6 +212,9 @@ func (s *Settings) Validate() error {
 		if p.ID == "" || len(p.Phrases) == 0 || p.WithinSeconds <= 0 {
 			errs = append(errs, fmt.Sprintf("compliance_prompts[%d]: id, phrases and within_seconds are required", i))
 		}
+	}
+	if s.TranslateTo != "" && !langCode.MatchString(s.TranslateTo) {
+		errs = append(errs, "translate_to: a language code such as en or ar")
 	}
 	if s.NegativeSentimentAt < -1 || s.NegativeSentimentAt > 0 {
 		errs = append(errs, "negative_sentiment_at: -1 to 0")

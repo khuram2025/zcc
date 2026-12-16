@@ -23,6 +23,7 @@ func (e *Engine) analyze(ctx context.Context, lc *liveConv, seg store.Segment) {
 	st := lc.settings
 	convID := lc.conv.ID
 	lc.mu.Unlock()
+	e.translate(lc, seg, time.Now())
 
 	switch seg.Speaker {
 	case "customer":

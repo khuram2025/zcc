@@ -36,7 +36,7 @@ var All = []Feature{
 const AllOff = "all"
 
 var routeFeature = map[string]string{
-	"voice-fast": "voice_agent", "chat-fast": "chat_bot", "copilot": "copilot", "call-summary": "call_summary",
+	"voice-fast": "voice_agent", "chat-fast": "chat_bot", "copilot": "copilot", "translate": "copilot", "call-summary": "call_summary",
 	"call-insights": "call_insights", "qa-score": "qa_score", "analytics": "analytics", "ivr-author": "ivr_author",
 }
 

@@ -750,7 +750,8 @@ func (s *Server) detected(w http.ResponseWriter, r *http.Request) {
 	if chips == nil {
 		chips = []engine.Chip{}
 	}
-	writeJSON(w, 200, map[string]any{"live": conv.Status != "ended", "chips": chips})
+	writeJSON(w, 200, map[string]any{"live": conv.Status != "ended", "chips": chips,
+		"translation": s.Engine.Translation(r.PathValue("tenant_id"), conv.CallID)})
 }
 
 func (s *Server) rescoreConversation(w http.ResponseWriter, r *http.Request) {

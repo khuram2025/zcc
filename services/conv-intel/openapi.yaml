@@ -361,6 +361,7 @@ paths:
                 type: object
                 properties:
                   live: { type: boolean }
+                  translation: { type: string, enum: ["", "on", "no_model", "off"], description: "Live translation on this call (P2-10): no_model when only the offline mock is set up" }
                   chips:
                     type: array
                     items:
@@ -1166,6 +1167,8 @@ components:
         retention_days: { type: integer, default: 90 }
         on_prem_only: { type: boolean, description: Never send audio to cloud speech providers }
         model_suggestions: { type: boolean, default: true }
+        live_translation: { type: boolean, default: true, description: "Translate live transcript lines through the AI gateway route translate (P2-10)" }
+        translate_to: { type: string, default: en, description: "The agents' language: customer lines are translated into it, agent lines into the customer's" }
         dispositions:
           type: array
           items:
@@ -1315,6 +1318,9 @@ components:
         end_ms: { type: integer }
         confidence: { type: number }
         created_at: { type: string, format: date-time }
+        translation: { type: string, description: "Live translation (P2-10) into translation_lang; absent when not translated" }
+        translation_lang: { type: string }
+        translation_ms: { type: integer, description: Milliseconds from the segment arriving to its translation }
     Suggestion:
       type: object
       properties:

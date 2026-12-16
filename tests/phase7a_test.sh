@@ -80,12 +80,13 @@ check_export() {
   local code calls ans raw
   code=$(curl -s -m 120 -o "$WORK/e.csv" -w '%{http_code}' -H "Authorization: Bearer $(tok)" \
     "$REP/tenants/$T/reporting/standard/calls_summary?from=$FROM&to=$TO&grain=month&time_zone=UTC&format=csv")
-  # Columns: Month, Call direction, Calls, Answered calls, ...
-  calls=$(sed '1d' "$WORK/e.csv" | awk -F, '{ s += $3 } END { print s + 0 }')
-  ans=$(sed '1d' "$WORK/e.csv" | awk -F, '{ s += $4 } END { print s + 0 }')
+  # Columns: Month, Call direction, Calls, Answered calls, ...; the last row is the total.
+  calls=$(sed '1d' "$WORK/e.csv" | awk -F, '$1 != "Total" { s += $3 } END { print s + 0 }')
+  ans=$(sed '1d' "$WORK/e.csv" | awk -F, '$1 != "Total" { s += $4 } END { print s + 0 }')
+  local tot; tot=$(awk -F, '$1 == "Total" { print $3 "/" $4 }' "$WORK/e.csv")
   raw=$(answered_raw)
-  info "CSV $code: $(($(wc -l <"$WORK/e.csv") - 1)) rows, $calls calls, $ans answered (raw $RAW, outcome rule $raw)"
-  [ "$code" = 200 ] && within "$calls" "$RAW" && within "$ans" "$raw" &&
+  info "CSV $code: $(($(wc -l <"$WORK/e.csv") - 2)) rows, $calls calls, $ans answered, total row $tot (raw $RAW, outcome rule $raw)"
+  [ "$code" = 200 ] && within "$calls" "$RAW" && within "$ans" "$raw" && [ "$tot" = "$calls/$ans" ] &&
     pass export "six-month CSV adds up: $calls calls (raw $RAW), $ans answered (outcome rule $raw)" ||
     fail export "status $code, calls $calls vs $RAW, answered $ans vs $raw"
 }

@@ -114,8 +114,18 @@ const callDirection = `coalesce(r.direction, CASE WHEN c.call_class = 'internal'
 
 // Use the same outcome as the phone and call detail report. Restricted reports
 // use the internal extension only and never read caller ID or recording paths.
-const callQueue = `LEFT JOIN LATERAL rpt_call_outcome(c.tenant_id, c.call_uuid::text, c.destination_number,
-  c.caller_extension, c.answer_stamp, c.end_stamp, c.billsec) q ON true`
+// callQueue gives q: who answered the call, when, and the talk time (rpt_call_outcome, 062/098). Finished
+// calls read the outcome reporting stored for them (rpt_call_outcomes, 109; OutcomeStore fills it) while their
+// record still has the values it was worked out from; other calls work it out on the fly (about 30 us a call).
+const callQueue = `LEFT JOIN rpt_call_outcomes oc ON oc.tenant_id = c.tenant_id AND oc.call_uuid = c.call_uuid
+  AND oc.in_raw IS NOT DISTINCT FROM c.destination_number AND oc.in_caller IS NOT DISTINCT FROM c.caller_extension
+  AND oc.in_answer IS NOT DISTINCT FROM c.answer_stamp AND oc.in_end IS NOT DISTINCT FROM c.end_stamp
+  AND oc.in_bill IS NOT DISTINCT FROM c.billsec
+LEFT JOIN LATERAL (SELECT oc.destination, oc.extension, oc.queue_id, oc.answered, oc.answered_at, oc.talk_seconds
+    WHERE oc.call_uuid IS NOT NULL
+  UNION ALL
+  SELECT * FROM rpt_call_outcome(c.tenant_id, c.call_uuid::text, c.destination_number,
+    c.caller_extension, c.answer_stamp, c.end_stamp, c.billsec) WHERE oc.call_uuid IS NULL) q ON true`
 
 const callAnswered = `q.answered`
 const callAnsweredAt = `q.answered_at`

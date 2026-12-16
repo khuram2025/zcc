@@ -104,6 +104,12 @@ func run(log *slog.Logger) error {
 		go cb.Loop(ctx, time.Minute)
 	}
 
+	if os.Getenv("REPORTING_OUTCOME_STORE") != "off" {
+		// Migration 109: stored call outcomes keep long report periods fast.
+		outcomes := &ingest.OutcomeStore{DB: st, Log: log, Batch: envInt("REPORTING_OUTCOME_BATCH", 20000)}
+		go outcomes.Loop(ctx, time.Minute)
+	}
+
 	var mailer schedule.Mailer
 	if h := os.Getenv("SMTP_HOST"); h != "" {
 		mailer = &schedule.SMTPMailer{Host: h, Port: env("SMTP_PORT", "587"), User: os.Getenv("SMTP_USER"),

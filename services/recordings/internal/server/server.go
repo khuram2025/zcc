@@ -34,6 +34,42 @@ type Server struct {
 
 type ctxKey struct{}
 type permissionKey struct{}
+type scopeKey struct{}
+
+// supScope is what a supervisor limited to their own queues may see (migration 115, ADR 0035 s15).
+type supScope struct{ queues, exts []string }
+
+// sees reports whether a recording is in the scope: through one of the queues, or with one of the extensions.
+func (sc *supScope) sees(queue string, agent *string, exts []string) bool {
+	if queue != "" && slices.Contains(sc.queues, queue) || agent != nil && slices.Contains(sc.exts, *agent) {
+		return true
+	}
+	for _, e := range exts {
+		if slices.Contains(sc.exts, e) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *supScope) seesRecording(r store.Recording) bool {
+	q := ""
+	if r.QueueID != nil {
+		q = *r.QueueID
+	}
+	return sc.sees(q, r.AgentExtension, r.Extensions)
+}
+
+// limitable: a supervisor (not an administrator) signed in as a person, who may be limited to their own queues.
+func limitable(c *auth.Claims) bool {
+	return !c.IsService() && c.HasRole("supervisor") && !c.HasRole("tenant_admin") && !c.HasRole("platform_admin") &&
+		uuidRe.MatchString(strings.ToLower(c.Subject))
+}
+
+func scopeFrom(ctx context.Context) *supScope {
+	sc, _ := ctx.Value(scopeKey{}).(*supScope)
+	return sc
+}
 
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -158,6 +194,16 @@ func (s *Server) authed(allow access, h http.HandlerFunc) http.HandlerFunc {
 				}
 			}
 			ctx = context.WithValue(ctx, permissionKey{}, a)
+			if limitable(c) {
+				limited, qs, es, err := s.Store.SupervisorScope(ctx, tid, c.Subject)
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				if limited {
+					ctx = context.WithValue(ctx, scopeKey{}, &supScope{queues: qs, exts: es})
+				}
+			}
 		}
 		h(w, r.WithContext(ctx))
 	}
@@ -279,6 +325,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if sc := scopeFrom(r.Context()); sc != nil {
+		f.Scoped, f.ScopeQueues, f.ScopeExts = true, sc.queues, sc.exts
+	}
 	tid := r.PathValue("tenant_id")
 	items, err := s.Store.List(r.Context(), tid, f)
 	if err != nil {
@@ -331,6 +380,10 @@ func (s *Server) loadVisible(w http.ResponseWriter, r *http.Request) (store.Reco
 		problem(w, 404, "not_found", "Recording not found", "")
 		return rec, false
 	}
+	if sc := scopeFrom(r.Context()); sc != nil && !sc.seesRecording(rec) {
+		problem(w, 404, "not_found", "Recording not found", "")
+		return rec, false
+	}
 	return rec, true
 }
 
@@ -357,6 +410,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.loadVisible(w, r); !ok {
+		return
+	}
 	out, err := s.Engine.Verify(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -425,6 +481,13 @@ func (s *Server) allowed(ctx context.Context, c *auth.Claims, tid, callID string
 		return controls{}, true, nil
 	}
 	a, restricted := ctx.Value(permissionKey{}).(store.UserAccess)
+	if sc := scopeFrom(ctx); sc != nil {
+		// A limited supervisor controls only live calls of their queues and agents.
+		call, live := s.Engine.LiveCall(tid, callID)
+		if !live || !sc.sees(call.QueueID, &call.Agent, call.Extensions) {
+			return controls{}, false, nil
+		}
+	}
 	if !agentOnly(c) {
 		if restricted && !a.Controls {
 			return controls{}, true, nil

@@ -80,7 +80,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:
       summary: Recordings, newest first
-      description: Agents see recordings of calls with their own extension (JWT `ext`).
+      description: Agents see recordings of calls with their own extension (JWT `ext`). Supervisors limited to their own queues (migration 115, ADR 0035 s15) see recordings through those queues or with their agents' extensions or their own.
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -119,7 +119,7 @@ paths:
   /api/v1/tenants/{tenant_id}/recordings/{id}/events:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
     get:
-      summary: Audit trail of the recording (supervisor, tenant_admin)
+      summary: Audit trail of the recording (supervisor, quality, tenant_admin; a supervisor limited to their own queues gets 404 outside them, ADR 0035 s15)
       responses:
         "200": { description: Events }
 

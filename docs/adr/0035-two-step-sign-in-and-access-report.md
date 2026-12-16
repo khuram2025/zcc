@@ -188,7 +188,7 @@ them; SAML is left for a customer that has only SAML.
 - Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
   (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
   report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
-- Still fail closed (next step): the recordings service, messaging channels and Ask (coaching: section 12).
+- Still fail closed (next step): messaging channels and Ask (coaching: section 12; recordings: section 15).
 
 ### 11. Call intelligence for supervisors limited to their own queues
 
@@ -256,6 +256,16 @@ them; SAML is left for a customer that has only SAML.
 - Not done: signed or encrypted AuthnRequests and encrypted assertions (needs a service-provider key to manage),
   single logout, and IdP-started sign-in. Entra ID's acceptance needs the customer's tenant (external); the tests
   use a mock provider shaped like Entra ID (`scripts/mock-saml-idp.mjs`, phase6l).
+
+### 15. Recordings for supervisors limited to their own queues
+
+- The recordings service reads `access_supervisor_scope` for the token's user on each request (as reporting and
+  call intelligence do), so web-admin now gives it the supervisor role for a limited supervisor. Such a supervisor
+  lists, opens, reads the history of and verifies only recordings made through a queue they supervise or with one
+  of its agents' extensions (or their own) on the call; others answer 404, and filters narrow inside the scope.
+  Live recording controls (pause, resume, stop) work only on live calls of those queues and agents. Quality
+  reviewers and administrators are not limited; a person with both the supervisor and quality roles is limited
+  like any supervisor while the company rule is "only the queues they supervise".
 
 ## Consequences
 

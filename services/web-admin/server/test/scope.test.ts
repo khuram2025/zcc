@@ -29,7 +29,8 @@ describe("supervisor scope helpers", () => {
     expect(r.alerts).toEqual([{ call_uuid: "a" }, { agent_extension: "1002" }]);
   });
   it("drops the supervisor role only for services that cannot filter by queue", () => {
-    expect(rolesForService(["supervisor", "agent"], s, "recordings")).toEqual(["agent"]);
+    expect(rolesForService(["supervisor", "agent"], s, "recordings")).toEqual(["supervisor", "agent"]); // recordings limits itself
+    expect(rolesForService(["supervisor", "agent"], s, "channels")).toEqual(["agent"]);
     expect(rolesForService(["supervisor"], s, "reporting")).toEqual(["supervisor"]); // reporting limits itself
     expect(rolesForService(["supervisor"], s, "conv-intel")).toEqual(["supervisor"]); // conv-intel limits itself
     expect(rolesForService(["supervisor"], s, "channels")).toEqual([]);

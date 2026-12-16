@@ -13,6 +13,7 @@
 #   intel      call intelligence lists only their queue's and agents' conversations (others 404); company-wide
 #              insights refuse them
 #   coaching   coaching moments, people and plans hold only their team
+#   recordings the recordings service lists and opens only their queue's and agents' recordings (others 404)
 #   refused    Ask refuses them; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
@@ -28,7 +29,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rule calls live reports intel coaching refused report back)
+ALL=(defaults rule calls live reports intel coaching recordings refused report back)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -138,6 +139,11 @@ q "INSERT INTO insight_conversations (tenant_id, call_id, status, agent_extensio
 q "INSERT INTO coach_moments (tenant_id, call_id, agent_extension, source, kind, title, occurred_at) VALUES
      ('$T', 'p6i-intel-sales', '1002', 'manual', 'manual', 'Sales moment', now()), ('$T', 'p6i-intel-support', '1003', 'manual', 'manual', 'Support moment', now())" >/dev/null ||
   { echo "could not seed coaching moments"; exit 1; }
+# Recordings (the recordings service's index): one through Sales (Bob), one through Support (1003).
+q "INSERT INTO rec_recordings (tenant_id, call_id, path, status, direction, queue_id, agent_extension, extensions) VALUES
+     ('$T', 'p6i-rec-sales', 'zz-p6i-${T:0:8}.test/20261216/p6i-rec-sales.wav', 'ready', 'inbound', '$SALES', '1002', '{1002}'),
+     ('$T', 'p6i-rec-support', 'zz-p6i-${T:0:8}.test/20261216/p6i-rec-support.wav', 'ready', 'inbound', '$SUPPORT', '1003', '{1003}')" >/dev/null ||
+  { echo "could not seed recordings"; exit 1; }
 for n in admin sara sam boss; do [ "$(login "$n" "$n.$TAG@$DOM" "$PW")" = 200 ] || { echo "$n sign-in failed"; exit 1; }; done
 
 check_defaults() {
@@ -223,6 +229,18 @@ check_coaching() {
     fail coaching "moments $m [$mt] boss $bm people [$ppl]"
 }
 
+check_recordings() {
+  local l ids other oid bl
+  l=$(http sara GET "/svc/recordings/tenants/$T/recordings?limit=50"); ids=$(jq -r '[.items[]?.call_id] | sort | join(",")' "$WORK/out")
+  oid=$(q "SELECT id FROM rec_recordings WHERE tenant_id = '$T' AND call_id = 'p6i-rec-support'")
+  other=$(http sara GET "/svc/recordings/tenants/$T/recordings/$oid")
+  http boss GET "/svc/recordings/tenants/$T/recordings?limit=50" >/dev/null; bl=$(jq -r '.items | length' "$WORK/out")
+  info "limited Sara: recordings $l [$ids], Support recording $other; administrator sees $bl"
+  [ "$l" = 200 ] && [ "$ids" = p6i-rec-sales ] && [ "$other" = 404 ] && [ "$bl" = 2 ] &&
+    pass recordings "the recordings service shows only their queue's and agents' recordings (others 404)" ||
+    fail recordings "list $l [$ids] other $other boss $bl"
+}
+
 check_refused() {
   local ask rec bossrp
   ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
@@ -255,7 +273,7 @@ check_back() {
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
-    reports) check_reports ;; intel) check_intel ;; coaching) check_coaching ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
+    reports) check_reports ;; intel) check_intel ;; coaching) check_coaching ;; recordings) check_recordings ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

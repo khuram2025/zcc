@@ -89,6 +89,20 @@ func (s *Store) RecordingAccess(ctx context.Context, tid, user string) (UserAcce
 	return a, err
 }
 
+// SupervisorScope reads what a supervisor limited to their own queues may see (migration 115, ADR 0035 s15):
+// the queues they supervise and the extensions of those queues' agents plus their own. No row (the subject is not
+// a person of this company) means not limited.
+func (s *Store) SupervisorScope(ctx context.Context, tid, user string) (limited bool, queues, exts []string, err error) {
+	err = s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT scoped, coalesce(queue_ids::text[], '{}'), coalesce(extensions, '{}')
+			FROM access_supervisor_scope($1::uuid)`, user).Scan(&limited, &queues, &exts)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil, nil
+	}
+	return limited, queues, exts, mapErr(err)
+}
+
 // ---------- policy ----------
 
 // PolicyRow is a stored policy.
@@ -382,6 +396,10 @@ type Filter struct {
 	LegalHold  *bool
 	CallID     string
 	OnlyExt    string // agents: only calls with this extension
+	// Supervisors limited to their own queues: only calls through these queues or with these extensions.
+	Scoped      bool
+	ScopeQueues []string
+	ScopeExts   []string
 	Limit      int
 	CursorTime *time.Time
 	CursorID   string
@@ -412,6 +430,11 @@ func (s *Store) List(ctx context.Context, tid string, f Filter) ([]Recording, er
 	}
 	if f.QueueID != "" {
 		add("queue_id = ?", f.QueueID)
+	}
+	if f.Scoped {
+		args = append(args, f.ScopeQueues, f.ScopeExts)
+		q, e := len(args)-1, len(args)
+		where = append(where, fmt.Sprintf("(queue_id = ANY($%d::text[]) OR agent_extension = ANY($%d::text[]) OR extensions && $%d::text[])", q, e, e))
 	}
 	if f.Status != "" {
 		add("status = ?", f.Status)

@@ -59,7 +59,7 @@ type Result struct {
 	Method       string    `json:"method"`
 	Hours        []Hour    `json:"hours"`
 	Total        float64   `json:"total_forecast"`
-	SoFar        float64   `json:"forecast_so_far"`
+	SoFar        float64   `json:"forecast_so_far"` // up to now, the hour in progress pro rata
 	ActualSoFar  float64   `json:"actual_so_far"`
 	Accuracy     *Accuracy `json:"accuracy"`
 }
@@ -130,7 +130,12 @@ func Build(c Counts, day, first, now time.Time, tz string) Result {
 			a := actual[h]
 			x.Actual = &a
 			r.ActualSoFar += a
-			r.SoFar += mean[h]
+			// The hour in progress counts for the part of it that has passed, so the pace compares like with like.
+			part := 1.0
+			if start.Equal(nowCivil) {
+				part = float64(now.Minute()*60+now.Second()) / 3600
+			}
+			r.SoFar += mean[h] * part
 		}
 		r.Hours = append(r.Hours, x)
 	}

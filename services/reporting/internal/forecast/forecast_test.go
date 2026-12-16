@@ -49,6 +49,7 @@ func TestMeanOfTheLastEightSameWeekdays(t *testing.T) {
 	if r.Hours[10].Actual == nil || r.Hours[11].Actual != nil {
 		t.Fatalf("actuals only for hours that have started: 10 %v 11 %v", r.Hours[10].Actual, r.Hours[11].Actual)
 	}
+	// 10:30: all of hour 9 and half of hour 10 (forecast 0) are due.
 	if r.Total != 23 || r.SoFar != 23 || r.ActualSoFar != 32 {
 		t.Fatalf("totals %v %v %v", r.Total, r.SoFar, r.ActualSoFar)
 	}
@@ -74,6 +75,11 @@ func TestSteadyTrafficHasNoError(t *testing.T) {
 	}
 	if r.Hours[12].Forecast != float64(3*3+12) || r.Hours[3].Forecast != 0 {
 		t.Fatalf("hours %+v %+v", r.Hours[12], r.Hours[3])
+	}
+	// At 12:15 the forecast so far is hours 8-11 in full and a quarter of hour 12.
+	r = Build(c, wed, wed.AddDate(0, 0, -120), wed.Add(12*time.Hour+15*time.Minute), "UTC")
+	if want := round1(17 + 18 + 19 + 20 + 21.0/4); r.SoFar != want {
+		t.Fatalf("so far %v want %v", r.SoFar, want)
 	}
 }
 

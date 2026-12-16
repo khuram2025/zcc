@@ -111,6 +111,21 @@ async def amain() -> None:
     app = App(manager, verifier=verifier, dev_insecure_auth=dev_auth,
               ready=lambda: nc is None or nc.is_connected, tests=tests)
     sub = await subscribe_commands(nc, manager) if nc else None
+    durable = None
+    if nc and env("VOICE_AGENT_DURABLE", "1") != "0":
+        # P2-07: checkpoints in the zc_voice_sessions bucket; sessions of a runtime that died are handed over
+        from .durable import Durable, NatsStore
+
+        store = NatsStore(nc)
+        try:
+            await store.open()
+            durable = Durable(store, sink, lambda: list(manager.live.values()),
+                              stale_s=float(env("VOICE_AGENT_DURABLE_STALE_S", "3")))
+            await durable.start()
+            manager.durable = durable
+        except Exception as e:  # JetStream missing: calls still work, a crash just loses the brief
+            log.error("durable sessions are off (%s): a crash will hand callers over without a brief", e)
+            durable = None
     agents_registry = None
     if nc and env("VOICE_AGENT_REGISTRY", "1") != "0":
         # ADR 0026: agents companies publish in the console, from the NATS bucket web-admin writes
@@ -139,7 +154,9 @@ async def amain() -> None:
     if agents_registry:
         await agents_registry.stop()
     await tests.close()
-    await manager.drain(float(env("VOICE_AGENT_DRAIN_SECONDS", "30")))
+    await manager.drain(float(env("VOICE_AGENT_DRAIN_SECONDS", "5")))
+    if durable:
+        await durable.stop()
     await runner.cleanup()
     await registry.close()
     if surveys:

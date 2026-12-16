@@ -20,6 +20,7 @@ type actEnv struct {
 	*env
 	gpriv   ed25519.PrivateKey
 	runtime string
+	source  string // the grant's source (who asked the AI gateway)
 	n       int
 }
 
@@ -32,7 +33,7 @@ func actionSetup(t *testing.T) *actEnv {
 	if s, _, raw := e.do("POST", base(tA)+"/connections", admin, map[string]any{"connector": "sandbox", "name": "records " + t.Name(), "config": map[string]any{}}); s != 201 {
 		t.Fatalf("create sandbox connection: %d %s", s, raw)
 	}
-	return &actEnv{env: e, gpriv: gpriv, runtime: e.token("service:voice-agent", tA)}
+	return &actEnv{env: e, gpriv: gpriv, runtime: e.token("service:voice-agent", tA), source: "service:voice-agent"}
 }
 
 // call invokes a tool with a fresh grant for these arguments and this tool call id.
@@ -45,7 +46,7 @@ func (a *actEnv) call(tool, toolCall string, args map[string]any) (int, map[stri
 	g := mintGrant(a.t, a.gpriv, "ai-gateway", grant.Type, map[string]any{"iss": grant.Issuer, "aud": grant.Audience,
 		"sub": "service:ai-gateway", "tid": tA, "jti": fmt.Sprintf("g-%s-%d", toolCall, a.n), "iat": now.Unix(),
 		"exp": now.Add(60 * time.Second).Unix(), "tool": tool, "args_sha256": h, "conversation_id": "conv-9",
-		"tool_call_id": toolCall, "effect": "confirm", "caller_confirmed": true, "approvals": []any{}, "source": "service:voice-agent"})
+		"tool_call_id": toolCall, "effect": "confirm", "caller_confirmed": true, "approvals": []any{}, "source": a.source})
 	s, m, _ := a.do("POST", base(tA)+"/tools/"+tool+"/invoke", a.runtime, map[string]any{"arguments": args, "grant": g,
 		"conversation_id": "conv-9", "tool_call_id": toolCall})
 	return s, m
@@ -277,5 +278,61 @@ func TestRateLimitAndTrimming(t *testing.T) {
 	small := map[string]any{"ok": true}
 	if r := trimForModel(small).(map[string]any); r["truncated"] != nil {
 		t.Error("small result marked truncated")
+	}
+}
+
+// P4-14: the dialer logs each campaign attempt once; a retry of the same attempt replays the first record, a
+// second attempt makes a second record, and a dialer service token may run it.
+func TestLogCallOutcomeOneRecordPerAttempt(t *testing.T) {
+	a := actionSetup(t)
+	a.runtime, a.source = a.token("service:dialer", tA), "service:dialer"
+	args := map[string]any{"campaign": "Renewals", "attempt_id": "0193d0a0-0000-7000-8000-000000000001", "attempt_no": 1,
+		"customer_phone": "+99900100001", "customer_ref": "CUST-1", "outcome": "connected", "handled_by": "ai_agent",
+		"ai_agent": "renewals", "ai_outcome": "contained", "disposition": "success",
+		"summary": "Customer agreed to renew at the list price.", "ended_at": "2026-12-16T10:05:00Z", "talk_seconds": 95}
+	var first string
+	for i := 0; i < 3; i++ {
+		s, m := a.call("log_call_outcome", "0193d0a0-0000-7000-8000-000000000001", args)
+		if s != 200 {
+			t.Fatalf("try %d: %d %v", i, s, m)
+		}
+		id := m["result"].(map[string]any)["record_id"].(string)
+		if i == 0 {
+			first = id
+		} else if id != first {
+			t.Fatalf("retry %d made %s, first %s", i, id, first)
+		}
+	}
+	second := map[string]any{}
+	for k, v := range args {
+		second[k] = v
+	}
+	second["attempt_id"], second["attempt_no"], second["outcome"], second["handled_by"] = "0193d0a0-0000-7000-8000-000000000002", 2, "no_answer", "none"
+	delete(second, "ai_agent")
+	delete(second, "ai_outcome")
+	delete(second, "disposition")
+	delete(second, "talk_seconds")
+	second["summary"] = "No answer (campaign attempt 2)."
+	if s, m := a.call("log_call_outcome", "0193d0a0-0000-7000-8000-000000000002", second); s != 200 {
+		t.Fatalf("second attempt: %d %v", s, m)
+	}
+	found := a.read("search_records", map[string]any{"object": "activity", "customer_phone": "+99900100001"})
+	if found["count"].(float64) != 2 {
+		t.Fatalf("activities: %v", found)
+	}
+	rec := a.read("get_record", map[string]any{"object": "activity", "id": first})["record"].(map[string]any)["fields"].(map[string]any)
+	if rec["attempt_id"] != args["attempt_id"] || rec["handled_by"] != "ai_agent" || rec["type"] != "outbound_call" || rec["summary"] == "" {
+		t.Fatalf("record %v", rec)
+	}
+	// Only the dialer logs campaign results: an AI agent (voice runtime token) cannot, even with a grant.
+	a.runtime = a.token("service:voice-agent", tA)
+	if s, m := a.call("log_call_outcome", "0193d0a0-0000-7000-8000-000000000003", second); s != 403 || m["code"] != "caller_not_allowed" {
+		t.Fatalf("voice agent: %d %v", s, m)
+	}
+	a.runtime = a.token("service:dialer", tA)
+	bad := map[string]any{"campaign": "x", "attempt_id": "nope", "customer_phone": "+99900100001", "outcome": "connected",
+		"handled_by": "robot", "summary": "x"}
+	if s, m := a.call("log_call_outcome", "tc-bad", bad); s != 422 {
+		t.Fatalf("bad arguments: %d %v", s, m)
 	}
 }

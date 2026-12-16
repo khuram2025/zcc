@@ -60,6 +60,7 @@ class SessionManager:
         self.pending: dict[str, Pending] = {}
         self.live: dict[str, VoiceSession] = {}
         self.tenant_of: dict[str, str] = {}
+        self.durable: Any = None  # durable.Durable: checkpoints for a handover if this process dies (P2-07)
 
     def _expire(self) -> None:
         now = time.monotonic()
@@ -156,11 +157,18 @@ class SessionManager:
         sid = p.info.session_id
         self.live[sid] = session
         self.tenant_of[sid] = p.info.tenant_id
+        if self.durable is not None:
+            try:
+                await self.durable.save(session)  # before the caller hears anything
+            except Exception as e:
+                log.warning("checkpoint of %s not written: %s", sid, e)
         try:
             await session.run()
         finally:
             self.live.pop(sid, None)
             self.tenant_of.pop(sid, None)
+            if self.durable is not None:
+                await self.durable.forget(p.info.tenant_id, sid)
 
     def find(self, tenant_id: str, session_or_call_id: str) -> VoiceSession | None:
         for s in self.live.values():
@@ -199,8 +207,10 @@ class SessionManager:
             return await s.end(by)
         return {"ok": False, "code": "invalid", "message": f"unknown action {action!r}"}
 
-    async def drain(self, timeout_s: float = 30.0) -> None:
-        """On shutdown: stop taking sessions and let live ones finish (or hand them over)."""
+    async def drain(self, timeout_s: float = 5.0) -> None:
+        """On shutdown: stop taking sessions, let live ones finish for timeout_s, then hand the rest to people.
+        Keep timeout_s plus a few seconds for the handover under the container's stop grace period (10 s by
+        default): a process killed before it hands over leaves its callers to the media fallback (P2-07)."""
         self.max_sessions = 0
         end = time.monotonic() + timeout_s
         while self.live and time.monotonic() < end:

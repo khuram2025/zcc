@@ -137,6 +137,33 @@
               "additionalProperties": false
             }
           },
+          "log_call_outcome": {
+            "effect": "allow",
+            "max_calls_per_conversation": 10,
+            "schema": {
+              "$comment": "P4-14 campaign result written by the dialer (one conversation per attempt, retried at most 8 times); services/integrations runs it only for service:dialer.",
+              "type": "object",
+              "properties": {
+                "campaign": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "attempt_id": { "type": "string", "pattern": "^[0-9a-f-]{36}$" },
+                "attempt_no": { "type": "integer", "minimum": 1, "maximum": 50 },
+                "customer_phone": { "type": "string", "pattern": "^\\+?[0-9]{6,15}$" },
+                "customer_ref": { "type": "string", "maxLength": 80 },
+                "customer_name": { "type": "string", "maxLength": 80 },
+                "outcome": { "type": "string", "pattern": "^[a-z_]{2,30}$" },
+                "handled_by": { "enum": ["none", "person", "ai_agent", "ai_agent_then_person"] },
+                "ai_agent": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,39}$" },
+                "ai_outcome": { "enum": ["contained", "handoff", "abandoned", "error"] },
+                "disposition": { "type": "string", "pattern": "^[a-z0-9_]{1,40}$" },
+                "agent_extension": { "type": "string", "pattern": "^[0-9]{2,6}$" },
+                "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+                "ended_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$" },
+                "talk_seconds": { "type": "integer", "minimum": 0, "maximum": 86400 }
+              },
+              "required": ["campaign", "attempt_id", "customer_phone", "outcome", "handled_by", "summary"],
+              "additionalProperties": false
+            }
+          },
           "create_booking": {
             "effect": "confirm",
             "max_calls_per_conversation": 2,

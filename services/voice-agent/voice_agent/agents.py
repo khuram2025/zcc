@@ -148,6 +148,31 @@ class NodeOverrides:
     timeout_s: int | None = None
     outcomes: list[str] | None = None
     outputs: list[str] | None = None
+    # Outbound campaign calls (build plan P4-08, ADR 0012 section 9), set by the dialer through pbx-control:
+    # the opening line per language, the pack's "say you are automated" rule and the campaign's brief.
+    greeting: dict[str, str] | None = None
+    disclosure_required: bool | None = None
+    campaign_brief: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.greeting is not None and not (
+                isinstance(self.greeting, dict) and len(self.greeting) <= 8
+                and all(isinstance(k, str) and isinstance(v, str) and 0 < len(v) <= 500
+                        for k, v in self.greeting.items())):
+            raise TypeError("greeting must map languages to texts of at most 500 characters")
+        if self.disclosure_required is not None and not isinstance(self.disclosure_required, bool):
+            raise TypeError("disclosure_required must be true or false")
+        if self.campaign_brief is not None and not (isinstance(self.campaign_brief, str)
+                                                    and len(self.campaign_brief) <= 2000):
+            raise TypeError("campaign_brief must be text of at most 2000 characters")
+
+
+# Said first, and not interruptible, when a call must state that an AI is speaking and the agent has no
+# disclosure of its own (compliance packs with ai_disclosure_required). The Arabic needs native review.
+DEFAULT_DISCLOSURE = {
+    "en": "This call is handled by an automated AI assistant.",
+    "ar": "تتم معالجة هذه المكالمة بواسطة مساعد آلي يعمل بالذكاء الاصطناعي.",
+}
 
 
 def handoff_target(agent: Agent, lang: str, *, queue: str | None = None,
@@ -179,6 +204,12 @@ def apply_overrides(agent: Agent, o: NodeOverrides) -> Agent:
         a.timeout_s = o.timeout_s
     if o.outcomes:
         a.outcomes = {name: a.outcomes.get(name) for name in o.outcomes}
+    if o.greeting:
+        a.greeting = dict(o.greeting)
+    if o.disclosure_required and not a.disclosure:
+        a.disclosure = dict(DEFAULT_DISCLOSURE)
+    if o.campaign_brief:
+        a.instructions = (a.instructions + "\n\nCampaign brief: " + o.campaign_brief.strip()).strip()
     return a
 
 

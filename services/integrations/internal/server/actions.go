@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,8 @@ type Action struct {
 	RatePerMinute int `json:"rate_per_minute"`
 	// UndoWindowSeconds: how long after a run its undo is offered (reversible actions).
 	UndoWindowSeconds int `json:"undo_window_seconds,omitempty"`
+	// OnlyFor limits who may run it (service subjects, e.g. service:dialer); empty: any service.
+	OnlyFor []string `json:"only_for,omitempty"`
 
 	run func(s *Server, ctx context.Context, tid string, args json.RawMessage, ic invocation) (outcome, error)
 }
@@ -230,6 +233,11 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(act.OnlyFor) > 0 && !slices.Contains(act.OnlyFor, source) {
+		refuse(403, "caller_not_allowed", "This action is only run by "+strings.Join(act.OnlyFor, ", "), "caller not allowed")
+		return
+	}
+
 	var g *grant.Claims
 	if act.Kind == "write" || req.Grant != "" || s.RequireGrantForReads {
 		if req.Grant == "" {
@@ -247,6 +255,10 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 			if req.ToolCallID == "" {
 				detail["tool_call_id"] = g.ToolCallID
 			}
+		}
+		if g != nil && len(act.OnlyFor) > 0 && !slices.Contains(act.OnlyFor, g.Source) {
+			refuse(403, "grant_invalid", "The action grant does not allow this call", "grant issued to another caller")
+			return
 		}
 		switch {
 		case errors.Is(err, grant.ErrUsed) && act.Kind == "write":

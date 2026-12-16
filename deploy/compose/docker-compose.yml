@@ -319,8 +319,17 @@ services:
       DIALER_LAB_PREFIX: ${LAB_TRUNK_PREFIX-+99900}
       # web-admin's signing key + the dev key for tests (web-admin-keys.sh writes secrets/service-jwks.json)
       AUTH_JWKS_FILE: /keys/jwks.json
+      # P4-14: campaign results to the CRM through the action framework, with the dialer's own key
+      # (service-keys.sh: secrets/dialer/signing.seed; its public key is in service-jwks.json, bound to
+      # service:dialer in the AI gateway). Without the key the dialer runs with results to CRM off.
+      DIALER_SIGNING_KEY_FILE: /keys/dialer/signing.seed
+      DIALER_SIGNING_KEY_ID: dialer
+      AI_GATEWAY_URL: http://ai-gateway:8091
+      INTEGRATIONS_URL: http://integrations:8095
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # reads its 600 signing key, owned by the host user
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
+      - ./secrets/dialer:/keys/dialer:ro
     ports:
       - "127.0.0.1:8105:8105"
     mem_limit: 64m
@@ -495,7 +504,7 @@ services:
       # service:<service>, and the directory is re-read on change (key rotation, ADR 0025).
       AUTH_JWKS_DIR: /keys/callers
       # Keys in the shared JWKS that belong to one service (ADR 0025).
-      AUTH_BOUND_KEYS: voice-agent=service:voice-agent
+      AUTH_BOUND_KEYS: voice-agent=service:voice-agent,dialer=service:dialer
       # Optional keys for the built-in policy file's chain (console keys need none of these).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

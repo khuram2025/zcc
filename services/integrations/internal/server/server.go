@@ -51,7 +51,7 @@ type Server struct {
 	cbs    *breakerSet // custom-action circuit breakers (P3-14)
 
 	// Egress builds the guarded clients of custom actions and webhooks (per-company allow-list, P3-10).
-	Egress *netguard.Egress
+	Egress     *netguard.Egress
 	allowMu    sync.Mutex
 	allowCache map[string]allowCached
 

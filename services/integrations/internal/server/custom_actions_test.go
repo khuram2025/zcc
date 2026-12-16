@@ -193,7 +193,7 @@ func TestCustomWriteQueuedWhileDownAndSentOnce(t *testing.T) {
 	c.allowLoopback()
 	act := map[string]any{
 		"name": "payment_link", "label": "payment system", "kind": "write", "method": "POST",
-		"url":  c.mock.URL + "/v1/payment-links", "auth": map[string]any{"type": "header", "name": "X-Api-Key"},
+		"url": c.mock.URL + "/v1/payment-links", "auth": map[string]any{"type": "header", "name": "X-Api-Key"},
 		"body": map[string]any{"amount": "{{input.amount}}", "currency": "{{input.currency}}", "reference": "{{input.reference}}"},
 		"input_fields": []any{
 			map[string]any{"name": "amount", "type": "number", "required": true, "min": 1, "max": 5000},

@@ -14,6 +14,7 @@ import { useAiFeature } from "@/lib/ai-features";
 import { segmentFrom, suggestionFrom, type AiBrief } from "@server/live/projection";
 import { AiBriefCard } from "@/components/AiBriefCard";
 import { Customer360Card } from "@/components/Customer360Card";
+import { WrapUpPanel, type WrapUpHandle } from "@/components/WrapUpPanel";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,6 @@ import { PhoneCard } from "@/components/PhoneCard";
 import { PreviewDialer } from "@/components/PreviewDialer";
 import { AskForHelp, type HelpCall } from "@/components/collab/AskForHelp";
 
-const DISPOSITIONS = ["Resolved", "Follow-up needed", "Escalated", "Sale", "Information only", "Wrong number"];
 const LANG_NAME: Record<string, string> = { en: "English", ar: "Arabic" };
 
 export function AgentDesktopPage() {
@@ -236,7 +236,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const assist = useAiFeature(tid, "copilot");
   const [muted, setMuted] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [disposition, setDisposition] = useState<string | null>(null);
+  const [disposition] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const uuid = call?.call_uuid;
@@ -300,8 +300,15 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const wrapUp = useRef<WrapUpHandle>(null);
+  async function done(outcome: string | undefined, text: string) {
+    const ok = await control("set_state", { state: "available", disposition: outcome, notes: text });
+    if (ok) toast.success("Wrap-up submitted. Check your status before taking another call.");
+    return ok;
+  }
   async function finish() {
-    if (await control("set_state", { state: "available", disposition: disposition ?? undefined, notes })) toast.success("Wrap-up submitted. Check your status before taking another call.");
+    if (!publicPilot && wrapUp.current) return wrapUp.current.finish();
+    await done(disposition ?? undefined, notes);
   }
 
   // ----- Idle -----
@@ -428,18 +435,13 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                   <span className="text-[13.5px] font-semibold">Wrap-up</span>
                   <span className="text-[12px] text-muted-fg">Finish to become available again</span>
                 </div>
-                {!publicPilot && <><div className="mb-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Disposition">
-                  {DISPOSITIONS.map((d) => (
-                    <button key={d} role="radio" aria-checked={disposition === d} onClick={() => setDisposition(d)} className={cn("rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors", disposition === d ? "border-primary bg-primary text-primary-fg" : "border-border bg-card hover:bg-muted")}>{d}</button>
-                  ))}
-                </div>
-                <div className="relative">
-                  <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} aria-label="Call notes" />
-                  <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"><Sparkles className="h-3 w-3" />Draft from AI</span>
-                </div>
-                </>}<div className="mt-3 flex justify-end gap-2">
-                  <Button onClick={finish} disabled={!publicPilot&&!disposition}><Check className="h-4 w-4" />Finish wrap-up <Kbd className="ml-1 border-white/30 bg-white/15 text-white">⌘↵</Kbd></Button>
-                </div>
+                {publicPilot ? (
+                  <div className="mt-3 flex justify-end gap-2">
+                    <Button onClick={finish}><Check className="h-4 w-4" />Finish wrap-up <Kbd className="ml-1 border-white/30 bg-white/15 text-white">⌘↵</Kbd></Button>
+                  </div>
+                ) : (
+                  <WrapUpPanel key={call.call_uuid} tid={tid} callId={call.call_uuid} fallbackDraft={draftSummary} onDone={done} handle={wrapUp} />
+                )}
               </div>
             )}
           </>
@@ -478,7 +480,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                 </div>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-muted-fg">{s.text}</p>
                 {wrapping && (
-                  <button className="mt-2 text-[12px] font-medium text-primary hover:underline" onClick={() => setNotes((n) => `${n}${n ? "\n" : ""}${s.title}.`)}>Add to notes</button>
+                  <button className="mt-2 text-[12px] font-medium text-primary hover:underline" onClick={() => wrapUp.current ? wrapUp.current.append(`${s.title}.`) : setNotes((n) => `${n}${n ? "\n" : ""}${s.title}.`)}>Add to notes</button>
                 )}
               </div>
             ))}

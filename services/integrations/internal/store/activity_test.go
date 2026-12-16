@@ -29,10 +29,10 @@ func TestActivityCountersUnderRLS(t *testing.T) {
 		return store.ActivityKey{TenantID: tid, ConnectionID: conn, Hour: hour, Kind: kind, Actor: actor}
 	}
 	batch := map[store.ActivityKey]int{
-		k(tA, store.ActRead, store.ActorAI, now): 3,
-		k(tA, store.ActWrite, store.ActorAI, now): 1,
-		k(tA, store.ActScreenPop, store.ActorSystem, h.Add(-2*time.Hour)): 4,
-		k(tB, store.ActRead, store.ActorPerson, now): 7,
+		k(tA, store.ActRead, store.ActorAI, now):                                                                     3,
+		k(tA, store.ActWrite, store.ActorAI, now):                                                                    1,
+		k(tA, store.ActScreenPop, store.ActorSystem, h.Add(-2*time.Hour)):                                            4,
+		k(tB, store.ActRead, store.ActorPerson, now):                                                                 7,
 		{TenantID: tA, ConnectionID: store.NoConnection, Hour: now, Kind: store.ActFailed, Actor: store.ActorSystem}: 1,
 	}
 	if err := st.AddActivity(ctx, batch); err != nil {

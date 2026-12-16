@@ -93,7 +93,7 @@ func TestHealthCheckAndOverview(t *testing.T) {
 	e.s.Engine.FlushActivity(ctx)
 	_ = e.st.AddActivity(ctx, map[store.ActivityKey]int{
 		{TenantID: tA, ConnectionID: id, Hour: now.Add(-2 * time.Hour), Kind: store.ActScreenPop, Actor: store.ActorSystem}: 5,
-		{TenantID: tA, ConnectionID: id, Hour: now.Add(-30 * time.Hour), Kind: store.ActRead, Actor: store.ActorAI}: 9,
+		{TenantID: tA, ConnectionID: id, Hour: now.Add(-30 * time.Hour), Kind: store.ActRead, Actor: store.ActorAI}:         9,
 	})
 
 	sup := e.token("u-sup", tA, "supervisor")

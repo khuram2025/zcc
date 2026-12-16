@@ -1,12 +1,14 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Activity, AlertTriangle, BookOpen, Globe, MoreHorizontal, Pencil, Plug, Plus, RotateCw, Trash2, Users, X } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, FileText, Globe, KeyRound, MoreHorizontal, Pencil, Plug, Plus, RotateCw, Trash2, Users, X } from "lucide-react";
 import { api, errorText } from "@/lib/api";
-import { rolesIn, useMe, useTenantId } from "@/lib/session";
+import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import type { Extension, Page } from "@/lib/types";
 import { svc, ServiceGate } from "@/lib/svc";
 import { AiPermissionsTab } from "@/components/AiPermissionsTab";
+import { IntegrationsOverview } from "@/components/IntegrationsOverview";
 import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 import { relative, dateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -81,13 +83,14 @@ function ConnectorMark({ id, name, size = 40 }: { id: string; name: string; size
   );
 }
 
-type Tab = "connected" | "catalogue" | "log" | "permissions";
+type Tab = "overview" | "connected" | "catalogue" | "log" | "permissions";
 
 export function IntegrationsPage() {
   const tid = useTenantId();
   const { data: me } = useMe();
   const isAdmin = rolesIn(me).has("tenant_admin");
-  const [tab, setTab] = useState<Tab>(isAdmin ? "connected" : "log");
+  const [tab, setTab] = useState<Tab>("overview");
+  const navigate = useNavigate();
   const catalogue = useQuery({
     queryKey: ["integrations", "catalogue"],
     queryFn: () => svc<{ items: Manifest[] }>("integrations", "integrations/connectors"),
@@ -106,7 +109,14 @@ export function IntegrationsPage() {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <PageHeader
         title="Integrations"
-        description="Connect your CRM, Microsoft Teams and other systems so agents see who is calling, and every call is logged where your team already works."
+        description="Your systems, connected so people and AI agents can read and act in them."
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setTab("permissions")}><KeyRound className="h-4 w-4" />Permissions</Button>
+            {isAdmin && <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit"))}><FileText className="h-4 w-4" />Audit log</Button>}
+            {isAdmin && <Button onClick={() => setTab("catalogue")}><Plus className="h-4 w-4" />Connect a system</Button>}
+          </>
+        }
       />
       <ApprovalsPanel tid={tid} />
       <ServiceGate service="integrations">
@@ -114,6 +124,7 @@ export function IntegrationsPage() {
           value={tab}
           onChange={setTab}
           tabs={[
+            { id: "overview" as const, label: "Overview" },
             ...(isAdmin
               ? [
                   { id: "connected" as const, label: <>Connected{conns.length > 0 && <span className="rounded bg-muted px-1.5 text-[11px] tabular text-muted-fg">{conns.length}</span>}</> },
@@ -124,6 +135,7 @@ export function IntegrationsPage() {
             { id: "permissions" as const, label: "AI permissions" },
           ]}
         />
+        {tab === "overview" && <IntegrationsOverview tid={tid} canConnect={isAdmin} onConnect={() => setTab("catalogue")} />}
         {tab === "connected" && (
           <ConnectedTab
             tid={tid}

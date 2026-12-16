@@ -320,6 +320,40 @@ paths:
         "200": { description: "Saved; takes effect within 5 seconds on every gateway, at once on this one", content: { application/json: { schema: { $ref: "#/components/schemas/AIFeatures" } } } }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { description: No database (no_database) or the save failed (save_failed) }
+  /api/v1/tenants/{tenant_id}/ai/permissions:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: "Company AI action permissions (build plan P3-03, ADR 0023 s8): company admins, supervisors, services"
+      description: |
+        {tools: [{name, effect, rules: [{name, effect, approver_roles, reason}]}] (the policy file), items: [{tool, actor,
+        effect, max_amount, approver_roles, note, updated_by, updated_at}], actors: [{id, label}], effects, can_edit,
+        applies_within_seconds}. Actors: agent:<id>, ai_agent, copilot, chat_bot, role:<role>, *. Rows only make the
+        policy stricter; once a tool has rows, an actor no row names is denied. A change applies within 60 s.
+      responses:
+        "200": { description: Permissions, content: { application/json: { schema: { type: object } } } }
+        "503": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/ai/permissions/{tool}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - { name: tool, in: path, required: true, schema: { type: string } }
+    put:
+      summary: "Replace one action's rules (tenant_admin); an empty list returns it to the policy file. Audited as ai.permissions.changed."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [rules], properties: { rules: { type: array, items: { type: object, properties: { actor: { type: string }, effect: { type: string, enum: [allow, confirm, approve, deny] }, max_amount: { type: number }, approver_roles: { type: array, items: { type: string } }, note: { type: string } } } } } } } }
+      responses:
+        "200": { description: "Saved; the body is the GET answer", content: { application/json: { schema: { type: object } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/ai/permissions/report.csv:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: "The permission set as a CSV report: company rows, the default deny of managed actions, and the policy file's effect for the others"
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
   /api/v1/ai/platform/features:
     get:
       summary: The site-wide AI off switches (platform_admin)
@@ -486,6 +520,7 @@ components:
             properties:
               role: { type: string }
               by: { type: string }
+        agent_id: { type: string, description: "The AI agent on the conversation, for the company's per-agent permissions (P3-03)" }
         facts:
           type: object
           description: 'Verified facts, e.g. {"identity": {"verified": true, "otp_verified": true}}' 

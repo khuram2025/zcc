@@ -162,6 +162,26 @@ in-memory synthetic orders, bookings and cases; `INTEGRATIONS_SANDBOX=0` hides i
 capabilities so the framework is tested without any vendor account. Oracle, Dynamics and Salesforce
 implement the same interface in P3.
 
+### 8. Company permissions (P3-03)
+
+A company admin sets, per action (a tool in the gateway's policy) and actor, what the action needs:
+`allow`, `confirm`, `approve` (with approver roles) or `deny`, and an amount limit (`args.amount` above it
+is refused). Actors, most specific first: `agent:<id>` (one AI agent; the voice agent sends
+`context.agent_id`), `ai_agent` (all AI agents, `service:voice-agent`), `chat_bot` (`service:channels`),
+`copilot` (`service:conv-intel`), `role:<role>` (people), `*` (everyone). The first actor with a row decides.
+
+- Rows only make the policy file stricter: they are evaluated as extra rules after the tool's own, and a
+  rule can only raise the effect or deny. Approver roles of a company `approve` row are added to the file's.
+- A tool with no rows follows the policy file. Once a tool has rows, an actor that no row names is denied
+  (default deny). Clearing the rows hands the tool back to the policy file.
+- Stored in `ai_action_permissions` (migration 075, FORCE RLS). The gateway caches a company's rows for
+  30 s, so a change applies on every gateway within a minute (at once on the one that saved it). When the
+  rows cannot be read and none are cached, the call is denied.
+- Every change writes `ai.permissions.changed` (before and after) to `audit_log` in the same transaction
+  and publishes `zc.<tid>.ai.permissions.changed`.
+- `GET .../ai/permissions/report.csv` exports the permission set: company rows, the default deny of
+  managed actions, and the policy file's effect for the others.
+
 ## Consequences
 
 - A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the

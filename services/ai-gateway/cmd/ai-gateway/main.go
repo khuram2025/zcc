@@ -22,6 +22,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/features"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/permissions"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/providers"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/router"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/secrets"
@@ -215,7 +216,13 @@ func run(log *slog.Logger) error {
 		log.Warn("AI features turned off for the whole appliance", "features", strings.Join(off, ","))
 	}
 
-	srv := &server.Server{Grants: grants, Features: sw,
+	// Company AI action permissions (P3-03): cached 30 s, so a change applies within a minute everywhere.
+	perms := &permissions.Set{}
+	if svc != nil {
+		perms.Source = server.PermissionSource{Store: svc.Store}
+	}
+
+	srv := &server.Server{Grants: grants, Features: sw, Permissions: perms,
 		Cfg: cfg, Router: router.New(provs, missing, cfg.Providers), Meter: m, Events: pub, Log: log, Ready: ready, Settings: svc,
 		Verifier: &auth.Verifier{Keys: keys, Issuer: env("AUTH_ISSUER", "zenconnect"), Audience: env("AUTH_AUDIENCE", "ai-gateway")},
 	}

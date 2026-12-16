@@ -231,7 +231,8 @@ class VoiceSession:
                                     subject=f"call/{self.info.call_id}")
 
     def _context(self, *, confirmed: bool = False, approvals: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        ctx: dict[str, Any] = {"facts": self.facts}
+        # agent_id: the company's per-agent AI action permissions (P3-03) apply to this agent.
+        ctx: dict[str, Any] = {"facts": self.facts, "agent_id": self.agent.id}
         if confirmed:
             ctx["caller_confirmed"] = True
         if approvals:

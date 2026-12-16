@@ -52,6 +52,10 @@ npx tsx e2e/wallboard.e2e.ts
 # and the export link, axe. Stubbed API.
 npx tsx e2e/audit.e2e.ts
 
+# AI permissions tab (P3-03): shipped policy per action, add rules with a server field error, save, clear,
+# export link, supervisor read-only, axe. In-memory ai-gateway stand-in.
+npx tsx e2e/ai-permissions.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

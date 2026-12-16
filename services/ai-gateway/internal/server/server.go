@@ -22,6 +22,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/grant"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/guard"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/meter"
+	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/permissions"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/policy"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/router"
 	"github.com/khuram2025/zenconnect/services/ai-gateway/internal/settings"
@@ -56,6 +57,9 @@ type Server struct {
 	Grants *grant.Signer
 	// Features holds the AI off switches (ADR 0024; nil = every feature on).
 	Features *features.Switches
+	// Permissions holds each company's AI action permissions (P3-03; nil =
+	// the policy file alone decides).
+	Permissions *permissions.Set
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -77,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/redactions", s.authed(s.redact, accessRuntime))
 	mux.HandleFunc("GET /api/v1/tenants/{tenant_id}/ai/usage", s.authed(s.usage, accessUsage))
 	s.featureRoutes(mux)
+	s.permissionRoutes(mux)
 	s.settingsRoutes(mux)
 	return mux
 }
@@ -377,7 +382,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	// binding check is POST .../tool_authorizations right before execution).
 	for _, tc := range out.ToolCalls {
 		total, of := s.Meter.ToolUsage(tid, req.ConversationID, tc.Name)
-		d := tenant.Engine.Evaluate(tc.Name, tc.ID, tc.Arguments, req.Context, policy.Usage{TotalCalls: total, ToolCalls: of})
+		d := s.evaluate(r, tid, tenant.Engine, tc, req.Context, policy.Usage{TotalCalls: total, ToolCalls: of})
 		if d.Decision == policy.Deny {
 			s.denials.Add(1)
 		}
@@ -430,7 +435,7 @@ func (s *Server) authorizeTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total, of := s.Meter.ToolUsage(tid, req.ConversationID, req.ToolCall.Name)
-	d := tenant.Engine.Evaluate(req.ToolCall.Name, req.ToolCall.ID, req.ToolCall.Arguments, req.Context, policy.Usage{TotalCalls: total, ToolCalls: of})
+	d := s.evaluate(r, tid, tenant.Engine, req.ToolCall, req.Context, policy.Usage{TotalCalls: total, ToolCalls: of})
 	if d.Decision == policy.Allow {
 		s.Meter.RecordToolCall(tid, req.ConversationID, req.ToolCall.Name)
 	} else if d.Decision == policy.Deny {

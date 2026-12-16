@@ -6,6 +6,7 @@ import { api, errorText } from "@/lib/api";
 import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import type { Extension, Page } from "@/lib/types";
 import { svc, ServiceGate } from "@/lib/svc";
+import { AiPermissionsTab } from "@/components/AiPermissionsTab";
 import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 import { relative, dateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -80,7 +81,7 @@ function ConnectorMark({ id, name, size = 40 }: { id: string; name: string; size
   );
 }
 
-type Tab = "connected" | "catalogue" | "log";
+type Tab = "connected" | "catalogue" | "log" | "permissions";
 
 export function IntegrationsPage() {
   const tid = useTenantId();
@@ -120,6 +121,7 @@ export function IntegrationsPage() {
                 ]
               : []),
             { id: "log" as const, label: "Call logging" },
+            { id: "permissions" as const, label: "AI permissions" },
           ]}
         />
         {tab === "connected" && (
@@ -137,6 +139,7 @@ export function IntegrationsPage() {
         )}
         {tab === "catalogue" && <CatalogueTab loading={catalogue.isLoading} manifests={catalogue.data?.items ?? []} conns={conns} onConnect={(m) => setConnecting({ manifest: m })} />}
         {tab === "log" && <LogTab tid={tid} isAdmin={isAdmin} conns={conns} />}
+        {tab === "permissions" && <AiPermissionsTab tid={tid} />}
         {connecting && (
           <ConnectionDialog
             tid={tid}

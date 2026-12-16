@@ -117,7 +117,7 @@ check_ticks() {
   q "INSERT INTO sip_trunks (tenant_id, name, host, username, caller_id_number) VALUES ('$T', 'Carrier', 'sip.zz-p6m.test', 'u', '+15550100000')" >/dev/null
   q "INSERT INTO did_numbers (tenant_id, e164, target_type, target_value) VALUES ('$T', '+1555$(date +%s | tail -c 8)', 'queue', '8000')" >/dev/null
   for ext in 1001 1002; do
-    q "WITH s AS (INSERT INTO sip_subscribers (tenant_id, username, domain, ha1, ha1b) VALUES ('$T', '$ext', '$DOM', repeat('0', 32), repeat('0', 32)) RETURNING id),
+    q "WITH s AS (INSERT INTO sip_subscribers (tenant_id, username, domain, ha1, ha1b) VALUES ('$T', '$ext', 'zz-p6m-${T:0:8}.test', repeat('0', 32), repeat('0', 32)) RETURNING id),
           u AS (INSERT INTO web_users (tenant_id, email, display_name, password_hash, roles, sip_subscriber_id, last_login_at)
                 SELECT '$T', 'a$ext.$TAG@$DOM', 'Agent $ext', '\$argon2id\$dummy', ARRAY['agent'], id, now() FROM s RETURNING id, sip_subscriber_id)
      INSERT INTO acd_agents (tenant_id, sip_subscriber_id, user_id, display_name) SELECT '$T', sip_subscriber_id, id, 'Agent $ext' FROM u" >/dev/null

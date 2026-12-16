@@ -52,6 +52,8 @@ LOGINS = COMPOSE_DIR / "secrets" / "northwind-logins.txt"
 OUT = HERE / "out"
 TID = D.TENANT_ID
 LOCAL = timezone(timedelta(hours=D.UTC_OFFSET_H))
+QA_SECTIONS = [("greeting", "Greeting and verification"), ("need", "Understanding the need"), ("resolution", "Resolution"),
+               ("empathy", "Empathy and tone"), ("closing", "Closing"), ("compliance", "Compliance")]
 INSIGHT_DAYS = 60  # summaries and call insights: two months, so topics compare with a full previous month
 
 # ----------------------------------------------------------------------------------- database access
@@ -231,6 +233,9 @@ class Seed:
         # Topic trends (P2-14) and the extra month of insights use their own generators too.
         self.r_topic = Rnd(rng_seed + 214)
         self.r_old = Rnd(rng_seed + 2141)
+        # Every conversation in the insight window is scored (P2-13), with its own generator as well.
+        self.r_qa = Rnd(rng_seed + 213)
+        self.scorecard_id = str(uuid.UUID(int=Rnd(rng_seed + 2131).getrandbits(128), version=4))
         self.sql: list[str] = []
 
     # -- people, queues, skills ---------------------------------------------------------------
@@ -316,6 +321,22 @@ class Seed:
             self.sql.append(f"INSERT INTO insight_knowledge_articles (tenant_id, title, body, lang, tags) VALUES "
                             f"({q(TID)}, {q(title)}, {q(body)}, {q(lang)}, {q(tags)});")
 
+        # The QA scorecard every conversation is scored with (P2-13).
+        definition = {"name": "Northwind service standard", "description": "Every call: greeting, need, resolution, empathy, close and compliance.",
+                      "pass_pct": 80, "sections": [
+                          {"id": sid, "name": name, "weight": w, "criteria": [
+                              {"id": sid + "_ok", "label": label, "method": "ai", "type": "yes_no", "weight": 1, "question": label + "?"}]}
+                          for (sid, name), w, label in zip(QA_SECTIONS, (10, 20, 30, 15, 10, 15), (
+                              "Did the agent greet the customer and verify who they are",
+                              "Did the agent understand and confirm the customer's need",
+                              "Did the agent resolve the issue or give a clear next step",
+                              "Did the agent acknowledge the customer's situation",
+                              "Did the agent offer more help and close politely",
+                              "Did the agent follow the compliance script (no card numbers by voice, required disclosures)"))]}
+        self.sql.append(f"INSERT INTO insight_scorecards (id, tenant_id, name, active, is_default, current_version) VALUES "
+                        f"({q(self.scorecard_id)}, {q(TID)}, 'Northwind service standard', true, true, 1);")
+        self.sql.append(f"INSERT INTO insight_scorecard_versions (tenant_id, scorecard_id, version, definition, created_by) VALUES "
+                        f"({q(TID)}, {q(self.scorecard_id)}, 1, {q(json.dumps(definition))}::jsonb, 'admin@{D.MAIL_DOMAIN}');")
         # Sales reasons the admin marked as opportunities on the managed topic list (P2-14).
         self.sql.append("INSERT INTO insight_topics (tenant_id, key, kind, updated_by) VALUES "
                         + ", ".join(f"({q(TID)}, {q(k)}, 'opportunity', 'admin@{D.MAIL_DOMAIN}')"
@@ -419,6 +440,12 @@ class Seed:
                                                     "silence_ms", "overtalk_ms", "longest_silence_ms", "longest_agent_monologue_ms",
                                                     "agent_talk_ratio", "interruptions", "reason", "topics", "action_items",
                                                     "tracker_hits", "method", "model", "computed_at"])
+        C["ieval"] = Copy("insight_evaluations", ["id", "tenant_id", "conversation_id", "scorecard_id", "scorecard_version",
+                                                  "agent_extension", "agent_id", "queue_id", "status", "evaluator", "score_pct",
+                                                  "passed", "auto_fail", "needs_review", "answers", "sections", "model",
+                                                  "customer_sentiment", "evaluated_at", "created_at", "updated_at"])
+        C["ievent"] = Copy("insight_evaluation_events", ["tenant_id", "evaluation_id", "kind", "by_user", "by_role", "score_pct",
+                                                         "created_at"])
         self.C = C
         self.pending_logout: dict[str, list] = {}
         self.stats = {"calls": 0, "answered": 0, "abandoned": 0, "ai": 0, "contained": 0, "sla_in": 0, "legs": 0}
@@ -626,10 +653,12 @@ class Seed:
             human = r.random() < 0.15
             sections = [{"name": n, "score_pct": round(max(0, min(100, r.gauss(score, 7))), 1)}
                         for n in ("Greeting and verification", "Understanding the need", "Resolution", "Empathy and tone", "Closing")]
-            C["qa"].add(TID, r.uuid(), call_id, contact_id, a["id"], a["ext"], qd["id"], "northwind-standard",
-                        "Northwind service standard", "3", round(score, 1), score >= 80 and not auto_fail, auto_fail,
-                        "human" if human else "ai", "reviewed" if human else "auto",
-                        qrow["end"] + timedelta(minutes=r.randint(2, 600)), json.dumps(sections), label)
+            sample = (TID, r.uuid(), call_id, contact_id, a["id"], a["ext"], qd["id"], "northwind-standard",
+                      "Northwind service standard", "3", round(score, 1), score >= 80 and not auto_fail, auto_fail,
+                      "human" if human else "ai", "reviewed" if human else "auto",
+                      qrow["end"] + timedelta(minutes=r.randint(2, 600)), json.dumps(sections), label)
+            if qrow["end"] < insight_from:  # inside the insight window every call is scored (below)
+                C["qa"].add(*sample)
         if qrow["end"] < insight_from:
             return
         if qrow["end"] < self.now - timedelta(days=30):
@@ -649,6 +678,47 @@ class Seed:
         C["iins"].add(TID, cid, int(speech * (1 - agent_ratio)), int(speech * agent_ratio), silence, int(talk_ms * r.uniform(0.01, 0.04)),
                       int(r.uniform(3, 18) * 1000), int(r.uniform(15, 70) * 1000), round(agent_ratio, 3), r.randint(0, 6),
                       topic, [topic.lower()], "[]", "[]", "model", "demo-model", qrow["end"] + timedelta(seconds=45))
+        self._score(cid, call_id, contact_id, a, qd, lang, sent, label, qrow)
+
+    def _score(self, cid, call_id, contact_id, a, qd, lang, sent, label, qrow):
+        """Every conversation scored by the AI within minutes of the call (P2-13): one evaluation in conv-intel
+        (insight_evaluations) and the same in reporting (rpt_qa_evaluations), as conv-intel would publish it.
+        About 3% were reviewed by a team lead, mostly agreeing with the AI score."""
+        rq, C = self.r_qa, self.C
+        score = max(35.0, min(100.0, rq.gauss(a["qa"] + (4 if label == "positive" else -5 if label == "negative" else 0), 6)))
+        auto_fail = rq.random() < 0.01
+        if auto_fail:
+            score = min(score, 45.0)
+        compliance = 0.0 if auto_fail else (50.0 if rq.random() < 0.025 else 100.0)
+        secs = []
+        for sid, name in QA_SECTIONS:
+            if sid == "compliance":
+                v = compliance
+            elif sid == "empathy":
+                v = rq.gauss(score + (-6 if label == "negative" else 2 if label == "positive" else 0), 8)
+            else:
+                v = rq.gauss(score, 7)
+            secs.append({"id": sid, "name": name, "score_pct": round(max(0.0, min(100.0, v)), 1)})
+        needs_review = auto_fail or compliance < 100 or rq.random() < 0.01
+        reviewed = rq.random() < 0.03
+        ai_score = round(score, 1)
+        final = ai_score
+        if reviewed:
+            final = round(max(0.0, min(100.0, ai_score + (rq.gauss(0, 5) if rq.random() < 0.88 else rq.choice([-1, 1]) * rq.uniform(11, 25)))), 1)
+        passed = final >= 80 and not auto_fail
+        at = qrow["end"] + timedelta(seconds=rq.randint(25, 240))
+        eid = rq.uuid()
+        sj = json.dumps(secs)
+        C["ieval"].add(eid, TID, cid, self.scorecard_id, 1, a["ext"], a["id"], qd["id"], "reviewed" if reviewed else "auto",
+                       "human" if reviewed else "ai", final, passed, auto_fail, needs_review and not reviewed, "[]", sj,
+                       "demo-model", round(sent, 2), at, at, at)
+        C["qa"].add(TID, eid, call_id, contact_id, a["id"], a["ext"], qd["id"], self.scorecard_id, "Northwind service standard", "1",
+                    final, passed, auto_fail, "human" if reviewed else "ai", "reviewed" if reviewed else "auto", at,
+                    json.dumps([{"name": x["name"], "score_pct": x["score_pct"]} for x in secs]), label)
+        C["ievent"].add(TID, eid, "scored", "service:conv-intel", "ai", ai_score, at)
+        if reviewed:
+            lead = at + timedelta(hours=rq.uniform(2, 30))
+            C["ievent"].add(TID, eid, "reviewed", "admin@" + D.MAIL_DOMAIN, "supervisor", final, lead)
 
     def _trend(self, intent, queue_key, end) -> str:
         """The contact reason the insights record, with three stories for Call intelligence (P2-14): delivery
@@ -935,7 +1005,7 @@ def connect_orders():
 def status(env):
     tables = ["web_users", "acd_agents", "acd_queues", "chn_customers", "chn_conversations", "chn_messages", "cdrs", "rpt_calls",
               "rpt_queue_legs", "rpt_offers", "rpt_agent_states", "rpt_ai_sessions", "rpt_qa_evaluations",
-              "insight_conversations", "insight_knowledge_articles"]
+              "insight_conversations", "insight_evaluations", "insight_knowledge_articles"]
     sql = " UNION ALL ".join(f"SELECT '{t}', count(*) FROM {t} WHERE tenant_id = '{TID}'" for t in tables)
     out = psql(env, f"SELECT name, demo FROM tenants WHERE id = '{TID}';")
     if not out:

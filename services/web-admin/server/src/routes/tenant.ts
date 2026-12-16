@@ -70,21 +70,4 @@ export async function tenantRoutes(api: FastifyInstance, ctx: Ctx) {
     const items = r.rows.slice(0, limit);
     return { items, next_cursor: r.rows.length > limit ? encodeCursor(items[items.length - 1].id) : null };
   });
-
-  api.get<P & Q>("/tenants/:tid/audit", async (req) => {
-    const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
-    const limit = limitOf(req.query.limit);
-    const cursor = decodeCursor(req.query.cursor);
-    const r = await ctx.db.tenant(tid, (c) =>
-      c.query(
-        `SELECT a.id::text, a.action, a.target, a.detail, a.at, a.actor_user_id, u.display_name AS actor_name
-           FROM audit_log a LEFT JOIN web_users u ON u.id = a.actor_user_id
-          WHERE ($1::bigint IS NULL OR a.id < $1) ORDER BY a.id DESC LIMIT $2`,
-        [cursor, limit + 1],
-      ),
-    );
-    const items = r.rows.slice(0, limit);
-    return { items, next_cursor: r.rows.length > limit ? encodeCursor(items[items.length - 1].id) : null };
-  });
 }

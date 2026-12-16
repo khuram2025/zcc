@@ -251,7 +251,19 @@ paths:
     get: { summary: "Proxy to <service>/api/v1/<path> with a token minted for the signed-in user (also POST, PUT, PATCH, DELETE). Tenant paths need membership.", responses: { "403": { description: Tenant-less path not allowed }, "503": { description: "service_not_installed or service_unavailable" } } }
   /tenants/{tid}/audit:
     parameters: [{ $ref: "#/components/parameters/tid" }, { $ref: "#/components/parameters/limit" }, { $ref: "#/components/parameters/cursor" }]
-    get: { summary: Audit log (tenant admin), responses: { "200": { description: OK } } }
+    get:
+      summary: "Audit log, newest first (tenant admins; P3-05, ADR 0027). Query q (person, action, target or detail text), category=ai|sign_in|users|phone|calls|audit, actor (user id or system), from, to (date or ISO time; a bare to date includes that day), cursor, limit (max 200), format=csv (up to 50,000 rows with chain_position and row_hash, audited as audit.export). -> {items:[{id, action, target, detail, at, actor_user_id, actor_name, seal_seq, row_hash}], next_cursor}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/audit/integrity:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Tamper-evidence status (tenant admins): {last_check, last_nightly, head:{seq, hash, sealed_at}|null, unsealed}. A check is {id, at, kind: nightly|on_demand, ok, checked, unsealed, first_bad_id, problem, head_seq, head_hash, runs_checked, runs_missing, missing_run_ids}."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/audit/integrity/check:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    post:
+      summary: "Check now (tenant admins, 10 a minute per company): seals waiting entries, walks the company's chain and the AI action runs of the last 8 days, stores and returns the check, writes audit.check.passed|failed and publishes zc.<tid>.audit.check.passed|failed."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "429": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/live/snapshot:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Live calls, agents, queues and AI alerts", responses: { "200": { description: OK } } }

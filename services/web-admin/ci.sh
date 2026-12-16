@@ -48,6 +48,10 @@ npx tsx e2e/ai-agents.e2e.ts
 # Live wallboard (P1-04, P1-10): tiles, hourly chart, definitions, target banner and flags with live clear, axe.
 npx tsx e2e/wallboard.e2e.ts
 
+# Audit log (P3-05): chain card, Check now (pass and fail), AI action rows, search/category/date filters
+# and the export link, axe. Stubbed API.
+npx tsx e2e/audit.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

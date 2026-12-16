@@ -8,6 +8,7 @@ import { buildApp } from "./app.js";
 import { hashPassword } from "./auth/password.js";
 import { CallPolicyForwarder } from "./live/call-policy.js";
 import { syncPublishedAgents } from "./routes/ai-agent-registry.js";
+import { AuditKeeper } from "./routes/audit.js";
 
 const cfg = loadConfig();
 const db = new Db(cfg.db);
@@ -51,7 +52,15 @@ if (cfg.bootstrapAdmin) {
 const callPolicy = new CallPolicyForwarder(cfg.db, db, bus, { warn: (o, m) => app.log.warn(o, m) });
 await callPolicy.start();
 
+// P3-05: seal audit rows every minute, check every chain once a night (ADR 0027).
+const checkHour = Number(process.env.AUDIT_CHECK_HOUR ?? "2");
+const auditKeeper = new AuditKeeper(db, bus, { info: (m) => app.log.info(m), warn: (o, m) => app.log.warn(o, m) }, {
+  checkHour: Number.isInteger(checkHour) && checkHour >= 0 && checkHour < 24 ? checkHour : 2,
+});
+auditKeeper.start();
+
 const shutdown = async () => {
+  auditKeeper.stop();
   live.stop();
   await callPolicy.stop();
   await app.close();

@@ -14,6 +14,7 @@ import { Problem, fromPg } from "./lib/problem.js";
 import { authRoutes, SESSION_COOKIE } from "./routes/auth.js";
 import { platformRoutes } from "./routes/platform.js";
 import { tenantRoutes } from "./routes/tenant.js";
+import { auditRoutes } from "./routes/audit.js";
 import { extensionRoutes } from "./routes/extensions.js";
 import { extensionSettingsRoutes } from "./routes/extension-settings.js";
 import { bulkUserRoutes } from "./routes/users-bulk.js";
@@ -160,6 +161,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
     await siteRoutes(api, ctx);
     await platformRoutes(api, ctx);
     await tenantRoutes(api, ctx);
+    await auditRoutes(api, ctx);
     await extensionRoutes(api, ctx);
     await extensionSettingsRoutes(api, ctx);
     await trunkRoutes(api, ctx);

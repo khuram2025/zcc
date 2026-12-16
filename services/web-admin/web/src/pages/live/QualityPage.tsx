@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ClipboardCheck, Gauge, ListChecks, MessageSquareWarning, Search, Sparkles, TrendingDown, TrendingUp, Users } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, Gauge, GraduationCap, ListChecks, MessageSquareWarning, Search, Sparkles, TrendingDown, TrendingUp, Users } from "lucide-react";
 import { errorText } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { dateTime, duration } from "@/lib/format";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/quality";
 import { Tabs } from "@/components/admin";
 import { CallDetail } from "@/components/CallDetail";
+import { Coaching } from "@/components/Coaching";
 import { RecordingPlayer, type PlayerHandle } from "@/components/RecordingPlayer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { EmptyState, PageHeader, Skeleton, Stat, Table, Td, Th } from "@/components/ui/misc";
 
-type Tab = "lab" | "scores" | "reviews" | "search" | "insights";
+type Tab = "lab" | "scores" | "reviews" | "search" | "insights" | "coaching";
 const PERIODS = [["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]] as const;
 const ci = (tid: string, path: string) => `tenants/${tid}/${path}`;
 const since = (days: string) => new Date(Date.now() - Number(days) * 86_400_000).toISOString();
@@ -40,7 +41,7 @@ export function QualityPage() {
   const admin = roles.has("tenant_admin");
   const privileged = admin || roles.has("supervisor");
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get("evaluation") ? "reviews" : privileged && params.get("lab")==="1" ? "lab" : "scores");
+  const [tab, setTab] = useState<Tab>(params.get("evaluation") ? "reviews" : params.get("tab") === "coaching" ? "coaching" : privileged && params.get("lab")==="1" ? "lab" : "scores");
   const [days, setDays] = useState("30");
   const openEval = params.get("evaluation");
 
@@ -48,6 +49,7 @@ export function QualityPage() {
     { id: "scores", label: <><Gauge className="h-3.5 w-3.5" />{privileged ? "Agent scorecards" : "My scores"}</> },
     { id: "reviews", label: <><ClipboardCheck className="h-3.5 w-3.5" />{privileged ? "Review queue" : "My evaluations"}</> },
     { id: "search", label: <><Search className="h-3.5 w-3.5" />Search calls</> },
+    { id: "coaching", label: <><GraduationCap className="h-3.5 w-3.5" />{privileged ? "Coaching" : "My coaching"}</> },
   ];
   if (privileged) tabs.push({ id: "insights", label: <><Sparkles className="h-3.5 w-3.5" />Why customers call</> });
   if (privileged) tabs.push({id:"lab",label:"DS training"});
@@ -69,6 +71,7 @@ export function QualityPage() {
         {tab === "reviews" && <Reviews tid={tid} privileged={privileged} onOpen={(id) => setParams({ evaluation: id })} />}
         {tab === "search" && <TranscriptSearch tid={tid} privileged={privileged} admin={admin} />}
         {tab === "insights" && privileged && <Insights tid={tid} days={days} />}
+        {tab === "coaching" && <Coaching tid={tid} coach={privileged} />}
         {tab === "lab" && privileged && <DsLab tid={tid} />}
         {openEval && <EvaluationDialog tid={tid} id={openEval} privileged={privileged} onClose={() => setParams({})} />}
       </ServiceGate>

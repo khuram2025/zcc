@@ -412,6 +412,28 @@ paths:
     delete:
       summary: "Removes a favourite."
       responses: { "204": { description: Removed } }
+  /api-scopes:
+    get:
+      summary: "Scopes an API key may have (P3-13, ADR 0028): {items:[{scope, description}]}. The public API itself is described in openapi-public.json and served at /api/public/docs."
+      responses: { "200": { description: OK } }
+  /tenants/{tid}/api-keys:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "API keys (tenant_admin, developer): {items:[{id, name, key_hint, scopes, rate_per_minute, expires_at, revoked_at, last_used_at, created_at, created_by, status active|revoked|expired}]}. Never the key or its hash."
+      responses: { "200": { description: OK } }
+    post:
+      summary: "Creates a key {name, scopes[], rate_per_minute? (1-6000, default 120), expires_in_days? (1-730)}. The answer carries `key` (zck_<prefix>_<secret>) once; only its SHA-256 is kept. Audited api_key.created."
+      responses: { "201": { description: Created }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/api-keys/{id}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      summary: "Renames a key or changes its limit {name?, rate_per_minute?}. 409 revoked."
+      responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/api-keys/{id}/revoke:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: "Revokes a key: refused at once by this server and within 30 seconds by any other. Revoking again answers the same. Audited api_key.revoked."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/agent/sip:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:

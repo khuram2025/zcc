@@ -38,6 +38,9 @@ import { callRuleRoutes } from "./routes/call-rules.js";
 import type { LiveHub } from "./live/hub.js";
 import { Site } from "./lib/site.js";
 import { siteRoutes } from "./routes/site.js";
+import { apiKeyRoutes } from "./routes/api-keys.js";
+import { publicApiRoutes } from "./public/api.js";
+import { ApiKeyAuth } from "./public/keys.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -63,8 +66,9 @@ export interface Ctx {
   site: Site;
 }
 
-export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Promise<FastifyInstance> {
+export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys?: ApiKeyAuth }): Promise<FastifyInstance> {
   const ctx: Ctx = { ...input, site: input.site ?? new Site(input.cfg, input.db) };
+  const apiKeys = input.apiKeys ?? new ApiKeyAuth(ctx.db);
   const app = Fastify({
     logger: ctx.cfg.production ? { level: "info" } : { level: process.env.LOG_LEVEL ?? "info" },
     // Only trust X-Forwarded-For behind a known reverse proxy, or login rate limits can be bypassed.
@@ -105,6 +109,8 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
   // this API never allows), so bearer calls do not need the CSRF header.
   app.addHook("onRequest", async (req) => {
     if (!req.url.startsWith("/api/")) return;
+    // The public API (/api/public, ADR 0028) authenticates with API keys only, in its own plugin.
+    if (req.url.startsWith("/api/public/")) return;
     const bearer = bearerToken(req.headers.authorization);
     // LiveKit's webhook signs its own body (routes/meetings.ts) and carries no session.
     if (req.url === "/api/v1/meetings/livekit/webhook") return;
@@ -182,7 +188,10 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
     await featureCodeRoutes(api, ctx);
     await conferenceRoomRoutes(api, ctx);
     await voicemailPolicyRoutes(api, ctx);
+    await apiKeyRoutes(api, { ...ctx, apiKeys });
   }, { prefix: "/api/v1" });
+
+  await app.register(async (pub) => publicApiRoutes(pub, { ...ctx, apiKeys }), { prefix: "/api/public" });
 
   // Built single-page app, with history-API fallback.
   // dist/server -> dist/web when built; server/src -> dist/web when run with tsx.

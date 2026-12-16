@@ -1,3 +1,4 @@
+import { CALLBACK_SUBJECTS } from "./public/api.js";
 import { loadConfig } from "./config.js";
 import { Db } from "./lib/db.js";
 import { MemorySessions, ValkeySessions } from "./auth/sessions.js";
@@ -32,6 +33,8 @@ else if (cfg.liveSimulator) app.log.warn("LIVE_SIMULATOR=1: wallboard and agent 
 if (cfg.nats) {
   // Owned by pbx-provisioner; created here only if missing. Never pbx.cmd.* (ADR 0003 §2, ADR 0004 §1).
   await bus.ensureStream("pbx", ["zc.*.pbx.extension.*", "zc.*.pbx.trunk.*", "zc.*.pbx.did.*", "zc.*.pbx.dialing.*", "zc.*.pbx.routing.*", "zc.*.pbx.group.*"]).catch((e) => app.log.warn({ err: e }, "could not ensure JetStream stream ZC_PBX"));
+  // Callback requests from the public API (ADR 0028); integrations turns them into webhooks.
+  await bus.ensureStream("callback", CALLBACK_SUBJECTS).catch((e) => app.log.warn({ err: e }, "could not ensure JetStream stream ZC_CALLBACK"));
 }
 
 if (cfg.nats) {

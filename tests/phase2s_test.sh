@@ -12,9 +12,13 @@
 #             same number of conversations
 #   access    an agent gets 403; a supervisor of acme gets 403/404 for Northwind; an empty question 422
 #   audit     every question left an ask.question audit row (kind, status, question)
+#   campaign  (P4-15) a "why" answer about a rising topic suggests a follow-up campaign; the topic's audience
+#             (insights/topics/{key}/audience for the answer's period, what the campaign launch loads) has
+#             exactly the answer's customer count, each with a phone number, once each, and a sampled
+#             customer really had a conversation about the topic in that period
 #   target    (not in the default run) at least 85% of the 100 answered correctly: the plan's bar, which the
 #             built-in rules alone do not reach; the rest needs the model planner (a real AI provider)
-#   tests/phase2s_test.sh               eval sources open access audit
+#   tests/phase2s_test.sh               eval sources open access audit campaign
 #   tests/phase2s_test.sh target        the 85% bar
 # Run as the stack's owner (docker access). Signs in as the platform admin from secrets/web-admin-logins.txt
 # (read by this script only). The access check makes two temporary acme users with random passwords and
@@ -30,7 +34,7 @@ LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 QUESTIONS=${P2S_QUESTIONS:-$ROOT/tests/ask/questions.json}
 
-ALL=(eval sources open access audit)
+ALL=(eval sources open access audit campaign)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -270,9 +274,35 @@ check_audit() {
     fail audit "$n ask.question rows for $want questions"
 }
 
+check_campaign() {
+  local c key from to n items phones sample hits
+  c=$(http admin POST "/tenants/$TN/ask" '{"question":"Why are customers calling about delivery delays?","time_zone":"Asia/Riyadh"}')
+  cp "$WORK/out" "$WORK/why.json"
+  if [ "$c" != 200 ] || [ "$(jq -r '.next_step.kind // ""' "$WORK/why.json")" != campaign ]; then
+    fail campaign "no campaign next step ($c: $(jq -c '{status, mode, next_step}' "$WORK/why.json" 2>/dev/null))"; return
+  fi
+  key=$(jq -r .next_step.audience.topic "$WORK/why.json"); n=$(jq -r .next_step.audience.customers "$WORK/why.json")
+  from=$(jq -r .next_step.audience.from "$WORK/why.json"); to=$(jq -r .next_step.audience.to "$WORK/why.json")
+  info "answer: $(jq -r .next_step.title "$WORK/why.json")"
+  c=$(http admin GET "/svc/conv-intel/tenants/$TN/insights/topics/$(jq -rn --arg v "$key" '$v|@uri')/audience?from=$(jq -rn --arg v "$from" '$v|@uri')&to=$(jq -rn --arg v "$to" '$v|@uri')&limit=50000")
+  items=$(jq -r '.items | length' "$WORK/out" 2>/dev/null)
+  phones=$(jq -r '[.items[].phone | select(test("^\\+?[0-9]{6,15}$"))] | unique | length' "$WORK/out" 2>/dev/null)
+  sample=$(jq -r '.items[0].customer_id // ""' "$WORK/out" 2>/dev/null)
+  hits=0
+  [ -n "$sample" ] && hits=$(q "SELECT count(*) FROM rpt_conversations r JOIN insight_conversations c ON c.tenant_id = r.tenant_id AND c.call_id = r.call_id
+      JOIN insight_call_insights i ON i.conversation_id = c.id JOIN chn_customers cu ON cu.id = r.customer_id
+     WHERE r.tenant_id = '$TN' AND coalesce(cu.merged_into, cu.id) = '$sample'
+       AND c.started_at >= '$from' AND c.started_at < '$to'
+       AND EXISTS (SELECT 1 FROM unnest(i.topics) x WHERE lower(x) LIKE '%deliver%')")
+  info "audience ($c): $(jq -r .customers "$WORK/out" 2>/dev/null) customers, $items listed, $phones distinct phone numbers; sample customer has ${hits:-0} such conversations"
+  if [ "$c" = 200 ] && [ "${n:-0}" -gt 0 ] && [ "$(jq -r .customers "$WORK/out")" = "$n" ] && [ "$items" = "$n" ] && [ "$phones" = "$n" ] && [ "${hits:-0}" -gt 0 ]; then
+    pass campaign "the follow-up campaign's audience is the answer's $n customers, each with a phone number"
+  else fail campaign "audience does not match the answer ($n)"; fi
+}
+
 for c in "${CHECKS[@]}"; do
   case $c in
-    eval) check_eval ;; target) check_target ;; sources) check_sources ;; open) check_open ;; access) check_access ;; audit) check_audit ;;
+    eval) check_eval ;; target) check_target ;; sources) check_sources ;; open) check_open ;; access) check_access ;; audit) check_audit ;; campaign) check_campaign ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

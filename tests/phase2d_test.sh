@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ZenConnect Phase 2d: company permissions for AI actions (build plan P3-03, ADR 0023 section 8, migration 075).
-# The real AI gateway with the shipped policy (refunds over 100 need a supervisor) and company rules on top:
+# The real AI gateway with the shipped policy (verified caller; refunds over 100 need a supervisor) and company
+# rules on top (calls carry the facts of an identified, OTP-verified caller, as the IVR sets them):
 #   read      a supervisor reads the actions, their policy and the company rules (read-only: can_edit false)
 #   validate  bad rules are refused with field errors; a supervisor cannot save; an unknown action is 404
 #   save      a company admin saves rules for issue_refund: AI agents allowed up to 200, the copilot needs a
@@ -58,7 +59,7 @@ N=0
 authz() {  # subject agent_id amount -> policy decision json
   N=$((N + 1))
   curl -s -X POST -H "Authorization: Bearer $(tok agent "$1")" -H 'Content-Type: application/json' \
-    --data-binary "{\"conversation_id\":\"p2d-$$-$N\",\"tool_call\":{\"id\":\"p2d-$N\",\"name\":\"issue_refund\",\"arguments\":{\"amount\":$3}},\"context\":{\"caller_confirmed\":true,\"agent_id\":\"$2\"}}" \
+    --data-binary "{\"conversation_id\":\"p2d-$$-$N\",\"tool_call\":{\"id\":\"p2d-$N\",\"name\":\"issue_refund\",\"arguments\":{\"amount\":$3}},\"context\":{\"caller_confirmed\":true,\"agent_id\":\"$2\",\"facts\":{\"identity\":{\"verified\":true,\"otp_verified\":true}}}}" \
     "$GW/ai/tool_authorizations" | jq -c '.policy | {decision, reasons}'
 }
 dec() { jq -r .decision <<<"$1"; }
@@ -68,7 +69,7 @@ info "tenant acme=$TA"
 check_read() {
   local r; r=$(api GET "$BASE" "$SUP")
   info "GET: $(st "$r") $(bd "$r" | jq -c '{tools: [.tools[].name], items: (.items | length), can_edit, applies_within_seconds}')"
-  if [ "$(st "$r")" = 200 ] && bd "$r" | jq -e '(.tools | any(.name == "issue_refund" and .effect == "approve")) and .can_edit == false and .applies_within_seconds == 60' >/dev/null; then
+  if [ "$(st "$r")" = 200 ] && bd "$r" | jq -e '(.tools | any(.name == "issue_refund" and (.rules | any(.effect == "approve")))) and .can_edit == false and .applies_within_seconds == 60' >/dev/null; then
     pass read "supervisor reads every action with its shipped policy, read-only"
   else fail read "$r"; fi
 }

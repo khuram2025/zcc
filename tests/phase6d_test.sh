@@ -40,7 +40,7 @@ info "${#SECRET[@]} secrets in .env to look for: ${!SECRET[*]}"
 # Every service's log of the last $HOURS hours, prefixed with the service name.
 "${DC[@]}" logs --no-color --since "${HOURS}h" > "$WORK/all.log" 2>/dev/null </dev/null
 chmod 600 "$WORK/all.log"
-info "logs of the last ${HOURS} h: $(wc -l < "$WORK/all.log") lines, $(du -h "$WORK/all.log" | cut -f1)"
+info "logs of the last ${HOURS} h (or since each container was last created): $(wc -l < "$WORK/all.log") lines, $(du -h "$WORK/all.log" | cut -f1)"
 svc_of() { sed -E 's/^([a-z0-9-]+)-[0-9]+ +\|.*/\1/' | sort | uniq -c | sort -rn | awk '{printf "%s%s %s", (NR>1?", ":""), $2, $1}'; }
 
 check_values() {

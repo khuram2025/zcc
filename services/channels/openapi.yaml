@@ -256,7 +256,7 @@ paths:
   /api/v1/tenants/{tenant_id}/customers/{id}/merge:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
     post:
-      summary: Merge another customer into this one (supervisor)
+      summary: Merge another customer into this one (supervisor); recorded so it can be undone, with an audit row
       requestBody:
         required: true
         content:
@@ -269,6 +269,68 @@ paths:
       responses:
         "200": { description: Merged customer, content: { application/json: { schema: { $ref: "#/components/schemas/Customer" } } } }
         "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/customers/{id}/unmerge:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: Undo a merge into this customer (supervisor; P1-02, migration 079)
+      description: >-
+        What the merge moved and is still on this customer (identities, conversations, survey answers) goes back
+        to the merged customer, which is a customer of its own again. Writes an audit_log row (customer.unmerged).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merge_id]
+              properties:
+                merge_id: { type: string, format: uuid, description: "From GET .../merges" }
+      responses:
+        "200":
+          description: Both customers and the merge record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: "#/components/schemas/Customer" }
+                  restored: { $ref: "#/components/schemas/Customer" }
+                  merge: { $ref: "#/components/schemas/Merge" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/customers/{id}/merges:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    get:
+      summary: Merges into this customer, newest first, undone ones included (supervisor)
+      responses:
+        "200":
+          description: Merges
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Merge" } }
+  /api/v1/tenants/{tenant_id}/customers/{id}/card:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    get:
+      summary: Customer 360 card (P1-08); a merged-away id gives the customer it was merged into
+      parameters:
+        - { name: timeline, in: query, description: "Timeline entries, 0-50 (default 8)", schema: { type: integer, minimum: 0, maximum: 50 } }
+      responses:
+        "200": { description: Card (Server-Timing header card;dur=ms), content: { application/json: { schema: { $ref: "#/components/schemas/Card" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/customers/card:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Customer 360 card by phone number (any spelling, e.g. 00971..., +971 ...) or e-mail address
+      parameters:
+        - { name: phone, in: query, schema: { type: string } }
+        - { name: email, in: query, schema: { type: string } }
+        - { name: timeline, in: query, schema: { type: integer, minimum: 0, maximum: 50 } }
+      responses:
+        "200": { description: Card, content: { application/json: { schema: { $ref: "#/components/schemas/Card" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
   /api/v1/tenants/{tenant_id}/customers/{id}/timeline:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
     get:
@@ -696,6 +758,55 @@ components:
         merged_into: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Merge:
+      type: object
+      description: One merge of a customer into another (079), with what moved
+      properties:
+        id: { type: string, format: uuid }
+        survivor_id: { type: string, format: uuid }
+        merged_id: { type: string, format: uuid }
+        merged_name: { type: string }
+        identities: { type: array, items: { $ref: "#/components/schemas/Identity" } }
+        conversations: { type: integer }
+        surveys: { type: integer }
+        merged_by: { type: string }
+        merged_at: { type: string, format: date-time }
+        unmerged_by: { type: string }
+        unmerged_at: { type: [string, "null"], format: date-time }
+    Card:
+      type: object
+      description: The ZenConnect part of the Customer 360 card; the console adds CRM and ERP fields from integrations
+      properties:
+        customer: { $ref: "#/components/schemas/Customer" }
+        last_contact: { description: "Newest timeline entry, or null", type: [object, "null"] }
+        open_conversations:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              channel: { type: string }
+              status: { type: string }
+              subject: { type: string }
+              queue_name: { type: string }
+              created_at: { type: string, format: date-time }
+              last_message_at: { type: [string, "null"], format: date-time }
+        satisfaction:
+          type: object
+          properties:
+            answers: { type: integer }
+            average: { type: [number, "null"] }
+            last_score: { type: [integer, "null"] }
+            last_at: { type: [string, "null"], format: date-time }
+            last_channel: { type: string }
+            opted_out_at: { type: [string, "null"], format: date-time }
+        counts_90d:
+          type: object
+          properties:
+            conversations: { type: integer }
+            calls: { type: integer }
+        timeline: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
+        merges: { type: integer, description: "Merges into this customer that still stand" }
     Template:
       type: object
       description: An approved WhatsApp template
@@ -790,6 +901,7 @@ components:
         number: { type: string }
         duration_sec: { type: integer }
         answered: { type: boolean }
+        ai_agent: { type: string, description: "The AI agent that took part in the call (from reporting AI sessions)" }
     AccountInput:
       type: object
       properties:

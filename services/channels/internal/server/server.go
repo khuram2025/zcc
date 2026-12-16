@@ -72,6 +72,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/customers/{id}", s.authed(s.getCustomer, agents))
 	mux.HandleFunc("PATCH "+t+"/customers/{id}", s.authed(s.patchCustomer, agents))
 	mux.HandleFunc("POST "+t+"/customers/{id}/merge", s.authed(s.mergeCustomer, supervisors))
+	mux.HandleFunc("POST "+t+"/customers/{id}/unmerge", s.authed(s.unmergeCustomer, supervisors))
+	mux.HandleFunc("GET "+t+"/customers/{id}/merges", s.authed(s.customerMerges, supervisors))
+	mux.HandleFunc("GET "+t+"/customers/{id}/card", s.authed(s.customerCard, agents))
+	mux.HandleFunc("GET "+t+"/customers/card", s.authed(s.customerCardLookup, agents))
 	mux.HandleFunc("GET "+t+"/customers/{id}/timeline", s.authed(s.timeline, agents))
 
 	mux.HandleFunc("GET "+t+"/surveys", s.authed(s.listSurveys, supervisors))
@@ -683,11 +687,13 @@ func (s *Server) mergeCustomer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var c model.Customer
+	var mergeID string
+	act := actor(claimsOf(r))
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
-		if err := tx.MergeCustomers(r.Context(), r.PathValue("id"), b.CustomerID); err != nil {
+		var err error
+		if mergeID, err = tx.MergeCustomers(r.Context(), r.PathValue("id"), b.CustomerID, act.UserID); err != nil {
 			return err
 		}
-		var err error
 		c, err = tx.Customer(r.Context(), r.PathValue("id"))
 		return err
 	})
@@ -695,7 +701,142 @@ func (s *Server) mergeCustomer(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 200, c)
+	writeJSON(w, 200, struct {
+		model.Customer
+		MergeID string `json:"merge_id"`
+	}{c, mergeID})
+}
+
+// unmergeCustomer undoes one merge into this customer (079): what moved goes back, with an audit row.
+func (s *Server) unmergeCustomer(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		MergeID string `json:"merge_id"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	if !uuidRe.MatchString(b.MergeID) {
+		problem(w, 422, "validation_failed", "Validation failed", "", fieldErr{"merge_id", "the merge to undo (GET .../merges)"})
+		return
+	}
+	var out struct {
+		Customer model.Customer `json:"customer"`
+		Restored model.Customer `json:"restored"`
+		Merge    store.Merge    `json:"merge"`
+	}
+	act := actor(claimsOf(r))
+	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
+		var err error
+		if out.Merge, err = tx.UnmergeCustomer(r.Context(), r.PathValue("id"), b.MergeID, act.UserID); err != nil {
+			return err
+		}
+		if out.Customer, err = tx.Customer(r.Context(), r.PathValue("id")); err != nil {
+			return err
+		}
+		out.Restored, err = tx.Customer(r.Context(), out.Merge.MergedID)
+		return err
+	})
+	if errors.Is(err, store.ErrConflict) {
+		problem(w, 409, "cannot_unmerge", "This merge cannot be undone",
+			"It was undone already, or this customer has been merged into another since.")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) customerMerges(w http.ResponseWriter, r *http.Request) {
+	var items []store.Merge
+	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
+		if _, err := tx.Customer(r.Context(), r.PathValue("id")); err != nil {
+			return err
+		}
+		var err error
+		items, err = tx.Merges(r.Context(), r.PathValue("id"))
+		return err
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+// customerCard is the Customer 360 card (P1-08) for a customer id.
+func (s *Server) customerCard(w http.ResponseWriter, r *http.Request) {
+	if !uuidRe.MatchString(r.PathValue("id")) {
+		problem(w, 400, "invalid_parameter", "id must be a UUID", "")
+		return
+	}
+	s.writeCard(w, r, func(tx *store.Tx) (string, error) { return r.PathValue("id"), nil })
+}
+
+// customerCardLookup finds the card by a phone number or e-mail address (the console asks with the caller's
+// number while the call rings). 404 when nobody has that identity yet.
+func (s *Server) customerCardLookup(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	phone, email := strings.TrimSpace(q.Get("phone")), strings.ToLower(strings.TrimSpace(q.Get("email")))
+	var forms []model.Identity
+	switch {
+	case phone != "":
+		d := strings.Map(func(c rune) rune {
+			if c >= '0' && c <= '9' {
+				return c
+			}
+			return -1
+		}, phone)
+		d = strings.TrimPrefix(d, "00")
+		if len(d) < 6 || len(d) > 16 {
+			problem(w, 400, "invalid_parameter", "phone must be a phone number", "")
+			return
+		}
+		forms = []model.Identity{{Kind: "phone", Value: "+" + d}, {Kind: "phone", Value: d}}
+	case email != "" && strings.Contains(email, "@") && len(email) <= 254:
+		forms = []model.Identity{{Kind: "email", Value: email}}
+	default:
+		problem(w, 400, "invalid_parameter", "give phone or email", "")
+		return
+	}
+	s.writeCard(w, r, func(tx *store.Tx) (string, error) {
+		for _, f := range forms {
+			id, err := tx.CustomerByIdentity(r.Context(), f)
+			if err == nil || !errors.Is(err, store.ErrNotFound) {
+				return id, err
+			}
+		}
+		return "", store.ErrNotFound
+	})
+}
+
+func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, find func(tx *store.Tx) (string, error)) {
+	n := 8
+	if v := r.URL.Query().Get("timeline"); v != "" {
+		k, err := strconv.Atoi(v)
+		if err != nil || k < 0 || k > 50 {
+			problem(w, 400, "invalid_parameter", "timeline is 0-50", "")
+			return
+		}
+		n = k
+	}
+	start := time.Now()
+	var card store.Card
+	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
+		id, err := find(tx)
+		if err != nil {
+			return err
+		}
+		card, err = tx.CustomerCard(r.Context(), id, n)
+		return err
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Server-Timing", fmt.Sprintf("card;dur=%d", time.Since(start).Milliseconds()))
+	writeJSON(w, 200, card)
 }
 
 func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {

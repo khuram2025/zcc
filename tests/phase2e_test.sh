@@ -78,6 +78,7 @@ check_dryrun() {
   local r1 r2 b ran audit exec bad=()
   r1=$(api POST "$VA/$CID/say" "$SUP" '{"text":"create_ticket printer broken"}')
   info "asks: $(bd "$r1" | jq -c '[.transcript[] | select(.role=="agent") | .text]')"
+  bd "$r1" | jq -e '.transcript | any(.role == "agent" and (.text | test("open a ticket about printer")))' >/dev/null || bad+=("the confirmation question is not in the transcript")
   r2=$(api POST "$VA/$CID/say" "$SUP" '{"text":"yes"}'); b=$(bd "$r2")
   ran=$( (bd "$r1"; echo "$b") | jq -sc '[.[].trace[] | select(.tool == "create_ticket")]')
   info "create_ticket steps: $(jq -c '[.[] | {kind, decision, dry_run, result}]' <<<"$ran")"

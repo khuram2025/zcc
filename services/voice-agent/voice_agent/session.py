@@ -974,6 +974,8 @@ class VoiceSession:
         for _attempt in range(2):
             loop = asyncio.get_running_loop()
             self._awaiting = _Awaiting("confirm", loop.create_future())
+            # In the transcript too: supervisors and the test call's debug view see what the caller was asked.
+            self._record("agent", prompt, confirm=True)
             try:
                 await self._say_and_wait(prompt)
                 kind, value = await asyncio.wait_for(self._awaiting.fut, self._scaled(12.0))

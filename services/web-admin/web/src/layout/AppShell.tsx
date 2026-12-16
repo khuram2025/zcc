@@ -25,11 +25,12 @@ import { isAppliance, isPlatform, rolesIn, useSignOut, tenantPath, findTenant } 
 import { canAdmin, isAdminPath, useViewMode } from "@/lib/view";
 import { useTheme } from "@/lib/theme";
 import { ROLE_LABEL, type Me, type Role } from "@/lib/types";
+import { useAiAgentsLive } from "@/lib/aiAgents";
 
 const PilotDesk=lazy(()=>import("@/pages/live/PilotDesk").then(m=>({default:m.PilotDesk})));
 
 /** Operational pages and settings have separate navigation. */
-export interface NavItem { to: string; label: string; icon: LucideIcon; roles: Role[]; group: string; shortcut?: string; badge?: "team"; user?: true }
+export interface NavItem { to: string; label: string; icon: LucideIcon; roles: Role[]; group: string; shortcut?: string; badge?: "team" | "ai"; user?: true }
 
 export function navFor(me: Me, tid: string | undefined): NavItem[] {
   const items: NavItem[] = [];
@@ -42,6 +43,8 @@ export function navFor(me: Me, tid: string | undefined): NavItem[] {
       { to: tenantPath(tid, "phone?tab=calls"), label: "My calls", icon: History, roles: staff, group: "Workspace", user: true },
       { to: tenantPath(tid, "phone?tab=voicemail"), label: "Voicemail", icon: Voicemail, roles: staff, group: "Workspace", user: true },
       { to: tenantPath(tid, `wallboard`), label: "Live wallboard", icon: Activity, roles: ["supervisor", "tenant_admin"], user: true, group: "Contact center", shortcut: "G W" },
+      // Build plan P0-03: AI agents (with the live count) and Integrations sit in the Contact center group, as in the deck.
+      { to: tenantPath(tid, "ai-agents"), label: "AI agents", icon: Bot, roles: ["supervisor", "tenant_admin"], user: true, group: "Contact center", badge: "ai" },
       { to: tenantPath(tid, `meet`), label: "Meet", icon: Video, roles: ["agent", "supervisor", "tenant_admin", "developer"], group: "Collaborate", shortcut: "G V", user: true },
       { to: tenantPath(tid, `team`), label: "Team chat", icon: MessageCircle, roles: ["agent", "supervisor", "tenant_admin", "developer"], group: "Collaborate", shortcut: "G H", badge: "team", user: true },
       { to: tenantPath(tid, `inbox`), label: "Inbox", icon: Inbox, roles: ["agent", "supervisor", "tenant_admin"], group: "Collaborate", shortcut: "G N", user: true },
@@ -62,10 +65,10 @@ export function navFor(me: Me, tid: string | undefined): NavItem[] {
       { to: tenantPath(tid, `ivr`), label: "IVRs", icon: Workflow, roles: ["tenant_admin", "supervisor", "developer"], group: "Routing", shortcut: "G I" },
       { to: tenantPath(tid, `phones`), label: "Desk phones", icon: Smartphone, roles: ["tenant_admin", "supervisor"], group: "Administration" },
       { to: tenantPath(tid, `channels`), label: "Messaging channels", icon: MessagesSquare, roles: ["tenant_admin", "supervisor"], group: "Services" },
-      { to: tenantPath(tid, `integrations`), label: "Integrations", icon: Plug, roles: ["tenant_admin", "supervisor"], group: "Services" },
       { to: tenantPath(tid, `ai`), label: "AI models and keys", icon: Sparkles, roles: ["tenant_admin"], group: "Services" },
       { to: tenantPath(tid, `calls`), label: "Team call history", icon: PhoneCall, roles: ["tenant_admin", "supervisor"], user: true, group: "Contact center", shortcut: "G C" },
       { to: tenantPath(tid, "calls?view=recordings"), label: "Recordings", icon: Disc3, roles: ["tenant_admin", "supervisor"], user: true, group: "Contact center" },
+      { to: tenantPath(tid, `integrations`), label: "Integrations", icon: Plug, roles: ["tenant_admin", "supervisor"], user: true, group: "Contact center", shortcut: "G J" },
       { to: tenantPath(tid, `recording`), label: "Recording and AI", icon: Disc3, roles: ["tenant_admin", "supervisor"], group: "Services" },
       { to: tenantPath(tid, `audit`), label: "Audit log", icon: FileClock, roles: ["tenant_admin"], group: "Services" },
     );
@@ -106,7 +109,7 @@ export function AppShell({ me }: { me: Me }) {
     ?? sideNav.find(n => !n.to.includes("?") && (n.to === loc.pathname || loc.pathname.startsWith(n.to + "/")));
   // Keep old company URLs available for the router's canonical redirect.
   const section=loc.pathname.split("/").filter(Boolean)[isAppliance(me)?0:1];
-  const restricted=["calls","reports","wallboard","campaigns","analytics","intelligence"].includes(section??"");
+  const restricted=["calls","reports","wallboard","campaigns","analytics","intelligence","ai-agents","integrations"].includes(section??"");
   const oldLink=loc.pathname.startsWith("/t/") || (isAppliance(me) && loc.pathname.startsWith("/"+tenant?.slug+"/"));
   const denied=!oldLink && !current && (restricted || isAdminPath(loc.pathname));
   const pilotDesk=publicPilot && tid && ["/phone","/agent"].includes(loc.pathname) && new URLSearchParams(loc.search).get("tab")==="practice";
@@ -205,6 +208,7 @@ export function AppShell({ me }: { me: Me }) {
                     <n.icon className="h-[17px] w-[17px] shrink-0" />
                     <span>{n.label}</span>
                     {n.badge === "team" && <TeamBadge /> }
+                    {n.badge === "ai" && <AiLiveBadge tid={tid} />}
                   </Link>
                 </li>
               ))}
@@ -214,7 +218,9 @@ export function AppShell({ me }: { me: Me }) {
       </nav>
       <div className="border-t border-white/5 p-3">
         <Menu>
-          <MenuTrigger aria-label={me.user.display_name+" account menu"} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-sidebar-active/70">
+          <MenuTrigger className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-sidebar-active/70">
+            {/* The name holds the visible text (WCAG 2.5.3 label in name); the compact rail hides the text, not this. */}
+            <span className="sr-only">Account menu: </span>
             <span className="relative flex shrink-0">
               <Avatar name={me.user.display_name} size={30} />
               <MyPresenceDot />
@@ -293,7 +299,7 @@ export function AppShell({ me }: { me: Me }) {
         </header>
         <main className="zc-main min-h-0 flex-1 overflow-y-auto scroll-thin">
           <Suspense fallback={<div className="flex h-64 items-center justify-center text-muted-fg"><span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" /></div>}>
-            {pilotDesk && tid ? <PilotDesk tid={tid} extension={me.user.extension} name={me.user.display_name}/> : denied ? <div className="p-8" role="status"><h1 className="text-xl font-semibold">{restricted?"Reporting access required":"Settings access required"}</h1><p className="mt-2 text-muted-fg">Your role does not include this page. Choose another section from the menu.</p></div> : <Outlet />}
+            {pilotDesk && tid ? <PilotDesk tid={tid} extension={me.user.extension} name={me.user.display_name}/> : denied ? <div className="p-8" role="status"><h1 className="text-xl font-semibold">{restricted?"Supervisor access required":"Settings access required"}</h1><p className="mt-2 text-muted-fg">Your role does not include this page. Choose another section from the menu.</p></div> : <Outlet />}
           </Suspense>
         </main>
       </div>
@@ -314,6 +320,18 @@ function TeamBadge() {
   return (
     <span className={cn("ml-auto min-w-[20px] rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px] text-white", c.mentions > 0 ? "bg-danger" : "bg-primary")}>
       {c.unread > 99 ? "99+" : c.unread}
+    </span>
+  );
+}
+
+/** "N live" beside AI agents: AI calls in progress now (hidden when the voice agent does not answer). */
+function AiLiveBadge({ tid }: { tid: string | undefined }) {
+  const q = useAiAgentsLive(tid);
+  const n = q.data?.live;
+  if (n === null || n === undefined) return null;
+  return (
+    <span data-testid="ai-live-count" className="ml-auto whitespace-nowrap rounded-full bg-ai/20 px-1.5 text-[11px] font-semibold leading-[18px] text-white">
+      {n} live
     </span>
   );
 }

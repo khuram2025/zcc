@@ -37,6 +37,10 @@ if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
 fi
 MAX_DIFF=${DS_MAX_DIFF:-0.05} OUT=${DS_OUT:-e2e/visual/.actual} npx tsx e2e/design-system.e2e.ts
 
+# Console menu (P0-03): the admin's menu matches the deck's mock, agents see only their pages and get
+# the access notice on supervisor URLs, search and breadcrumb, axe on the AI agents page. Stubbed API.
+npx tsx e2e/navigation.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

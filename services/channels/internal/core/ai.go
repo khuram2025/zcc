@@ -887,7 +887,7 @@ func (s *Service) TakeOver(ctx context.Context, tid, convID string, a Actor) (mo
 		if err != nil {
 			return err
 		}
-		if !a.Supervisor {
+		if !a.Oversees(c) {
 			return ErrForbidden
 		}
 		if c.Status != model.StatusBot {

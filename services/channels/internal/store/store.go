@@ -636,7 +636,24 @@ func candidatesJSON(c []model.OfferCandidate) []byte {
 }
 
 // ConversationFilter selects conversations to list.
+// Scope limits a list to conversations through these queues or handled (or offered) by these web users: a
+// supervisor limited to their own queues (migration 115, ADR 0035 s16). The zero value limits nothing.
+type Scope struct {
+	On     bool
+	Queues []string
+	Users  []string
+}
+
+// scopeSQL is the condition for a scope whose on, queues and users are the parameters p1, p2 and p3.
+func scopeSQL(alias, p1, p2, p3 string) string {
+	return "(NOT " + p1 + "::bool OR " + alias + "queue_id::text = ANY(" + p2 + "::text[]) OR " + alias + "user_id::text = ANY(" + p3 + "::text[]) OR " +
+		alias + "offer_user_id::text = ANY(" + p3 + "::text[]))"
+}
+
+func (s Scope) args() []any { return []any{s.On, nonNil(s.Queues), nonNil(s.Users)} }
+
 type ConversationFilter struct {
+	Scope      Scope
 	Status     []string // empty = all
 	Channel    string
 	UserID     string // assigned to (or offered to) this web user
@@ -662,8 +679,9 @@ func (t *Tx) Conversations(ctx context.Context, f ConversationFilter) ([]model.C
 	    AND ($4 = '' OR customer_id::text = $4)
 	    AND ($5 = '' OR queue_name = $5)
 	    AND (coalesce(last_message_at, created_at), id::text) < ($6, $7)
+	    AND `+scopeSQL("", "$9", "$10", "$11")+`
 	  ORDER BY coalesce(last_message_at, created_at) DESC, id::text DESC LIMIT $8`,
-		nonNil(f.Status), f.Channel, f.UserID, f.CustomerID, f.QueueName, after, ifEmpty(afterID, "\uffff"), f.Limit+1)
+		append([]any{nonNil(f.Status), f.Channel, f.UserID, f.CustomerID, f.QueueName, after, ifEmpty(afterID, "\uffff"), f.Limit + 1}, f.Scope.args()...)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -963,3 +981,25 @@ func trunc(s string, n int) string {
 
 // Describe is used in error messages.
 func Describe(err error) string { return fmt.Sprint(err) }
+
+// SupervisorScope reads what a supervisor limited to their own queues may see (migration 115, ADR 0035 s16): the
+// queues they supervise, and the web users with those queues' agents' extensions or their own. No row (the subject
+// is not a person of this company) means not limited.
+func (t *Tx) SupervisorScope(ctx context.Context, user string) (limited bool, queues, users []string, err error) {
+	var exts []string
+	err = t.tx.QueryRow(ctx, `SELECT scoped, coalesce(queue_ids::text[], '{}'), coalesce(extensions, '{}')
+		FROM access_supervisor_scope($1::uuid)`, user).Scan(&limited, &queues, &exts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil, nil
+	}
+	if err != nil || !limited {
+		return limited, queues, nil, err
+	}
+	rows, err := t.tx.Query(ctx, `SELECT u.id::text FROM web_users u JOIN sip_subscribers s ON s.id = u.sip_subscriber_id
+		WHERE s.username = ANY($1::text[])`, exts)
+	if err != nil {
+		return false, nil, nil, err
+	}
+	users, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	return true, queues, append(users, user), err
+}

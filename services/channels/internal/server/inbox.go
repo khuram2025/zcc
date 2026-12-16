@@ -100,7 +100,7 @@ func inboxItem(r store.InboxRow, me string) InboxItem {
 var inboxViews = map[string]bool{store.ViewAll: true, store.ViewNeedsPerson: true, store.ViewMine: true, store.ViewClosed: true}
 
 func (s *Server) inbox(w http.ResponseWriter, r *http.Request) {
-	a := actor(claimsOf(r))
+	a := actorOf(r)
 	q := r.URL.Query()
 	limit, ok := limitParam(w, r)
 	if !ok {
@@ -118,10 +118,12 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "invalid_parameter", "channel must be chat, whatsapp, email, messenger, instagram, telegram or sms", "")
 		return
 	}
-	// Agents see only conversations offered or assigned to them (as in the conversation list).
+	// Agents see only conversations offered or assigned to them (as in the conversation list); a supervisor
+	// limited to their own queues sees their queues' and agents' conversations.
 	if !a.Supervisor {
 		f.OnlyMine = true
 	}
+	f.Scope = storeScope(a)
 	var rows []store.InboxRow
 	var next string
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
@@ -141,7 +143,7 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) inboxStats(w http.ResponseWriter, r *http.Request) {
-	a := actor(claimsOf(r))
+	a := actorOf(r)
 	tz := r.URL.Query().Get("tz")
 	if len(tz) > 64 {
 		problem(w, 400, "invalid_parameter", "tz must be an IANA time zone such as Asia/Dubai", "")
@@ -150,7 +152,7 @@ func (s *Server) inboxStats(w http.ResponseWriter, r *http.Request) {
 	var st store.InboxStats
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
 		var err error
-		st, err = tx.InboxStats(r.Context(), a.UserID, tz)
+		st, err = tx.InboxStats(r.Context(), a.UserID, tz, storeScope(a))
 		return err
 	})
 	if errors.Is(err, store.ErrBadTimeZone) {
@@ -252,8 +254,9 @@ func (s *Server) inboxStream(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, "internal", "Streaming unsupported", "")
 		return
 	}
-	a := actor(claimsOf(r))
-	sub, cancel := s.Inbox.Subscribe(r.PathValue("tenant_id"), a.Supervisor)
+	a := actorOf(r)
+	// A limited supervisor gets only refresh hints (as agents do): the event does not say whose queue it is.
+	sub, cancel := s.Inbox.Subscribe(r.PathValue("tenant_id"), a.Supervisor && a.Scope == nil)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -294,7 +297,7 @@ type aiPanel struct {
 
 // conversationAI is the "what the AI used and did" panel: every step carries its audit row id.
 func (s *Server) conversationAI(w http.ResponseWriter, r *http.Request) {
-	a := actor(claimsOf(r))
+	a := actorOf(r)
 	out := aiPanel{Steps: []model.AIStep{}, Drafts: []model.AIDraft{}}
 	err := s.loadVisible(r, func(tx *store.Tx, c model.Conversation) error {
 		out.ResolvedBy = c.ResolvedBy
@@ -338,7 +341,7 @@ func (s *Server) conversationAI(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------- stepping in
 
 func (s *Server) takeOver(w http.ResponseWriter, r *http.Request) {
-	c, err := s.Svc.TakeOver(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actor(claimsOf(r)))
+	c, err := s.Svc.TakeOver(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actorOf(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -347,7 +350,7 @@ func (s *Server) takeOver(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) releaseToAI(w http.ResponseWriter, r *http.Request) {
-	c, err := s.Svc.ReleaseToAI(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actor(claimsOf(r)))
+	c, err := s.Svc.ReleaseToAI(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actorOf(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -365,7 +368,7 @@ func (s *Server) approveDraft(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decode(w, r, &b) {
 		return
 	}
-	d, m, err := s.Svc.ApproveDraft(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), did, actor(claimsOf(r)), b)
+	d, m, err := s.Svc.ApproveDraft(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), did, actorOf(r), b)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -379,7 +382,7 @@ func (s *Server) discardDraft(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "not_found", "Not found", "")
 		return
 	}
-	d, err := s.Svc.DiscardDraft(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), did, actor(claimsOf(r)))
+	d, err := s.Svc.DiscardDraft(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), did, actorOf(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return

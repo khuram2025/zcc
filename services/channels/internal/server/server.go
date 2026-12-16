@@ -83,15 +83,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/customers", s.authed(s.searchCustomers, agents))
 	mux.HandleFunc("GET "+t+"/customers/{id}", s.authed(s.getCustomer, agents))
 	mux.HandleFunc("PATCH "+t+"/customers/{id}", s.authed(s.patchCustomer, agents))
-	mux.HandleFunc("POST "+t+"/customers/{id}/merge", s.authed(s.mergeCustomer, supervisors))
-	mux.HandleFunc("POST "+t+"/customers/{id}/unmerge", s.authed(s.unmergeCustomer, supervisors))
-	mux.HandleFunc("GET "+t+"/customers/{id}/merges", s.authed(s.customerMerges, supervisors))
+	// Customers belong to no queue: merging them is for supervisors of the whole company.
+	mux.HandleFunc("POST "+t+"/customers/{id}/merge", s.authed(notLimited(s.mergeCustomer), supervisors))
+	mux.HandleFunc("POST "+t+"/customers/{id}/unmerge", s.authed(notLimited(s.unmergeCustomer), supervisors))
+	mux.HandleFunc("GET "+t+"/customers/{id}/merges", s.authed(notLimited(s.customerMerges), supervisors))
 	mux.HandleFunc("GET "+t+"/customers/{id}/card", s.authed(s.customerCard, agents))
 	mux.HandleFunc("GET "+t+"/customers/card", s.authed(s.customerCardLookup, agents))
 	mux.HandleFunc("GET "+t+"/customers/{id}/timeline", s.authed(s.timeline, agents))
 
-	mux.HandleFunc("GET "+t+"/surveys", s.authed(s.listSurveys, supervisors))
-	mux.HandleFunc("GET "+t+"/reminders", s.authed(s.listReminders, supervisors))
+	mux.HandleFunc("GET "+t+"/surveys", s.authed(notLimited(s.listSurveys), supervisors))
+	mux.HandleFunc("GET "+t+"/reminders", s.authed(notLimited(s.listReminders), supervisors))
 	mux.HandleFunc("POST "+t+"/reminders", s.authed(s.scheduleReminder, agents))
 	mux.HandleFunc("POST "+t+"/reminders/{id}/cancel", s.authed(s.cancelReminder, agents))
 	mux.HandleFunc("GET "+t+"/reminder_settings", s.authed(s.getReminderSettings, supervisors))
@@ -162,6 +163,7 @@ var (
 )
 
 type ctxKey struct{}
+type scopeKey struct{}
 
 func claimsOf(r *http.Request) *auth.Claims {
 	c, _ := r.Context().Value(ctxKey{}).(*auth.Claims)
@@ -201,8 +203,64 @@ func (s *Server) authed(h http.HandlerFunc, a access) http.HandlerFunc {
 				return
 			}
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
+		ctx := context.WithValue(r.Context(), ctxKey{}, c)
+		if limitable(c) {
+			var limited bool
+			var qs, us []string
+			err := s.Svc.Store.InTenant(ctx, tid, func(tx *store.Tx) error {
+				var err error
+				limited, qs, us, err = tx.SupervisorScope(ctx, c.Subject)
+				return err
+			})
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if limited {
+				sc := &core.Scope{Queues: map[string]bool{}, Users: map[string]bool{}}
+				for _, q := range qs {
+					sc.Queues[q] = true
+				}
+				for _, u := range us {
+					sc.Users[u] = true
+				}
+				ctx = context.WithValue(ctx, scopeKey{}, sc)
+			}
+		}
+		h(w, r.WithContext(ctx))
 	}
+}
+
+// limitable: a supervisor (not an administrator) signed in as a person, who may be limited to their own queues.
+func limitable(c *auth.Claims) bool {
+	return !c.IsService() && c.HasRole("supervisor") && !c.HasRole("tenant_admin") && !c.HasRole("platform_admin") &&
+		uuidRe.MatchString(c.Subject)
+}
+
+// notLimited refuses company-wide lists to a supervisor limited to their own queues.
+func notLimited(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if actorOf(r).Scope != nil {
+			problem(w, 403, "forbidden", "Not available to supervisors limited to their own queues", "")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// storeScope is the actor's scope as a store filter.
+func storeScope(a core.Actor) store.Scope {
+	if a.Scope == nil {
+		return store.Scope{}
+	}
+	sc := store.Scope{On: true, Queues: []string{}, Users: []string{}}
+	for q := range a.Scope.Queues {
+		sc.Queues = append(sc.Queues, q)
+	}
+	for u := range a.Scope.Users {
+		sc.Users = append(sc.Users, u)
+	}
+	return sc
 }
 
 func permitted(c *auth.Claims, a access) bool {
@@ -218,6 +276,15 @@ func permitted(c *auth.Claims, a access) bool {
 		}
 	}
 	return false
+}
+
+// actorOf is the request's actor, with the scope of a supervisor limited to their own queues.
+func actorOf(r *http.Request) core.Actor {
+	a := actor(claimsOf(r))
+	if sc, ok := r.Context().Value(scopeKey{}).(*core.Scope); ok {
+		a.Scope = sc
+	}
+	return a
 }
 
 // actor maps the token to the core's actor: supervisors and services act on any conversation.
@@ -319,8 +386,7 @@ var statuses = map[string]bool{model.StatusBot: true, model.StatusQueued: true, 
 	model.StatusAssigned: true, model.StatusBacklog: true, model.StatusClosed: true}
 
 func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
-	c := claimsOf(r)
-	a := actor(c)
+	a := actorOf(r)
 	q := r.URL.Query()
 	limit, ok := limitParam(w, r)
 	if !ok {
@@ -363,6 +429,10 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	if !a.Supervisor && f.CustomerID == "" {
 		f.UserID = a.UserID
 	}
+	// A limited supervisor: their queues' and agents' conversations (a customer's history as for agents).
+	if a.Scope != nil && f.CustomerID == "" {
+		f.Scope = storeScope(a)
+	}
 	var items []model.Conversation
 	var next string
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
@@ -388,7 +458,7 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 // canSee: supervisors see everything; agents see conversations assigned or offered to
 // them and the history of customers they are serving.
 func canSee(a core.Actor, c model.Conversation) bool {
-	if a.Supervisor {
+	if a.Oversees(c) {
 		return true
 	}
 	if a.UserID == "" {
@@ -399,7 +469,7 @@ func canSee(a core.Actor, c model.Conversation) bool {
 }
 
 func (s *Server) loadVisible(r *http.Request, fn func(tx *store.Tx, c model.Conversation) error) error {
-	a := actor(claimsOf(r))
+	a := actorOf(r)
 	return s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
 		c, err := tx.Conversation(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -461,7 +531,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	m, err := s.Svc.Reply(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actor(claimsOf(r)), req)
+	m, err := s.Svc.Reply(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actorOf(r), req)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -518,7 +588,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decode(w, r, &b) {
 		return
 	}
-	c, err := s.Svc.Accept(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), b.Attempt, actor(claimsOf(r)))
+	c, err := s.Svc.Accept(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), b.Attempt, actorOf(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -531,7 +601,7 @@ func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decode(w, r, &b) {
 		return
 	}
-	if err := s.Svc.Decline(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), b.Attempt, actor(claimsOf(r))); err != nil {
+	if err := s.Svc.Decline(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), b.Attempt, actorOf(r)); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -543,7 +613,7 @@ func (s *Server) closeConversation(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decode(w, r, &b) {
 		return
 	}
-	c, err := s.Svc.Close(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actor(claimsOf(r)), b)
+	c, err := s.Svc.Close(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actorOf(r), b)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -560,7 +630,7 @@ func (s *Server) transfer(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "validation_failed", "Validation failed", "", fieldErr{"agent_id", "ACD agent id (UUID)"})
 		return
 	}
-	c, err := s.Svc.Transfer(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actor(claimsOf(r)), b)
+	c, err := s.Svc.Transfer(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), actorOf(r), b)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -580,7 +650,7 @@ func (s *Server) typing(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	// A person typing in a conversation the AI is answering pauses the AI at once (ADR 0030 s3).
-	if _, err := s.Svc.PauseAI(r.Context(), r.PathValue("tenant_id"), id, actor(claimsOf(r))); err != nil {
+	if _, err := s.Svc.PauseAI(r.Context(), r.PathValue("tenant_id"), id, actorOf(r)); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -595,7 +665,7 @@ func (s *Server) startConversation(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	a := actor(claimsOf(r))
+	a := actorOf(r)
 	c, m, err := s.Svc.Start(r.Context(), r.PathValue("tenant_id"), a, b)
 	if err != nil {
 		s.fail(w, r, err)
@@ -722,7 +792,7 @@ func (s *Server) mergeCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 	var c model.Customer
 	var mergeID string
-	act := actor(claimsOf(r))
+	act := actorOf(r)
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
 		var err error
 		if mergeID, err = tx.MergeCustomers(r.Context(), r.PathValue("id"), b.CustomerID, act.UserID); err != nil {
@@ -758,7 +828,7 @@ func (s *Server) unmergeCustomer(w http.ResponseWriter, r *http.Request) {
 		Restored model.Customer `json:"restored"`
 		Merge    store.Merge    `json:"merge"`
 	}
-	act := actor(claimsOf(r))
+	act := actorOf(r)
 	err := s.Svc.Store.InTenant(r.Context(), r.PathValue("tenant_id"), func(tx *store.Tx) error {
 		var err error
 		if out.Merge, err = tx.UnmergeCustomer(r.Context(), r.PathValue("id"), b.MergeID, act.UserID); err != nil {
@@ -1090,7 +1160,7 @@ func (s *Server) createLink(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	l, err := s.Svc.CreateLink(r.Context(), r.PathValue("tenant_id"), actor(claimsOf(r)).UserID, in)
+	l, err := s.Svc.CreateLink(r.Context(), r.PathValue("tenant_id"), actorOf(r).UserID, in)
 	s.linkResult(w, r, l, err, 201)
 }
 

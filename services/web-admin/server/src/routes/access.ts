@@ -143,8 +143,8 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
 }
 
 /** What a supervisor limited to their own queues sees cut down, and what they cannot use (ADR 0035 s8). */
-export const LIMITED = ["the wallboard and live calls", "call details and listening in", "team call history", "call recordings", "analytics and reports (queue, agent, call, survey, wrap-up and quality figures; their own exports)", "call intelligence: conversations, transcripts, transcript search, quality evaluations and agent scores, copilot approvals for their agents", "coaching of their agents (moments, clips and plans)"];
-export const REFUSED = ["conversation and AI agent figures in reports", "scheduled reports", "the whole-company forecast", "company-wide insights (topics, mood), quality coverage, agreement and calibration", "questions about the data", "the supervisor view of the messaging inbox"];
+export const LIMITED = ["the wallboard and live calls", "call details and listening in", "team call history", "call recordings", "analytics and reports (queue, agent, call, survey, wrap-up and quality figures; their own exports)", "call intelligence: conversations, transcripts, transcript search, quality evaluations and agent scores, copilot approvals for their agents", "coaching of their agents (moments, clips and plans)", "the messaging inbox (conversations through their queues or with their agents, its figures and actions)"];
+export const REFUSED = ["conversation and AI agent figures in reports", "scheduled reports", "the whole-company forecast", "company-wide insights (topics, mood), quality coverage, agreement and calibration", "questions about the data", "company-wide messaging surveys and reminders lists, and merging customers"];
 
 const Policy = z.object({ supervisors_see: z.enum(["company", "own_queues"]) }).strict();
 

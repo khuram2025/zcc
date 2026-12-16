@@ -45,12 +45,13 @@ export function scopeSnapshot<T extends Snap>(snap: T, s: SupervisorScope): T {
 }
 
 /**
- * Services that cannot yet cut their answers down to a supervisor's queues: the messaging inbox. A supervisor
- * limited to their own queues gets no supervisor role in tokens for it, so it refuses rather than show other
- * queues (fail closed). Reporting, conversation intelligence and recordings limit their answers themselves (they
- * read access_supervisor_scope for the token's user).
+ * Services that cannot cut their answers down to a supervisor's queues. A supervisor limited to their own queues
+ * would get no supervisor role in tokens for them, so they refuse rather than show other queues (fail closed).
+ * None now: reporting, conversation intelligence, recordings and the messaging channels limit their answers
+ * themselves (they read access_supervisor_scope for the token's user). A new service that shows queue data and
+ * cannot do that belongs here.
  */
-export const UNSCOPED_SERVICES: ReadonlySet<string> = new Set(["channels"]);
+export const UNSCOPED_SERVICES: ReadonlySet<string> = new Set<string>();
 
 /** Roles to put in a token for a service, given the caller's scope. */
 export function rolesForService(roles: string[], scope: SupervisorScope | null, aud: string): string[] {

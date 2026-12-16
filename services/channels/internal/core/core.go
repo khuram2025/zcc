@@ -999,10 +999,39 @@ func (s *Service) overflow(ctx context.Context, tid string, cmd OfferCommand) er
 type Actor struct {
 	UserID     string
 	Supervisor bool // supervisor, tenant_admin, platform_admin or a service
+	// Scope limits a supervisor to conversations through their queues or handled by their agents (migration
+	// 115, ADR 0035 s16). nil: the whole company.
+	Scope *Scope
+}
+
+// Scope is what a supervisor limited to their own queues oversees: queue ids and web user ids.
+type Scope struct {
+	Queues map[string]bool
+	Users  map[string]bool
+}
+
+// Oversees reports whether the actor acts as a supervisor on this conversation.
+func (a Actor) Oversees(c model.Conversation) bool {
+	if !a.Supervisor {
+		return false
+	}
+	if a.Scope == nil {
+		return true
+	}
+	if (c.QueueID != "" && a.Scope.Queues[c.QueueID]) || (c.UserID != "" && a.Scope.Users[c.UserID]) ||
+		(c.OfferUserID != "" && a.Scope.Users[c.OfferUserID]) {
+		return true
+	}
+	for _, o := range c.OfferCandidates {
+		if a.Scope.Users[o.UserID] {
+			return true
+		}
+	}
+	return false
 }
 
 func (a Actor) owns(c model.Conversation) bool {
-	return a.Supervisor || (a.UserID != "" && a.UserID == c.UserID)
+	return a.Oversees(c) || (a.UserID != "" && a.UserID == c.UserID)
 }
 
 // Accept takes an offered conversation.
@@ -1095,14 +1124,14 @@ func (s *Service) declineOffer(ctx context.Context, tid, convID string, attempt 
 					partial = true
 					return tx.SaveConversation(ctx, c)
 				}
-			} else if !a.Supervisor {
+			} else if !a.Oversees(c) {
 				return ErrForbidden
 			}
 		} else {
 			if attempt != 0 && attempt != c.OfferAttempt {
 				return ErrState
 			}
-			if a != nil && !a.Supervisor && c.OfferUserID != a.UserID {
+			if a != nil && !a.Oversees(c) && c.OfferUserID != a.UserID {
 				return ErrForbidden
 			}
 			agentID, userID = c.OfferAgentID, c.OfferUserID
@@ -1269,7 +1298,7 @@ func (s *Service) Close(ctx context.Context, tid, convID string, a Actor, req Cl
 		return model.Conversation{}, &FieldError{"note", "at most 4000 characters"}
 	}
 	return s.closeConv(ctx, tid, convID, model.ClosedByAgent, func(c model.Conversation) error {
-		if !a.owns(c) && !(a.Supervisor) {
+		if !a.owns(c) {
 			return ErrForbidden
 		}
 		return nil

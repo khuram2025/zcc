@@ -30,10 +30,10 @@ describe("supervisor scope helpers", () => {
   });
   it("drops the supervisor role only for services that cannot filter by queue", () => {
     expect(rolesForService(["supervisor", "agent"], s, "recordings")).toEqual(["supervisor", "agent"]); // recordings limits itself
-    expect(rolesForService(["supervisor", "agent"], s, "channels")).toEqual(["agent"]);
+    expect(rolesForService(["supervisor", "agent"], s, "channels")).toEqual(["supervisor", "agent"]); // channels limits itself
     expect(rolesForService(["supervisor"], s, "reporting")).toEqual(["supervisor"]); // reporting limits itself
     expect(rolesForService(["supervisor"], s, "conv-intel")).toEqual(["supervisor"]); // conv-intel limits itself
-    expect(rolesForService(["supervisor"], s, "channels")).toEqual([]);
+    expect(rolesForService(["supervisor"], s, "dialer")).toEqual(["supervisor"]);
     expect(rolesForService(["supervisor"], s, "collab")).toEqual(["supervisor"]);
     expect(rolesForService(["supervisor"], null, "conv-intel")).toEqual(["supervisor"]);
   });

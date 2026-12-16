@@ -188,7 +188,7 @@ them; SAML is left for a customer that has only SAML.
 - Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
   (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
   report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
-- Still fail closed (next step): messaging channels and Ask (coaching: section 12; recordings: section 15).
+- Still refused: Ask (coaching: section 12; recordings: section 15; messaging: section 16).
 
 ### 11. Call intelligence for supervisors limited to their own queues
 
@@ -266,6 +266,17 @@ them; SAML is left for a customer that has only SAML.
   Live recording controls (pause, resume, stop) work only on live calls of those queues and agents. Quality
   reviewers and administrators are not limited; a person with both the supervisor and quality roles is limited
   like any supervisor while the company rule is "only the queues they supervise".
+
+### 16. The messaging inbox for supervisors limited to their own queues
+
+- The channels service reads `access_supervisor_scope` for the token's user on each request and turns the
+  extensions into web users (their extension's person). A limited supervisor acts as a supervisor only on
+  conversations through a queue they supervise, or assigned or offered to one of its agents (or themselves): the
+  conversation list, the inbox and its figures hold only those, others answer 404 (403 for an action), and taking
+  over from the AI, closing and transferring work as before inside the scope. A customer's history through
+  `customer_id` is shown as for agents. The live inbox stream gives them refresh hints only (an event does not say
+  its queue). Lists that are company-wide and tied to no queue (surveys, reminders) and customer merges answer
+  403. With this, web-admin drops the supervisor role for no service (`UNSCOPED_SERVICES` is empty).
 
 ## Consequences
 

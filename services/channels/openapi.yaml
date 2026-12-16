@@ -13,6 +13,10 @@ info:
     they are serving; supervisors and tenant_admin see every conversation of the
     tenant. Supervisors merge customers and read channel accounts; tenant_admin
     manages channel accounts. platform_admin may act on any tenant.
+    A supervisor limited to their own queues (migration 115, ADR 0035 s16) sees and acts on
+    conversations through the queues they supervise or handled or offered to those queues'
+    agents (and their own); inbox figures count only those; the live stream gives them
+    refresh hints only; surveys and reminders lists and customer merges answer 403.
 
     Lists return `{items, next_cursor}`; pass `cursor` to get the next page.
     Errors are RFC 9457 problem+json with a `code`; 422 responses list

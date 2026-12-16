@@ -14,6 +14,8 @@
 #              insights refuse them
 #   coaching   coaching moments, people and plans hold only their team
 #   recordings the recordings service lists and opens only their queue's and agents' recordings (others 404)
+#   inbox      the messaging inbox lists and opens only their queue's and agents' conversations (others 404);
+#              company-wide surveys refuse them
 #   refused    Ask refuses them; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
@@ -29,7 +31,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rule calls live reports intel coaching recordings refused report back)
+ALL=(defaults rule calls live reports intel coaching recordings inbox refused report back)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -76,6 +78,8 @@ calls_report() {  # jar -> number of calls in a report over the last six months,
 }
 
 cleanup() {
+  q "DELETE FROM chn_conversations WHERE tenant_id = '$T'" >/dev/null
+  q "DELETE FROM chn_accounts WHERE tenant_id = '$T'" >/dev/null
   q "DELETE FROM web_users WHERE tenant_id = '$T'" >/dev/null
   q "DELETE FROM tenants WHERE id = '$T' AND slug LIKE 'zz-p6i-%'" >/dev/null || echo "could not delete test company $T"
   local left; left=$(q "SELECT count(*) FROM tenants WHERE id = '$T'")
@@ -144,6 +148,14 @@ q "INSERT INTO rec_recordings (tenant_id, call_id, path, status, direction, queu
      ('$T', 'p6i-rec-sales', 'zz-p6i-${T:0:8}.test/20261216/p6i-rec-sales.wav', 'ready', 'inbound', '$SALES', '1002', '{1002}'),
      ('$T', 'p6i-rec-support', 'zz-p6i-${T:0:8}.test/20261216/p6i-rec-support.wav', 'ready', 'inbound', '$SUPPORT', '1003', '{1003}')" >/dev/null ||
   { echo "could not seed recordings"; exit 1; }
+# Messaging: one conversation queued in Sales, one queued in Support.
+q "INSERT INTO chn_accounts (id, tenant_id, kind, name, public_key) VALUES ('${T:0:8}-0000-4000-8000-0000000000a1', '$T', 'chat', 'Scope chat', 'p6iscope${T:0:8}key');
+   WITH cu AS (INSERT INTO chn_customers (tenant_id, display_name) VALUES ('$T', 'Scope customer 1'), ('$T', 'Scope customer 2') RETURNING id),
+        n AS (SELECT id, row_number() OVER (ORDER BY id) AS k FROM cu)
+   INSERT INTO chn_conversations (id, tenant_id, account_id, channel, customer_id, status, queue_id, subject, last_message_at)
+   SELECT gen_random_uuid(), '$T', '${T:0:8}-0000-4000-8000-0000000000a1', 'chat', n.id, 'queued',
+          CASE n.k WHEN 1 THEN '$SALES'::uuid ELSE '$SUPPORT'::uuid END, CASE n.k WHEN 1 THEN 'p6i sales chat' ELSE 'p6i support chat' END, now() FROM n" >/dev/null ||
+  { echo "could not seed conversations"; exit 1; }
 for n in admin sara sam boss; do [ "$(login "$n" "$n.$TAG@$DOM" "$PW")" = 200 ] || { echo "$n sign-in failed"; exit 1; }; done
 
 check_defaults() {
@@ -241,6 +253,19 @@ check_recordings() {
     fail recordings "list $l [$ids] other $other boss $bl"
 }
 
+check_inbox() {
+  local l subj other oid sv bl
+  l=$(http sara GET "/svc/channels/tenants/$T/inbox?view=all&limit=50"); subj=$(jq -r '[.items[]?.subject] | sort | join(",")' "$WORK/out")
+  oid=$(q "SELECT id FROM chn_conversations WHERE tenant_id = '$T' AND subject = 'p6i support chat'")
+  other=$(http sara GET "/svc/channels/tenants/$T/conversations/$oid")
+  sv=$(http sara GET "/svc/channels/tenants/$T/surveys")
+  http boss GET "/svc/channels/tenants/$T/conversations?limit=50" >/dev/null; bl=$(jq -r '.items | length' "$WORK/out")
+  info "limited Sara: inbox $l [$subj], Support conversation $other, surveys $sv; administrator sees $bl"
+  [ "$l" = 200 ] && [ "$subj" = "p6i sales chat" ] && [ "$other" = 404 ] && [ "$sv" = 403 ] && [ "$bl" = 2 ] &&
+    pass inbox "the messaging inbox shows only their queue's conversations (others 404); company-wide surveys refuse them" ||
+    fail inbox "inbox $l [$subj] other $other surveys $sv boss $bl"
+}
+
 check_refused() {
   local ask rec bossrp
   ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
@@ -273,7 +298,7 @@ check_back() {
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
-    reports) check_reports ;; intel) check_intel ;; coaching) check_coaching ;; recordings) check_recordings ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
+    reports) check_reports ;; intel) check_intel ;; coaching) check_coaching ;; recordings) check_recordings ;; inbox) check_inbox ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

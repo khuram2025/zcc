@@ -274,6 +274,7 @@ type InboxFilter struct {
 	// Me is the web user asking; OnlyMine limits every view to their own conversations (agents).
 	Me       string
 	OnlyMine bool
+	Scope    Scope
 	Limit    int
 	Cursor   string
 }
@@ -350,8 +351,9 @@ func (t *Tx) Inbox(ctx context.Context, f InboxFilter) ([]InboxRow, string, erro
 	    AND ($1 = '' OR c.channel = $1)
 	    AND (coalesce(c.last_message_at, c.created_at), c.id::text) < ($4, $5)
 	    AND $2::int > 0 AND $3::text IS NOT NULL
+	    AND `+scopeSQL("c.", "$6", "$7", "$8")+`
 	  ORDER BY coalesce(c.last_message_at, c.created_at) DESC, c.id::text DESC LIMIT $2`,
-		f.Channel, f.Limit+1, f.Me, after, ifEmpty(afterID, "￿"))
+		append([]any{f.Channel, f.Limit + 1, f.Me, after, ifEmpty(afterID, "￿")}, f.Scope.args()...)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -426,7 +428,7 @@ type InboxStats struct {
 }
 
 // InboxStats counts open, waiting and today's conversations. tz is an IANA time zone ("UTC" default).
-func (t *Tx) InboxStats(ctx context.Context, me, tz string) (InboxStats, error) {
+func (t *Tx) InboxStats(ctx context.Context, me, tz string, sc Scope) (InboxStats, error) {
 	var st InboxStats
 	if tz == "" {
 		tz = "UTC"
@@ -448,7 +450,7 @@ func (t *Tx) InboxStats(ctx context.Context, me, tz string) (InboxStats, error) 
 	    count(*) FILTER (WHERE c.status = 'closed' AND c.closed_at >= $1),
 	    count(*) FILTER (WHERE c.status = 'closed' AND c.closed_at >= $1 AND c.resolved_by = 'ai')
 	  FROM chn_conversations c
-	  WHERE (c.status <> 'closed' OR c.closed_at >= $1)`, day, me).
+	  WHERE (c.status <> 'closed' OR c.closed_at >= $1) AND `+scopeSQL("c.", "$3", "$4", "$5"), append([]any{day, me}, sc.args()...)...).
 		Scan(&st.Open, &st.NeedsPerson, &st.Mine, &st.WithAI, &st.ClosedToday, &st.AIResolvedToday)
 	if err != nil {
 		return st, err
@@ -464,6 +466,6 @@ func (t *Tx) InboxStats(ctx context.Context, me, tz string) (InboxStats, error) 
 	  CROSS JOIN LATERAL (SELECT min(m.created_at) AS at FROM chn_messages m
 	                       WHERE m.conversation_id = c.id AND m.direction = 'out'
 	                         AND (m.author = 'agent' OR (m.author = 'bot' AND m.content ? 'ai'))) fr
-	  WHERE c.created_at >= $1 AND fr.at IS NOT NULL`, day).Scan(&st.FirstReplySeconds)
+	  WHERE c.created_at >= $1 AND fr.at IS NOT NULL AND `+scopeSQL("c.", "$2", "$3", "$4"), append([]any{day}, sc.args()...)...).Scan(&st.FirstReplySeconds)
 	return st, err
 }

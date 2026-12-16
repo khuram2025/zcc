@@ -171,6 +171,7 @@ check_outage() {
     input_fields: [{name: "amount", type: "number", required: true}, {name: "currency", type: "enum", enum: ["SAR", "AED", "USD"], required: true},
                    {name: "reference", type: "string"}],
     output_fields: [{name: "url", path: "$.payment_link.url"}], queue_when_down: true}')")
+  [ -n "$PAY_ID" ] || ok=0
   # Both systems go down.
   c=$(api PATCH "/connections/$CONN" "$ADMIN" '{"config":{"simulate_outage":true}}' | cut -d' ' -f1)
   try_action "$OUTAGE_ID" '{"down":true}' >/dev/null

@@ -11,6 +11,7 @@ import { CallPolicyForwarder } from "./live/call-policy.js";
 import { syncPublishedAgents } from "./routes/ai-agent-registry.js";
 import { AuditKeeper } from "./routes/audit.js";
 import { EvalNightly, evalRunner } from "./routes/ai-evals.js";
+import { RetentionKeeper, retentionHour } from "./routes/retention.js";
 
 const cfg = loadConfig();
 const db = new Db(cfg.db);
@@ -75,7 +76,13 @@ if (evalHour !== undefined && evalHour !== "") {
   } else app.log.warn(`AI_EVAL_NIGHTLY_HOUR=${evalHour} is not an hour (0-23): nightly AI evaluations are off`);
 }
 
+// P6-06: daily data retention per store at PRIVACY_RETENTION_HOUR (default 3, appliance local time). Companies
+// that set no period are not touched; 'report' stores are only counted.
+const retention = new RetentionKeeper(db, retentionHour(), { info: (m) => app.log.info(m), warn: (o, m) => app.log.warn(o as object, m) });
+retention.start();
+
 const shutdown = async () => {
+  retention.stop();
   evalNightly?.stop();
   auditKeeper.stop();
   live.stop();

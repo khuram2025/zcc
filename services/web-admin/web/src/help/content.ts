@@ -183,6 +183,18 @@ export const TASKS: HelpTask[] = [
     ],
     check: "A test message appears in the Inbox of an agent in that queue.",
   },
+  {
+    id: "keep-customer-data",
+    title: "Set how long customer data is kept, and erase a customer on request",
+    steps: [
+      "Open Audit log > Customer data and scroll to \"Data retention\".",
+      "For each kind of data type the number of days to keep it (30 to 3660), or leave it empty to keep it. Press \"Preview\" to see how much is older than that; nothing changes.",
+      "Press \"Save\". The daily run then only reports what is past the period. Choose \"Remove\" under \"Daily run\" and save again only when your company has agreed the period.",
+      "Transcripts, recordings, reports and voicemail keep their own periods; the links under \"Set elsewhere\" open those settings.",
+      "To erase one customer, enter their phone number or e-mail at the top of the page, press \"Preview\", then \"Erase permanently\".",
+    ],
+    check: "\"Last result\" shows the daily run's counts for each kind of data, and the audit log lists each change and run.",
+  },
 
   // ---------- supervisor ----------
   {
@@ -289,8 +301,8 @@ export const GUIDES: Guide[] = [
   {
     id: "admin",
     title: "Administrator guide",
-    intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging. Each one is done in the console; nothing needs the command line.",
-    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel"],
+    intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging and customer data. Each one is done in the console; nothing needs the command line.",
+    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel", "keep-customer-data"],
   },
   {
     id: "supervisor",
@@ -349,8 +361,8 @@ export const PAGES: PageHelp[] = [
     summary: "The health of the services, backups, the licence and the history of settings changes." },
   { path: "system", title: "System", menu: "Audit log > System", audience: ["admin"], tasks: [],
     summary: "The health of the services, backups, the licence and the history of settings changes." },
-  { path: "audit/privacy", title: "Customer data", menu: "Audit log > Customer data", audience: ["admin"], tasks: [],
-    summary: "Erase one customer's data on request. A dry run shows what would go; only a salted fingerprint of the request is kept." },
+  { path: "audit/privacy", title: "Customer data", menu: "Audit log > Customer data", audience: ["admin"], tasks: ["keep-customer-data"],
+    summary: "Erase one customer's data on request, and set how long each kind of customer data is kept. Previews show what would go; only a salted fingerprint of an erasure request is kept." },
   { path: "wallboard", title: "Live wallboard", menu: "Contact center > Live wallboard", audience: ["supervisor"], tasks: ["watch-live", "listen-whisper-barge", "approve-copilot-action"],
     summary: "Queues, agents and AI agents live: waiting callers, service level, sentiment and alerts. Listen, whisper or barge from here." },
   { path: "ai-agents", title: "AI agents", menu: "Contact center > AI agents", audience: ["admin", "supervisor"], tasks: ["set-up-ai-agent"],

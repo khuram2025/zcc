@@ -12,10 +12,12 @@ import { Field, Input } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState, PageHeader, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { dateTime } from "@/lib/format";
+import { RetentionCard } from "@/components/privacy/RetentionCard";
 
 // Customer data erasure (build plan P6-06, ADR 0034). Company admins name a customer by phone number or email
 // address, preview what would change (a dry run), then erase. The request list shows counts and a fingerprint
-// of the identifiers, never the identifiers themselves.
+// of the identifiers, never the identifiers themselves. Below it, Data retention (migration 108) sets how long each
+// store keeps customer data.
 
 type Counts = Record<string, number>;
 interface Result {
@@ -129,7 +131,7 @@ export function PrivacyPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-8">
-      <PageHeader title="Customer data" description="Erase one customer's personal data when they ask: calls, chats, transcripts, recordings, campaign lists and callbacks. Preview first; erasing cannot be undone."
+      <PageHeader title="Customer data" description="Erase one customer's personal data when they ask, and set how long customer data is kept. Preview first; erasing cannot be undone."
         actions={<Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit"))}><ArrowLeft className="size-4" /> Audit log</Button>} />
       <Card className="mb-6 p-5">
         <form className="grid gap-4 md:grid-cols-3" onSubmit={(e) => { e.preventDefault(); if (named) run.mutate(true); }}>
@@ -173,6 +175,8 @@ export function PrivacyPage() {
             </Table>
           )}
       </Card>
+
+      <RetentionCard tid={tid} />
 
       <Dialog open={confirm} onOpenChange={setConfirm} title="Erase this customer's data?"
         description="This cannot be undone. Calls stay in reports with the number hidden; everything else about the customer is deleted."

@@ -274,6 +274,21 @@ paths:
     get:
       summary: "Erasure requests and dry runs, newest first (tenant admins, last 100): {items:[{id, kind: erase|dry_run, subject_hash, status, counts, kept, reference, requested_by, created_at, completed_at}]}"
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/privacy/retention:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Retention per data store (tenant admins; P6-06, ADR 0034 section 6, migration 108): {stores:[{store: messages|call_records|campaign_records|callback_requests, days: int|null (null keeps), mode: report|apply, updated_at, last_run}], other:[{store: transcripts|recordings|reports|voicemail, days, deletes, page}] (set in their own settings, read-only here), runs: last 30 runs, schedule_hour}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/privacy/retention/{store}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: store, in: path, required: true, schema: { type: string, enum: [messages, call_records, campaign_records, callback_requests] } }]
+    put:
+      summary: "Set one store's period. Body {days: 30-3660 | null, mode?: report|apply (default report; null days always report)}. Audited as privacy.retention_changed with before and after. -> {store, days, mode, updated_at}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/privacy/retention/run:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    post:
+      summary: "Run retention now. Body {store?, apply?: boolean (default false), days?: 30-3660 (a preview of an unsaved period for one store; never with apply)}. Without apply it only counts. With apply only stores in mode apply run (409 retention_report_only when the named store is report-only). Each store's run is recorded (privacy_retention_runs) and audited as privacy.retention_report or privacy.retention_applied. The daily run (PRIVACY_RETENTION_HOUR, default 3) does the same per store in its mode, once a day. -> {apply, items:[{id, store, mode, days, cutoff, counts, trigger, started_at, finished_at, error}]}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/live/snapshot:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Live calls, agents, queues and AI alerts", responses: { "200": { description: OK } } }

@@ -46,6 +46,11 @@ function serve(): Promise<{ url: string; close: () => void }> {
     if (path.startsWith("/api/")) {
       if (path === "/api/v1/auth/session") return json(200, session);
       if (path === `/api/v1/tenants/${TID}/privacy/requests`) return json(200, { items: requests });
+      // Data retention below the requests has its own test (retention.e2e.ts); here it shows no periods set.
+      if (path === `/api/v1/tenants/${TID}/privacy/retention`) {
+        return json(200, { stores: ["messages", "call_records", "campaign_records", "callback_requests"].map((store) => ({ store, days: null, mode: "report", updated_at: null, last_run: null })),
+          other: [{ store: "transcripts", days: 90, deletes: true, page: "recording" }], runs: [], schedule_hour: 3 });
+      }
       if (path === `/api/v1/tenants/${TID}/privacy/erase` && req.method === "POST") {
         let raw = ""; for await (const c of req) raw += c;
         const b = JSON.parse(raw) as { dry_run: boolean; reference?: string };
@@ -103,7 +108,7 @@ try {
     await page.getByLabel("Phone numbers").fill("+1 555 010 4477, 0015550104478");
     await page.getByLabel("Email addresses").fill("pat@example.test");
     await page.getByLabel("Your reference (optional)").fill("Ticket 4411");
-    await page.getByRole("button", { name: "Preview" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
     const result = page.getByTestId("privacy-result");
     await result.getByText("Preview: nothing has been changed yet").waitFor();
     const p0 = posted[0] ?? {};
@@ -151,7 +156,7 @@ try {
       const page = await ctx.newPage();
       await page.goto(url + "/audit/privacy");
       await page.getByLabel("Phone numbers").fill("+1 555 010 4477");
-      await page.getByRole("button", { name: "Preview" }).click();
+      await page.getByRole("button", { name: "Preview", exact: true }).click();
       await page.getByTestId("privacy-result").waitFor();
       await page.waitForTimeout(250);
       const v = await axe(page);

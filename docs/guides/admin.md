@@ -2,7 +2,7 @@
 
 <!-- Generated from services/web-admin/web/src/help/content.ts by npm run help-docs. Edit that file, not this one. -->
 
-For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging. Each one is done in the console; nothing needs the command line.
+For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging and customer data. Each one is done in the console; nothing needs the command line.
 
 ## Contents
 
@@ -18,6 +18,7 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 10. [Add knowledge for AI agents and the agent copilot](#add-knowledge)
 11. [Connect your CRM or business system](#connect-crm)
 12. [Take web chat, WhatsApp or e-mail](#add-messaging-channel)
+13. [Set how long customer data is kept, and erase a customer on request](#keep-customer-data)
 
 <a id="add-a-user"></a>
 ## Add a person who can sign in and take calls
@@ -150,6 +151,17 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 
 **Done when:** A test message appears in the Inbox of an agent in that queue.
 
+<a id="keep-customer-data"></a>
+## Set how long customer data is kept, and erase a customer on request
+
+1. Open Audit log > Customer data and scroll to "Data retention".
+2. For each kind of data type the number of days to keep it (30 to 3660), or leave it empty to keep it. Press "Preview" to see how much is older than that; nothing changes.
+3. Press "Save". The daily run then only reports what is past the period. Choose "Remove" under "Daily run" and save again only when your company has agreed the period.
+4. Transcripts, recordings, reports and voicemail keep their own periods; the links under "Set elsewhere" open those settings.
+5. To erase one customer, enter their phone number or e-mail at the top of the page, press "Preview", then "Erase permanently".
+
+**Done when:** "Last result" shows the daily run's counts for each kind of data, and the audit log lists each change and run.
+
 ## Pages
 
 - **Overview** (Administration > Overview): The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention.
@@ -170,7 +182,7 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 - **Recording and AI** (Services > Recording and AI): Which calls are recorded and for how long, and whether calls get transcripts, summaries, scores and trackers.
 - **Audit log** (Services > Audit log): Who changed what and when, including every AI action. The log is chained, so a removed or edited row shows up.
 - **System** (Audit log > System): The health of the services, backups, the licence and the history of settings changes.
-- **Customer data** (Audit log > Customer data): Erase one customer's data on request. A dry run shows what would go; only a salted fingerprint of the request is kept.
+- **Customer data** (Audit log > Customer data): Erase one customer's data on request, and set how long each kind of customer data is kept. Previews show what would go; only a salted fingerprint of an erasure request is kept.
 - **AI agents** (Contact center > AI agents): The AI agents that answer calls and chats: their instructions, versions, who they hand over to, and their live calls.
 - **Knowledge** (AI agents > Knowledge base): The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience.
 - **Messaging channels** (Services > Messaging channels): Web chat, WhatsApp, SMS and e-mail accounts, the queue each one feeds, and reminders.

@@ -80,6 +80,33 @@ of every table of one company for the number (any separators), the address and t
 `privacy.test.ts` and `tests/phase6c_test.sh` (on a running stack, with the real recordings service) erase the
 customer and expect the scan to find only the do-not-call entry, and the other company unchanged.
 
+### 6. Retention per store (migration 108)
+
+Some stores already age data out with their own setting: transcripts and AI results (conv-intel
+`retention_days`, default 90), report data (reporting, 400), recordings (recording policy, 365, legal hold wins)
+and voicemail (057, 30 days, report-only until purge is turned on). Four stores kept everything forever; each
+company now sets a period for them in `privacy_retention` (days 30-3660, NULL keeps) and a mode:
+
+| Store | Past the period |
+|---|---|
+| `messages` | closed conversations (chat, WhatsApp, SMS, e-mail) with their messages deleted; reminders no longer scheduled deleted |
+| `call_records` | numbers (7+ digits, not yet masked) in CDRs, billing rows, ended queue contacts and post-call surveys masked as in section 2; caller names removed |
+| `campaign_records` | finished campaign numbers (done, blocked, cancelled) and their attempts deleted |
+| `callback_requests` | completed or cancelled public API callback requests deleted |
+
+Defaults: no period (keep) and mode `report`, which only counts. Nothing is removed until a company admin sets
+a period and chooses `apply` ("Remove" on the Customer data page). The periods are the company's legal choice
+(section 3 lists them with the other defaults the owner confirms). Do-not-call and block lists, the audit log
+and the request log are never aged out.
+
+`privacy_retention_run(store, days, apply)` runs as `zen_definer` inside `app.tenant_id` only (the section 1
+policies). web-admin runs it daily at `PRIVACY_RETENTION_HOUR` (default 3, appliance time) for every company
+that set a period, once per store per day (a store run by the schedule in the last 20 hours is skipped, so a
+restart or a second web-admin does not run it twice), and by hand from `POST .../privacy/retention/run`
+(preview by default). Every run is a `privacy_retention_runs` row (counts only, never identifiers) and an
+audit entry. web-admin's `retention.test.ts` and `tests/phase6e_test.sh` age synthetic rows with
+`tests/tools/retention_age.sql` and check report, apply, rows that must stay, and the other company.
+
 ## Consequences
 
 - New tables that keep customer data must be added to the function and the seed; the scan catches a table
@@ -88,4 +115,5 @@ customer and expect the scan to find only the do-not-call entry, and the other c
   index on a non-leakproof function would not be used anyway): about 5 s for 225,000 calls (Northwind demo on
   the 4-vCPU build server), so a preview plus an erasure take about 10 s. Fine for a request made by hand.
 - Second increment: `docs/data-flow-statement.md` (every outside service, including cloud AI and WhatsApp) and
-  `tests/phase6d_test.sh` (no secret in the logs). Still to come: retention settings per store.
+  `tests/phase6d_test.sh` (no secret in the logs). Third: retention settings per store (section 6).
+- A new store that keeps customer data for good also needs a retention rule in `privacy_retention_run()`.

@@ -885,6 +885,12 @@ components:
         week_start: { type: integer, minimum: 0, maximum: 6, description: "0 = Sunday, 1 = Monday" }
         retention_days: { type: integer, minimum: 30, maximum: 3660 }
         allowed_recipient_domains: { type: array, items: { type: string }, maxItems: 20 }
+        office_hours_schedule_id:
+          type: string
+          description: >-
+            Business-hours schedule (IVR schedules) that reports use for the office_hours dimension and the
+            outside-office-hours metrics. Left out on PUT keeps the saved one; "" clears it, and reports then use
+            the company's only schedule, or the one named "Business hours" or "Office hours". Returned only when set.
         updated_at: { type: string, format: date-time, readOnly: true }
     FeedStatus:
       type: object

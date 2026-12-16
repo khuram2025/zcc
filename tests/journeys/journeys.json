@@ -37,10 +37,11 @@
     },
     {
       "no": 5, "name": "After hours", "slides": "15", "gate": "G2",
-      "stack": ["phase1f:closed", "phase1l:route", "phase1l:latency", "phase2t:resolved"],
+      "stack": ["phase1f:closed", "phase1l:route", "phase1l:latency", "phase2t:resolved",
+                "phase7b:split", "phase7b:answered", "phase7b:northwind"],
       "browser": [],
       "outside": ["a real call at 03:00 appliance time over a SIP trunk"],
-      "gaps": ["no report line counts calls answered outside office hours yet"]
+      "gaps": []
     },
     {
       "no": 6, "name": "Inbox reschedule", "slides": "13", "gate": "G2",

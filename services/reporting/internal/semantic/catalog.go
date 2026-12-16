@@ -141,6 +141,14 @@ const durationBand = `CASE WHEN NOT ` + callAnswered + ` THEN NULL
   WHEN ` + callTalk + ` < 30 THEN '0-30s' WHEN ` + callTalk + ` < 60 THEN '30-60s' WHEN ` + callTalk + ` < 180 THEN '1-3m'
   WHEN ` + callTalk + ` < 300 THEN '3-5m' WHEN ` + callTalk + ` < 600 THEN '5-10m' WHEN ` + callTalk + ` < 1800 THEN '10-30m' ELSE '30m+' END`
 
+// officeHoursJoin reads the company's office-hours schedule once per report (migration 110).
+const officeHoursJoin = "LEFT JOIN rpt_office_hours(app_current_tenant()) oh ON true"
+
+// officeHours is open, closed or holiday at the time %s by the office-hours schedule, or no_schedule.
+func officeHours(at string) string {
+	return "coalesce(rpt_office_hours_state(oh.tz, oh.weekly, oh.holiday_days, oh.holidays, " + at + "), 'no_schedule')"
+}
+
 // DurationBands is the order of the duration_band values.
 var DurationBands = []string{"0-30s", "30-60s", "1-3m", "3-5m", "5-10m", "10-30m", "30m+"}
 
@@ -190,6 +198,9 @@ func build() *Catalog {
 		{Name: "call_class", Label: "Call type", Kind: DimAttribute,
 			Description: "What was dialled: internal, local, national, mobile, tollfree, international, premium, emergency"},
 		{Name: "trunk", Label: "Trunk", Kind: DimAttribute, Entity: "trunk", Description: "SIP trunk (phone line provider) the call used"},
+		{Name: "office_hours", Label: "Office hours", Kind: DimAttribute,
+			Description: "Whether the contact started inside the company's office hours (its business-hours schedule): open, closed, holiday or no_schedule",
+			Values:      []string{"open", "closed", "holiday", "no_schedule"}},
 		{Name: "ai_agent", Label: "AI agent", Kind: DimAttribute, Description: "Name of the AI voice agent or bot"},
 		{Name: "ai_outcome", Label: "AI outcome", Kind: DimAttribute, Description: "How the AI session ended",
 			Values: []string{"contained", "handoff", "abandoned", "error"}},
@@ -367,6 +378,7 @@ func build() *Catalog {
 		Joins: map[string]string{
 			"ev": "LEFT JOIN rpt_calls r ON r.tenant_id = c.tenant_id AND r.call_id = c.call_uuid::text",
 			"q":  callQueue,
+			"oh": officeHoursJoin,
 		},
 		Dims: map[string]sourceDim{
 			"direction":          {Expr: callDirection, Needs: []string{"ev"}},
@@ -376,10 +388,12 @@ func build() *Catalog {
 			"duration_band":      {Expr: "(" + durationBand + ")", Needs: []string{"q"}},
 			"extension":          {Expr: "coalesce(q.extension, c.caller_extension)", Needs: []string{"ev", "q"}},
 			"call_class":         {Expr: "c.call_class"},
+			"office_hours":       {Expr: officeHours("c.start_stamp"), Needs: []string{"oh"}},
 			"trunk":              {Expr: "c.trunk_id", Filter: `%[1]s.trunk_id IN (SELECT id FROM sip_trunks WHERE id::text = ANY(%[2]s) OR lower(name) = ANY(%[3]s))`},
 		},
 	}
 	inbound := callDirection + " = 'inbound'"
+	outsideHours := officeHours("c.start_stamp") + " IN ('closed', 'holiday')"
 	addSource(c, k, []*Metric{
 		{Name: "calls", Label: "Calls", Unit: UnitCount, Additive: true, Expr: "count(*)", Description: "Calls (CDRs)"},
 		{Name: "calls_answered", Label: "Answered calls", Unit: UnitCount, Additive: true, Needs: []string{"q"},
@@ -395,6 +409,13 @@ func build() *Catalog {
 		{Name: "calls_missed", Label: "Missed inbound calls", Unit: UnitCount, Additive: true, Needs: []string{"ev", "q"},
 			Expr:        "count(*) FILTER (WHERE " + inbound + " AND NOT " + callAnswered + ")",
 			Description: "Inbound calls nobody answered"},
+		{Name: "calls_outside_hours", Label: "Inbound calls outside office hours", Unit: UnitCount, Additive: true, Needs: []string{"ev", "oh"},
+			Expr:        "count(*) FILTER (WHERE " + inbound + " AND " + outsideHours + ")",
+			Description: "Inbound calls that came in while the office-hours schedule was closed or on a holiday"},
+		{Name: "calls_answered_outside_hours", Label: "Answered outside office hours", Unit: UnitCount, Additive: true,
+			Needs:       []string{"ev", "q", "oh"},
+			Expr:        "count(*) FILTER (WHERE " + inbound + " AND " + outsideHours + " AND " + callAnswered + ")",
+			Description: "Inbound calls that came in outside office hours and were answered (by a person or an AI agent)"},
 		{Name: "call_answer_rate_pct", Label: "Answer rate %", Unit: UnitPercent, Needs: []string{"q"},
 			Expr:        "round((100.0 * count(*) FILTER (WHERE " + callAnswered + ") / NULLIF(count(*), 0))::numeric, 1)",
 			Description: "Answered calls / calls x 100"},
@@ -464,6 +485,7 @@ func build() *Catalog {
 			// The score an AI agent asked for at the end of the call (P1-03, 078); the IVR survey's is v.csat.
 			"survey": `LEFT JOIN chn_surveys sv ON sv.tenant_id = v.tenant_id AND sv.channel = 'voice'
 			           AND sv.conversation_id = v.call_id AND sv.status = 'answered'`,
+			"oh": officeHoursJoin,
 		},
 		Dims: map[string]sourceDim{
 			"channel":              {Expr: "v.channel"},
@@ -472,6 +494,7 @@ func build() *Catalog {
 			"handled_by":           {Expr: "v.handled_by"},
 			"resolved_by":          {Expr: "v.resolved_by"},
 			"conversation_outcome": {Expr: "v.outcome"},
+			"office_hours":         {Expr: officeHours("v.started_at"), Needs: []string{"oh"}},
 		},
 	}
 	addSource(c, v, []*Metric{

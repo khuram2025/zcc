@@ -1316,6 +1316,20 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.AllowedRecipientDomains == nil {
 		in.AllowedRecipientDomains = []string{}
 	}
+	if id := in.OfficeHoursScheduleID; id != nil && *id != "" {
+		ok := uuidRe.MatchString(*id)
+		if ok {
+			var err error
+			if ok, err = s.Store.ScheduleExists(r.Context(), r.PathValue("tenant_id"), *id); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+		if !ok {
+			ve.Problems = append(ve.Problems, semantic.FieldError{Field: "office_hours_schedule_id",
+				Message: "the id of one of the company's business-hours schedules, or \"\" for automatic"})
+		}
+	}
 	if len(ve.Problems) > 0 {
 		writeValidation(w, ve)
 		return

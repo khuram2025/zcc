@@ -3,6 +3,7 @@ package nlq
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,4 +79,26 @@ func evalFile() string {
 		return f
 	}
 	return "questions.json"
+}
+
+func TestRulesOfficeHours(t *testing.T) {
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	for q, want := range map[string]struct{ metric, dim string }{
+		"How many calls were answered outside office hours last month?": {"calls_answered_outside_hours", ""},
+		"After-hours calls answered this week":                          {"calls_answered_outside_hours", ""},
+		"How many calls did we get outside office hours yesterday?":     {"calls_outside_hours", ""},
+		"Calls answered by office hours this month":                     {"calls_answered", "office_hours"},
+	} {
+		spec, ok := RulesPlan(q, now, testQueues, testAgents)
+		if !ok {
+			t.Errorf("%q: not covered", q)
+			continue
+		}
+		if len(spec.Metrics) != 1 || spec.Metrics[0] != want.metric {
+			t.Errorf("%q: metrics %v, want %s", q, spec.Metrics, want.metric)
+		}
+		if got := strings.Join(spec.Dimensions, ","); got != want.dim {
+			t.Errorf("%q: dimensions %q, want %q", q, got, want.dim)
+		}
+	}
 }

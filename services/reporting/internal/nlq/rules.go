@@ -29,6 +29,9 @@ type metricRule struct {
 func rx(s string) *regexp.Regexp { return regexp.MustCompile(`(?:^|\s)(?:` + s + `)(?:\s|$)`) }
 
 var metricRules = []metricRule{
+	{re: rx(`(?:calls? )?answered (?:outside|after) (?:office |business |working |opening )?hours|after[ -]hours? calls? (?:were |we )?answered`),
+		metrics: []string{"calls_answered_outside_hours"}},
+	{re: rx(`(?:calls? )?(?:outside|after) (?:office |business |working |opening )?hours|after[ -]hours? calls?`), metrics: []string{"calls_outside_hours"}},
 	{re: rx(`first[ -]?contact resolution|fcr`), metrics: []string{"fcr_rate_pct"}},
 	{re: rx(`resolved by (?:the )?ai|ai resolved`), metrics: []string{"resolved_by_ai"}},
 	{re: rx(`resolved by (?:the )?agents?|resolved by people`), metrics: []string{"resolved_by_agent"}},
@@ -105,6 +108,7 @@ var dimRules = []dimRule{
 	{rx(`(?:by|per) channel`), "channel"},
 	{rx(`(?:by|per) language`), "language"},
 	{rx(`(?:by|per) direction`), "direction"},
+	{rx(`(?:by|per) (?:office|business|opening) hours|(?:in|inside) (?:or|and|vs) outside (?:office |business |opening )?hours`), "office_hours"},
 }
 
 var (
@@ -386,7 +390,7 @@ var filler = func() map[string]bool {
 
 // directional metrics already say which way the call went.
 var directional = map[string]bool{"calls_missed": true, "calls_inbound": true, "calls_outbound": true, "calls_internal": true,
-	"inbound_answer_rate_pct": true}
+	"inbound_answer_rate_pct": true, "calls_outside_hours": true, "calls_answered_outside_hours": true}
 
 func isTimeDim(d string) bool {
 	switch d {

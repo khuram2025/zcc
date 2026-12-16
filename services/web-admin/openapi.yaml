@@ -680,6 +680,14 @@ paths:
     get:
       summary: "Softphone login for the caller's own extension: {extension, sip_domain, ha1, display_name, wss_url}. Cache-Control no-store; 422 when the user has no extension."
       responses: { "200": { description: OK }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/agent/phones:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Extensions of this company with a phone signed in (desk phone, softphone or app), from pbx-control's registrations (zc.<tid>.pbx.cmd.registrations); hidden staff left out; reused for 5 s per company. Any member."
+      responses:
+        "200": { description: "{online: [extension], checked_at}" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /tenants/{tid}/agent/dial:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     post:

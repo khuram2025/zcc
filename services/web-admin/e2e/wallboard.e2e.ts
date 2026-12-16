@@ -1,6 +1,7 @@
 /**
  * Live wallboard (build plan P1-04 and P1-10). Serves dist/web with a stubbed session, a stubbed live
  * stream (snapshot, then ACD events), today's reporting batch and the AI live count, and checks:
+ *   - the intraday forecast (P1-05) as grey bars behind the hourly columns, with pace and the method's error;
  *   - the six tiles of the mock, incl. "Resolved by AI agents" from reports, the hourly chart split by who
  *     handled the conversation, Definitions and the full-screen button;
  *   - a queue below its own goal and abandon limit gets the supervisor banner and a "Below target" flag;
@@ -75,6 +76,17 @@ function serve(): Promise<{ url: string; close: () => void }> {
         return;
       }
       if (path === `/api/v1/tenants/${TID}/ai-agents/live`) return json(200, { live: 4, source: "voice-agent", agents: [{ id: "noor", name: "Noor", languages: ["en"], live: 4 }] });
+      if (path === `/api/v1/svc/reporting/tenants/${TID}/reporting/forecast/intraday`) {
+        const day = new Date().toISOString().slice(0, 10);
+        const fc: Record<number, number> = { 8: 70, 9: 110, 10: 120, 11: 90, 12: 60 };
+        const act: Record<number, number> = { 8: 83, 9: 117 };
+        return json(200, { queue: null, forecast: {
+          date: day, weekday: "Wednesday", time_zone: "UTC", available: true, weeks_used: 8, history_weeks: 11, method: "mean",
+          hours: Array.from({ length: 24 }, (_, h) => ({ hour: h, start: `${day}T${String(h).padStart(2, "0")}:00:00`, forecast: fc[h] ?? 0, low: 0, high: 0, actual: h <= 9 ? act[h] ?? 0 : null })),
+          total_forecast: 450, forecast_so_far: 180, actual_so_far: 200,
+          accuracy: { days_tested: 28, from: "", to: "", wape_pct: 12.4, daily_error_pct: 6.1, bias_pct: -1.2 },
+        } });
+      }
       if (path === `/api/v1/svc/reporting/tenants/${TID}/reporting/query/batch`) {
         const day = new Date().toISOString().slice(0, 10);
         const h = (n: number) => `${day} ${String(n).padStart(2, "0")}:00`;
@@ -137,6 +149,10 @@ try {
     check(["Waiting now", "Service level", "Answered today", "Resolved by AI agents", "Abandoned", "Agents available"].every((t) => tiles.includes(t)), "six tiles of the mock", tiles.slice(0, 400));
     check(tiles.includes("Resolved by AI agents 71 35.5% of today's conversations"), "AI tile from today's reports", tiles.match(/Resolved by AI agents.{0,60}/)?.[0]);
     check(tiles.includes("Conversations today by hour") && tiles.includes("Answered by people") && tiles.includes("09:00"), "hourly chart split by who handled it", tiles.match(/Conversations today by hour.{0,160}/)?.[0]);
+    const note = await page.getByTestId("forecast-note").innerText();
+    check(note.includes("forecast of 450 conversations today, the average Wednesday of the last 8 weeks") && note.includes("So far 200 against 180 expected (111%)")
+      && note.includes("off by 12.4% an hour and 6.1% a day"), "forecast note: total, pace so far and the method's error (P1-05)", note);
+    check((await page.locator("[data-ghost]").count()) === 5 && tiles.includes("12:00") && tiles.includes("Forecast"), "grey forecast bars for 08:00-12:00, chart widened to the forecast's hours", await page.locator("[data-ghost]").count());
     check(tiles.includes("4 more with AI agents now"), "live AI conversations counted next to sentiment");
     await page.getByRole("button", { name: "Definitions" }).click();
     const defs = page.getByRole("dialog", { name: "Definitions" });

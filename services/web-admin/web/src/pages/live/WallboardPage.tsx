@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { duration, phone, shortDuration, time } from "@/lib/format";
 import { bucketLabel, num, useBatch, type Spec } from "@/lib/analytics";
 import { useAiAgentsLive } from "@/lib/aiAgents";
+import { useIntradayForecast } from "@/lib/forecast";
 import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 import { Columns, color } from "@/components/charts/analytics";
 
@@ -58,6 +59,7 @@ export function WallboardPage() {
   const full = useFullScreen();
   const today = useBatch(tid, "wallboard", TODAY, TODAY_QUERIES);
   const aiLive = useAiAgentsLive(tid);
+  const fc = useIntradayForecast(tid);
 
   if (!live && status==="reconnecting") return <div role="status"><EmptyState title="Live connection interrupted" description="Reconnecting to the contact center. Check your network if this message persists." /></div>;
   if (!live) {
@@ -83,11 +85,20 @@ export function WallboardPage() {
   const aiResolved = num(aiTot, "resolved_by_ai");
   const aiRate = num(aiTot, "ai_resolution_rate_pct");
   const hourlyRows = today.data?.hourly?.result?.rows ?? [];
-  const hours = [...new Set(hourlyRows.map((r) => String(r.hour ?? "")).filter(Boolean))].sort();
+  // Hours of the chart: those with conversations, widened to the forecast's busy hours (grey bars, P1-05).
+  const forecast = fc.data?.available ? fc.data : null;
+  const hourOf = (v: string) => Number(v.slice(11, 13));
+  const seen = new Set(hourlyRows.map((r) => String(r.hour ?? "")).filter(Boolean).map(hourOf));
+  for (const f of forecast?.hours ?? []) if (f.forecast > 0) seen.add(f.hour);
+  const span = seen.size ? Array.from({ length: Math.max(...seen) - Math.min(...seen) + 1 }, (_, i) => Math.min(...seen) + i) : [];
+  const day = forecast?.date ?? String(hourlyRows[0]?.hour ?? "").slice(0, 10);
+  const hours = span.map((h) => `${day}T${String(h).padStart(2, "0")}:00:00`);
   const hourly = HOURLY_PARTS.map((p) => ({
     key: p.key, label: p.label, color: p.color,
-    values: hours.map((h) => hourlyRows.filter((r) => String(r.hour) === h && p.match.includes(String(r.handled_by))).reduce((a, r) => a + (num(r, "conversations") ?? 0), 0)),
+    values: span.map((h) => hourlyRows.filter((r) => hourOf(String(r.hour ?? "")) === h && p.match.includes(String(r.handled_by))).reduce((a, r) => a + (num(r, "conversations") ?? 0), 0)),
   }));
+  const ghost = forecast ? { key: "forecast", label: "Forecast", values: span.map((h) => forecast.hours[h]?.forecast ?? null) } : undefined;
+  const pace = forecast && forecast.forecast_so_far > 0 ? Math.round((forecast.actual_so_far / forecast.forecast_so_far) * 100) : null;
   const abandonRate = tot.offered ? (tot.abandoned / tot.offered) * 100 : null;
   const limits = queues.map((q) => q.abandon_limit_pct).filter((x): x is number => x != null);
   const abandonLimit = limits.length ? Math.min(...limits) : null;
@@ -183,7 +194,16 @@ export function WallboardPage() {
             <CardBody>
               {today.isError ? <p className="py-6 text-center text-[13px] text-muted-fg">Reports are not reachable right now.</p>
                 : hours.length === 0 ? <p className="py-6 text-center text-[13px] text-muted-fg">{today.isLoading ? "Loading" : "No conversations yet today."}</p>
-                : <Columns labels={hours.map((h) => bucketLabel(h, "hour"))} longLabels={hours.map((h) => bucketLabel(h, "hour", true))} series={hourly} height={190} totalLabel="Conversations" />}
+                : <Columns labels={hours.map((h) => bucketLabel(h, "hour"))} longLabels={hours.map((h) => bucketLabel(h, "hour", true))} series={hourly} ghost={ghost} height={190} totalLabel="Conversations" />}
+              <p className="mt-3 text-[12px] text-muted-fg" data-testid="forecast-note">
+                {forecast ? (
+                  <>
+                    Grey bars: forecast of {Math.round(forecast.total_forecast)} conversations today, the average {forecast.weekday} of the last {forecast.weeks_used} weeks.
+                    {pace != null && <> So far {Math.round(forecast.actual_so_far)} against {Math.round(forecast.forecast_so_far)} expected ({pace}%).</>}
+                    {forecast.accuracy && <> On the last {forecast.accuracy.days_tested} days this method was off by {forecast.accuracy.wape_pct}% an hour and {forecast.accuracy.daily_error_pct}% a day.</>}
+                  </>
+                ) : fc.data && !fc.data.available ? <>No forecast yet. {fc.data.reason}</> : fc.isError ? "The forecast is not available right now." : null}
+              </p>
             </CardBody>
           </Card>
 

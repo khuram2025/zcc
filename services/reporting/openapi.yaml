@@ -441,6 +441,63 @@ paths:
           description: Questions
           content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Question" } } } } } }
 
+  /api/v1/tenants/{tenant_id}/reporting/forecast/intraday:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - { name: date, in: query, schema: { type: string, format: date }, description: "Local day to forecast (default today); 400 days back to 14 ahead" }
+      - { name: time_zone, in: query, schema: { type: string }, description: "IANA zone; default the company's reporting time zone" }
+      - { name: queue, in: query, schema: { type: string }, description: "Queue id, name or number; only conversations that visited it count" }
+    get:
+      summary: Intraday forecast (build plan P1-05), conversations per hour for one day
+      description: >-
+        The mean of the same hour on the same weekday in the last 8 weeks (at least 4, else available is false with a
+        reason); low and high are the smallest and largest of those weeks. Hours that have started carry the actual count.
+        accuracy is the same method's error on the 28 days before (each forecast from its own past): WAPE over every hour,
+        mean daily error, and bias. Supervisors, tenant admins and services.
+      responses:
+        "200":
+          description: Forecast
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queue: { type: [object, "null"], properties: { id: { type: string }, name: { type: string }, display_name: { type: [string, "null"] } } }
+                  forecast:
+                    type: object
+                    properties:
+                      date: { type: string, format: date }
+                      weekday: { type: string }
+                      time_zone: { type: string }
+                      available: { type: boolean }
+                      reason: { type: string }
+                      weeks_used: { type: integer }
+                      history_weeks: { type: integer }
+                      method: { type: string }
+                      total_forecast: { type: number }
+                      forecast_so_far: { type: number }
+                      actual_so_far: { type: number }
+                      hours:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            hour: { type: integer, minimum: 0, maximum: 23 }
+                            start: { type: string, description: "Local time, YYYY-MM-DDTHH:00:00" }
+                            forecast: { type: number }
+                            low: { type: number }
+                            high: { type: number }
+                            actual: { type: [number, "null"] }
+                      accuracy:
+                        type: [object, "null"]
+                        properties:
+                          days_tested: { type: integer }
+                          from: { type: string, format: date }
+                          to: { type: string, format: date }
+                          wape_pct: { type: number }
+                          daily_error_pct: { type: number }
+                          bias_pct: { type: number, description: "Above 0: the forecast was too high" }
+        "422": { description: "Bad date, time_zone or queue" }
   /api/v1/tenants/{tenant_id}/reporting/customers/{customer_id}/conversations:
     parameters:
       - $ref: "#/components/parameters/TenantId"

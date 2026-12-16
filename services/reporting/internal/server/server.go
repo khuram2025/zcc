@@ -109,6 +109,9 @@ func (s *Server) Handler() http.Handler {
 	// Customer history (P1-02): agents see it while serving the customer.
 	h("GET "+t+"/customers/{customer_id}/conversations", roles("agent", "supervisor", "tenant_admin"), s.customerConversations)
 
+	// Intraday forecast (P1-05): the wallboard's grey bars.
+	h("GET "+t+"/forecast/intraday", read, s.intradayForecast)
+
 	h("GET "+t+"/settings", read, s.getSettings)
 	h("PUT "+t+"/settings", admin, s.putSettings)
 	return mux

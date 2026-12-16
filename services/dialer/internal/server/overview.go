@@ -271,7 +271,7 @@ func (s *Server) bestTimeReport(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"campaign_id": id, "enabled": c.BestTime.Enabled, "holdout_pct": c.BestTime.HoldoutPct,
 		"days": days, "groups": orEmpty(groups), "lift_pts": nil,
 		"method": "Hours ranked by smoothed answer rate (answers+1)/(dials+2) of the number's own history, UTC; " +
-			"numbers without an answer keep the default order; holdout records by id keep the default order (ADR 0012 section 10)."}
+			"numbers without an answer keep the default order; holdout records by id keep the default order (ADR 0012 section 11)."}
 	var a, b *store.BestTimeGroup
 	for i := range groups {
 		switch groups[i].Group {

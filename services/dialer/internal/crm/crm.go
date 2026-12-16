@@ -1,5 +1,5 @@
 // Package crm writes the result of every completed campaign attempt to the company's CRM or ERP through the
-// action framework (build plan P4-14, ADR 0012 section 11, ADR 0023): the AI gateway's binding check gives a
+// action framework (build plan P4-14, ADR 0012 section 12, ADR 0023): the AI gateway's binding check gives a
 // single-use grant for the action log_call_outcome with exactly these arguments, and services/integrations
 // runs it on the company's connection (the sandbox connector in tests). The attempt id is the tool-call id,
 // so the integrations run log makes a retry return the first record instead of writing a second one: one

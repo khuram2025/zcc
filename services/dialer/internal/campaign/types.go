@@ -101,7 +101,7 @@ type AISettings struct {
 // DefaultSuccessOutcomes count as a conversion when the AI agent ends a call with them.
 var DefaultSuccessOutcomes = []string{"resolved", "promised", "paid", "renewed", "booked", "accepted", "success"}
 
-// BestTimeSettings turn on best-time dialling (build plan P4-11, ADR 0012 section 10).
+// BestTimeSettings turn on best-time dialling (build plan P4-11, ADR 0012 section 11).
 type BestTimeSettings struct {
 	Enabled bool `json:"enabled"`
 	// HoldoutPct of records (by record id) keep the default order, so connect rates with and

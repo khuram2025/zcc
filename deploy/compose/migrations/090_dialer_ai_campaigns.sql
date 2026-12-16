@@ -1,5 +1,5 @@
 -- 090: outbound campaigns run by a named AI agent, per-call AI results, best-time groups and the write-back
--- of each attempt to the company's CRM (build plan P4-08, P4-11, P4-14; ADR 0012 sections 9-11).
+-- of each attempt to the company's CRM (build plan P4-08, P4-11, P4-14; ADR 0012 sections 10-12).
 --
 -- * dialer_campaigns: mode 'ai_agent' (the dialer hands every live answer to the AI agent in ai_agent_id
 --   instead of an ACD queue). Such a campaign needs no queue of its own: the AI agent hands callers who ask for a

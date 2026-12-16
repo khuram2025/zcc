@@ -8,7 +8,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/dialer/internal/compliance"
 )
 
-// Best-time dialling (build plan P4-11, ADR 0012 section 10).
+// Best-time dialling (build plan P4-11, ADR 0012 section 11).
 //
 // Every dial adds to the number's hour (UTC) in dialer_contact_hours: one dial, and one answer when a person
 // (or an unknown AMD result) picked up. Before a record is dialled, the engine ranks the hours in which the

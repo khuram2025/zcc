@@ -148,7 +148,7 @@ class NodeOverrides:
     timeout_s: int | None = None
     outcomes: list[str] | None = None
     outputs: list[str] | None = None
-    # Outbound campaign calls (build plan P4-08, ADR 0012 section 9), set by the dialer through pbx-control:
+    # Outbound campaign calls (build plan P4-08, ADR 0012 section 10), set by the dialer through pbx-control:
     # the opening line per language, the pack's "say you are automated" rule and the campaign's brief.
     greeting: dict[str, str] | None = None
     disclosure_required: bool | None = None

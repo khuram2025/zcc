@@ -271,6 +271,109 @@ only. It then:
 - rebuilds each compliance window from `dialer_attempts`;
 - puts records stuck in `dialing` with no open attempt back to pending.
 
+### 10. AI agent campaigns (mode `ai_agent`, build plan P4-08, migration 090)
+
+A campaign with `mode: "ai_agent"` names a published AI agent (`ai_agent_id`)
+instead of a queue. The queue is optional: it is where people take over when
+the AI is busy, off or asked for a person.
+
+- **Dial.** As for any campaign: compliance, AMD, retries. On a live answer
+  `call.cmd.dial` carries `on_answer: {type: "ai_agent", value: <agent id>,
+  language?, node?, inputs?, fallback?: {type: queue, value: 80xx}}`.
+  pbx-control opens a voice agent session for the customer (direction
+  `outbound`) instead of entering a queue. `node` holds the campaign's
+  `campaign_brief`, optional `greeting` and `disclosure_required`; `inputs`
+  holds the record's fields. A machine never reaches the AI.
+- **Disclosure.** `disclosure_required` is the pack's `ai_disclosure_required`.
+  The voice agent then says it is an automated assistant before anything else
+  and reports `disclosed` in `voice.ended`, stored as `ai_disclosed`. Packs
+  that list `ai_voice` in `consent_required_for` block numbers without
+  recorded consent (`no_consent`) before any dial.
+- **Connected.** `call.ai_started` counts as the connect for the abandon rule.
+  If the AI cannot take the call (`call.ai_unavailable`), the customer goes to
+  the fallback queue, and the queue events decide as for any campaign. Without
+  a fallback queue, nobody can take that call. Pacing stays at one line per free AI
+  session (`ai.max_concurrent`, default 5; `pacing.lines_per_agent` 1 to 3)
+  and drops back to one while the window's abandon rate is near the limit.
+- **Result.** `voice.ended` (outcome contained, handoff, abandoned or error,
+  flow outcome, summary) is stored on the attempt (`ai_*` columns). A contained
+  call whose flow outcome is a disposition code or a success outcome is
+  dispositioned by `ai:<agent>`. A handed-over call is dispositioned by the
+  person.
+- **Proof.** `internal/sim` runs a 500-number GB campaign with consent and
+  disclosure (`TestAIAgentCampaign500`), keeps abandons inside 3% and checks
+  that every AI call disclosed. `tests/phase4b_test.sh` runs the live path on
+  the lab trunk.
+
+### 11. Best time to call (build plan P4-11, migration 091)
+
+Every dial adds to the number's UTC hour in `dialer_contact_hours`: one dial,
+plus one answer when a person (or an unknown AMD result) picked up.
+
+**Method.** Before a record is dialled, the hours in which the number has
+answered at least once are ranked by `(answers + 1) / (dials + 2)`. That is
+the mean of a Beta(1, 1) prior updated with the number's own history, so one
+lucky answer does not outrank a steady hour. The record is called in the
+best-ranked hour that:
+- starts within `best_time.max_delay_hours` (plus up to 45 minutes of spread
+  by record id);
+- falls inside the calling hours of every zone the number may be in.
+
+If that hour is now, the record is dialled now. A number that never answered,
+or has no qualifying hour, keeps the default order (callbacks, priority, due
+time).
+
+**Holdout.** `best_time.holdout_pct` of records (by record id, default 20%)
+always keep the default order. Each attempt stores its group:
+- `best_time`
+- `control`
+- `no_history`
+
+`GET campaigns/{id}/best_time` reports dials and connect rate per group. The
+lift is `best_time` minus `control_with_history`, the controls that had
+history, so like is compared with like. The Campaigns page shows the lift on
+the connect-rate tile once there are enough calls.
+
+### 12. Results to the CRM (build plan P4-14, ADR 0023)
+
+When `results_to_crm` is on, every completed attempt gets `crm_status`
+`pending`. The CRM writer waits 15 s after the attempt (so the AI's report is
+in), then:
+1. asks the AI gateway's binding check (`tool_authorizations`) for
+   `log_call_outcome` with the exact arguments, using the dialer's own token
+   (kid `dialer`, bound to `service:dialer`);
+2. invokes the action on integrations with the grant. Arguments: attempt id,
+   campaign, phone, outcome, who handled it, disposition, AI outcome, summary
+   and the record's `external_ref`.
+
+The tool-call id is the attempt id and the conversation is
+`dialer-attempt:<id>`. A retry therefore replays the first run, so there is
+one record per attempt. The record is a sandbox `activity` in tests.
+- integrations runs `log_call_outcome` only for `service:dialer`, both the
+  caller token and the grant's source, so an AI agent cannot write call
+  records;
+- errors retry with backoff (Retry-After honoured);
+- after 8 tries or a policy deny, `crm_status` is `failed` with the reason;
+- on success it is `written` with `crm_ref`.
+
+The CRM writer runs only when `DIALER_SIGNING_KEY_FILE`, `AI_GATEWAY_URL` and
+`INTEGRATIONS_URL` are set (`deploy/compose/service-keys.sh` makes the key).
+
+`zen_report_reader` gets `ai_outcome`, `ai_disclosed`, `best_time_group` and
+`crm_status`. It does not get `ai_summary`, `crm_ref`, `crm_error` or the
+contact-hours table.
+
+**Overview API.** `GET campaigns/overview?tz=` feeds the Campaigns page. It
+returns today's tiles (calls placed, connect rate and best-time lift,
+conversions, share handled end to end by AI, abandon rate against the pack
+limit) and per campaign:
+- figures;
+- today's funnel;
+- calls per hour;
+- calling window;
+- lines;
+- source label.
+
 ## Consequences
 
 - The legal limits are data, so a new country is a reviewed pack, not code.

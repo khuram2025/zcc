@@ -162,6 +162,10 @@ in-memory synthetic orders, bookings and cases; `INTEGRATIONS_SANDBOX=0` hides i
 capabilities so the framework is tested without any vendor account. Oracle, Dynamics and Salesforce
 implement the same interface in P3.
 
+`log_call_outcome` (write, P4-14) records a campaign attempt's result as an activity. It is the first
+action limited to one caller (`only_for: service:dialer`, checked on the caller token and on the grant's
+source), because no AI agent should write call records; ADR 0012 section 12 describes the dialer side.
+
 ### 8. Company permissions (P3-03)
 
 A company admin sets, per action (a tool in the gateway's policy) and actor, what the action needs:

@@ -57,6 +57,11 @@ in front of the phone system.
   (`POST .../tools/runs/{run_id}/undo`) within 24 h, refused if the record changed since; per-tenant
   rate limits per action (429); results trimmed to 4 KB for the model. The `sandbox` connector keeps
   synthetic orders, bookings and cases in memory, with no network (`INTEGRATIONS_SANDBOX=0` hides it).
+- **Campaign call results** (P4-14, ADR 0012 section 12): `log_call_outcome` writes one activity per
+  completed dialer attempt (the attempt id is the tool-call id, so a retry returns the first record). Only
+  the dialer may run it: the caller token and the grant's source must both be `service:dialer`
+  (`caller_not_allowed` / `grant_invalid`, 403), so an AI agent cannot write call records. The sandbox
+  keeps them as `activity` records (`ACT-90001`...).
 
 - **Health and activity** (P3-11): every enabled connection is checked every
   `INTEGRATIONS_HEALTH_INTERVAL` (default `30s`, `off` to stop; the worst case from a break to red is one interval plus the 10 s check timeout), four at a time, 10 s each; a change

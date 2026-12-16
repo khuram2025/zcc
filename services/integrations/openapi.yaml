@@ -344,7 +344,7 @@ paths:
   /api/v1/tenants/{tenant_id}/integrations/tools/{tool}/invoke:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
-      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket, get_record, search_records, create_booking, update_case, undo_action] } }
+      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket, get_record, search_records, create_booking, update_case, undo_action, log_call_outcome] } }
     post:
       summary: Run an action (service tokens only)
       description: |

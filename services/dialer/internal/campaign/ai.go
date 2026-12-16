@@ -12,7 +12,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/dialer/internal/phone"
 )
 
-// Campaigns run by an AI agent (build plan P4-08, ADR 0012 section 9).
+// Campaigns run by an AI agent (build plan P4-08, ADR 0012 section 10).
 //
 // The dialer places the call as for any campaign (AMD, compliance, retries). On a live answer pbx-control opens
 // a voice agent session for the campaign's AI agent instead of entering an ACD queue (on_answer type ai_agent).

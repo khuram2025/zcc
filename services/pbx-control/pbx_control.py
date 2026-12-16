@@ -34,7 +34,7 @@ the call/extension (else tenant_mismatch):
   zc.<tid>.call.cmd.dial           {call_id, to_number, caller_id_number, caller_id_name?, ring_timeout_seconds, amd?, on_answer, origin}
                                     customer first (ADR 0004 section 4); events call.* (direction outbound, origin) + call.amd;
                                     on_answer {type: queue, ...} or {type: ai_agent, value: <agent id>, language?, node?,
-                                    inputs?, fallback?: {type: queue, value: 80xx}} (ADR 0012 section 9: the live answer
+                                    inputs?, fallback?: {type: queue, value: 80xx}} (ADR 0012 section 10: the live answer
                                     opens a voice agent session; call.ai_started / call.ai_unavailable follow)
   zc.<tid>.call.cmd.recording      {call_id, action: start|pause|resume|stop, reason?: policy|on_demand}   (ADR 0021)
                                     start records the A-leg in stereo (left = the A-leg's party) to
@@ -2080,7 +2080,7 @@ class Control:
         return rep
 
     def clean_ai_on_answer(self, oa):
-        """on_answer {type: ai_agent, value: <agent id>, language?, node?, inputs?, fallback?} (ADR 0012 section 9):
+        """on_answer {type: ai_agent, value: <agent id>, language?, node?, inputs?, fallback?} (ADR 0012 section 10):
         a live answer opens a voice agent session instead of a queue entry. fallback is where the caller goes
         when the AI cannot take the call or the session dies (a queue, by number)."""
         v = str(oa.get("value", ""))
@@ -2240,7 +2240,7 @@ class Control:
                         await self.esl.api(f"uuid_kill {call_id} NORMAL_CLEARING")
                     return
             if "ai_agent" in d["on_answer"]:
-                # live answer of an AI agent campaign: the voice agent takes the call (ADR 0012 section 9). The
+                # live answer of an AI agent campaign: the voice agent takes the call (ADR 0012 section 10). The
                 # session's caller is the customer, not the campaign's caller ID on the channel.
                 target = dict(d["on_answer"]["ai_agent"])
                 target["caller_number"], target["direction"] = d["to"], "outbound"

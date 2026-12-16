@@ -303,7 +303,7 @@ func runUpdateCase(s *Server, ctx context.Context, tid string, raw json.RawMessa
 	return o, nil
 }
 
-// ---- campaign call results (build plan P4-14, ADR 0012 section 11) ---------------------------------------
+// ---- campaign call results (build plan P4-14, ADR 0012 section 12) ---------------------------------------
 
 var callOutcomeSchema = obj([]string{"campaign", "attempt_id", "customer_phone", "outcome", "handled_by", "summary"}, map[string]any{
 	"campaign":        map[string]any{"type": "string", "minLength": 1, "maxLength": 80},

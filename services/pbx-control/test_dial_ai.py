@@ -1,4 +1,4 @@
-"""AI agent campaigns in pbx-control (ADR 0012 section 9): call.cmd.dial with on_answer type ai_agent. A live
+"""AI agent campaigns in pbx-control (ADR 0012 section 10): call.cmd.dial with on_answer type ai_agent. A live
 answer (after AMD) opens a voice agent session with the customer as the caller; a machine never reaches the AI;
 when the voice runtime does not answer the caller goes to the campaign's fallback queue. Fake event socket and
 fake NATS; synthetic +999 numbers only.

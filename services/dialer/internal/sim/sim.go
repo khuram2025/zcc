@@ -238,7 +238,7 @@ func (w *World) Originate(_ context.Context, _ string, r campaign.OriginateReque
 	return campaign.Reply{OK: true, CallID: id}
 }
 
-// aiAnswer is pbx-control opening a voice agent session for a live answer (ADR 0012 section 9). Without a free
+// aiAnswer is pbx-control opening a voice agent session for a live answer (ADR 0012 section 10). Without a free
 // session the caller goes to the fallback queue (call.ai_unavailable); the AI hands a share of its calls to a
 // person through the same queue.
 func (w *World) aiAnswer(callID string, oa campaign.OnAnswer, maxWait time.Duration) {

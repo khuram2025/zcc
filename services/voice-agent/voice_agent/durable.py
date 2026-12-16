@@ -1,4 +1,4 @@
-"""Durable voice sessions (build plan P2-07, ADR 0011 section 9).
+"""Durable voice sessions (build plan P2-07, ADR 0011 section 10).
 
 A voice agent process can die in the middle of a call (crash, out of memory, host restart, `docker kill`).
 The caller must then reach a person within 3 seconds, and the person must still get the handover brief.

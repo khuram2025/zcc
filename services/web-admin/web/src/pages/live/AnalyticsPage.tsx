@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarRange, Headset, LayoutDashboard, ListOrdered, PhoneCall } from "lucide-react";
+import { CalendarRange, Headset, LayoutDashboard, ListOrdered, MessagesSquare, PhoneCall } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useTenantId } from "@/lib/session";
 import { ServiceGate } from "@/lib/svc";
@@ -11,18 +11,20 @@ import { OverviewSection } from "@/components/analytics/OverviewSection";
 import { QueuesSection } from "@/components/analytics/QueuesSection";
 import { AgentsSection } from "@/components/analytics/AgentsSection";
 import { AllCallsSection } from "@/components/analytics/AllCallsSection";
+import { ConversationsSection } from "@/components/analytics/ConversationsSection";
 
-export type Section = "overview" | "queues" | "agents" | "calls";
+export type Section = "overview" | "conversations" | "queues" | "agents" | "calls";
 
 const SECTIONS: Array<{ id: Section; label: string; icon: ReactNode; hint: string }> = [
   { id: "overview", label: "Overview", icon: <LayoutDashboard />, hint: "Every call across the company: volume, results, busiest times, people and lines" },
+  { id: "conversations", label: "Conversations", icon: <MessagesSquare />, hint: "Customer conversations: AI and agent resolution, satisfaction and first-contact resolution" },
   { id: "queues", label: "Queues", icon: <ListOrdered />, hint: "Service level, waiting and abandoned calls, per queue" },
   { id: "agents", label: "Agents", icon: <Headset />, hint: "Handled contacts, handle time, occupancy and every extension's calls" },
   { id: "calls", label: "All calls", icon: <PhoneCall />, hint: "Every call with filters, search, recordings and export" },
 ];
 
 /**
- * Analytics (supervisors and tenant admins): ?section=overview|queues|agents|calls and
+ * Analytics (supervisors and tenant admins): ?section=overview|conversations|queues|agents|calls and
  * ?time_period=today|yesterday|7d|30d|90d|6m|12m|wtd|mtd|lm|ytd|custom (&from=&to= as YYYY-MM-DD),
  * plus drill-downs (&queue=, &agent=, &extension=) so any view can be bookmarked or shared.
  */
@@ -71,6 +73,7 @@ export function AnalyticsPage() {
       ) : (
         <ServiceGate service="reporting">
           {section === "overview" && <OverviewSection tid={tid} sel={sel} go={go} />}
+          {section === "conversations" && <ConversationsSection tid={tid} sel={sel} />}
           {section === "queues" && <QueuesSection tid={tid} sel={sel} queue={params.get("queue")} setQueue={(q) => nav({ queue: q })} go={go} />}
           {section === "agents" && <AgentsSection tid={tid} sel={sel} agent={params.get("agent")} setAgent={(a) => nav({ agent: a })} go={go} />}
         </ServiceGate>

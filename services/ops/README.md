@@ -12,7 +12,7 @@ Appliance operations for ZenConnect (build plan P6-03, P6-04, P6-09, P6-13): one
 | Support bundle | A tar.gz with status, alerts, metrics, warning/error log lines and settings counts. Secrets, e-mail addresses, phone numbers, SIP addresses, conversation text and names are removed; tested with planted values. | `internal/bundle`, `internal/redact` |
 | Backups | Reads the status files `zenctl backup --scheduled` and `zenctl restore-test` write, and alerts on a failed or missing backup or restore drill. | `internal/probe/backups.go` |
 | Licence | Offline Ed25519-signed licence file: agents, AI agents, messaging channels, expiry, optional appliance binding. Warnings from 90% of a limit and 30 days before expiry; an expired or exceeded licence only warns for 30 days, then blocks adding more of what is over. **A licence never ends or refuses a call, chat or AI session.** | `internal/licence` |
-| Configuration history | Migration 094 records every change to 56 settings tables (who, when, before and after, secrets redacted) by trigger. Revert one change; export a company's settings and import them on another appliance (dry run by default). | `internal/cfgsync` |
+| Configuration history | Migration 094 records every change to 56 settings tables (who, when, before and after, secrets redacted) by trigger; 114 adds 5 later ones (AI budgets, reminders, data retention, two-step and password/session rules). A new settings table registers itself with `SELECT cfg_track_table(...)` in its own migration. Revert one change; export a company's settings and import them on another appliance (dry run by default). | `internal/cfgsync` |
 
 ## Running
 

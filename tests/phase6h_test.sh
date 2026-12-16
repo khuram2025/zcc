@@ -14,6 +14,8 @@
 #   everywhere "Sign out everywhere else" ends the other browser and app sessions and keeps this one; an
 #              administrator signs a person out of everything; agents cannot
 #   audit      rule changes, locks, unlock, password changes and sign-outs are audited, never a password
+#   history    the rule changes are in the settings history (who, before, after; migration 114) and in the
+#              company's settings export
 #   tests/phase6h_test.sh            all checks (they build on each other: run them together)
 # Signs in as the platform admin from secrets/web-admin-logins.txt (read by the script, never printed). The session
 # store is read with the password from .env passed by environment, never on a command line.
@@ -27,7 +29,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rules reuse lock sessions everywhere audit)
+ALL=(defaults rules reuse lock sessions everywhere audit history)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -218,10 +220,23 @@ check_audit() {
     fail audit "$got, leak $leak"
 }
 
+check_history() {
+  local n who ex row
+  n=$(q "SELECT count(*) FROM cfg_changes WHERE tenant_id = '$T' AND table_name = 'auth_sign_in_policy'")
+  who=$(q "SELECT count(*) FROM cfg_changes c JOIN web_users u ON u.id = c.actor_user WHERE c.tenant_id = '$T' AND c.table_name = 'auth_sign_in_policy' AND u.email = '$A'")
+  local first; first=$(q "SELECT new_row->>'min_length' || '/' || coalesce(old_row->>'min_length', '-') FROM cfg_changes WHERE tenant_id = '$T' AND table_name = 'auth_sign_in_policy' ORDER BY id LIMIT 1")
+  ex=$(http admin GET "/svc/ops/tenants/$T/config/export")
+  row=$(jq -c '[.tables[] | select(.table == "auth_sign_in_policy") | .rows[] | {min_length, history_count}]' "$WORK/out" 2>/dev/null)
+  info "settings history rows for the rules: $n (by the administrator: $who; first change min_length new/old $first); export $ex: $row"
+  [ "${n:-0}" -ge 4 ] && [ "$who" = "$n" ] && [ "$first" = "12/-" ] && [ "$ex" = 200 ] && [ "$row" = '[{"min_length":12,"history_count":3}]' ] &&
+    pass history "rule changes are in the settings history with who made them, and in the settings export" ||
+    fail history "n $n who $who first $first export $ex $row"
+}
+
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rules) check_rules ;; reuse) check_reuse ;; lock) check_lock ;;
-    sessions) check_sessions ;; everywhere) check_everywhere ;; audit) check_audit ;;
+    sessions) check_sessions ;; everywhere) check_everywhere ;; audit) check_audit ;; history) check_history ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

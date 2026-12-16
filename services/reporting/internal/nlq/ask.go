@@ -53,6 +53,9 @@ type Asker struct {
 	Repairs int
 	// Narrate asks the model for a short written answer after the query ran.
 	Narrate bool
+	// Rules answers the questions the built-in rules cover (RulesPlan) without a model call; the rest go to
+	// the model. With GW nil only the rules answer.
+	Rules bool
 }
 
 // Answer is what /analytics/ask returns.
@@ -66,6 +69,7 @@ type Answer struct {
 	Result          *semantic.Result `json:"result,omitempty"`
 	Narrative       string           `json:"narrative,omitempty"`
 	NarrativeSource string           `json:"narrative_source,omitempty"` // model or template
+	Planner         string           `json:"planner,omitempty"`          // rules or model: who chose the query
 	DrillDown       *DrillDown       `json:"drill_down,omitempty"`
 	Provider        string           `json:"provider,omitempty"`
 	Model           string           `json:"model,omitempty"`
@@ -100,6 +104,17 @@ func (a *Asker) Ask(ctx context.Context, tid, user, token, question, tz string) 
 		a.record(context.WithoutCancel(ctx), tid, user, ans)
 	}()
 
+	if a.Rules {
+		if done, err := a.byRules(ctx, tid, question, tz, ans); done {
+			return ans, err
+		}
+	}
+	if a.GW == nil {
+		ans.Status = "clarify"
+		ans.Message = "I can answer questions about a metric and a period, such as \"service level on sales last week\". " +
+			"For other questions the AI planner needs to be turned on."
+		return ans, nil
+	}
 	prompt, err := a.systemPrompt(ctx, tid, tz)
 	if err != nil {
 		ans.Status, ans.Message = "failed", "Could not load the report catalog."
@@ -202,6 +217,7 @@ func (a *Asker) Ask(ctx context.Context, tid, user, token, question, tz string) 
 		return ans, err
 	}
 	ans.Status = "answered"
+	ans.Planner = "model"
 	ans.Query = &plan.Spec
 	ans.Explanation = res.Explanation
 	ans.Result = res
@@ -217,6 +233,41 @@ func (a *Asker) Ask(ctx context.Context, tid, user, token, question, tz string) 
 }
 
 const http403 = 403
+
+// byRules answers with the built-in rules when they cover the question and the query compiles. done is
+// false when the model should take it.
+func (a *Asker) byRules(ctx context.Context, tid, question, tz string, ans *Answer) (bool, error) {
+	queues, agents, err := a.Store.Entities(ctx, tid)
+	if err != nil {
+		return false, nil
+	}
+	spec, ok := RulesPlan(question, a.Engine.Now(), queues, agents)
+	if !ok {
+		return false, nil
+	}
+	plan, err := a.Engine.Plan(ctx, tid, withTZ(spec, tz), false)
+	if err != nil {
+		return false, nil // e.g. metrics of two sources without a shared dimension: the model may do better
+	}
+	res, err := a.Engine.RunPlan(ctx, tid, plan, report.RunOptions{})
+	if err != nil {
+		ans.Status = "failed"
+		ans.Query = &plan.Spec
+		ans.Explanation = semantic.Default.Explain(plan)
+		ans.Message = "The report could not run: " + err.Error()
+		if errors.Is(err, report.ErrBusy) || errors.Is(err, report.ErrTimeout) {
+			return true, nil
+		}
+		return true, err
+	}
+	ans.Status, ans.Planner = "answered", "rules"
+	ans.Query = &plan.Spec
+	ans.Explanation = res.Explanation
+	ans.Result = res
+	ans.DrillDown = drillDown(plan)
+	ans.Narrative, ans.NarrativeSource = Template(res), "template"
+	return true, nil
+}
 
 func withTZ(s semantic.Spec, tz string) semantic.Spec {
 	if s.TimeZone == "" && tz != "" {

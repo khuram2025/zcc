@@ -129,8 +129,15 @@ func run(log *slog.Logger) error {
 		}
 		asker = &nlq.Asker{Engine: eng, Store: st, Log: log, Route: env("AI_GATEWAY_ROUTE", "analytics"),
 			Narrate: os.Getenv("ANALYTICS_NARRATE") == "true", GW: gw}
+	} else if os.Getenv("REPORTING_NLQ_RULES") != "off" {
+		log.Warn("AI_GATEWAY_URL not set: plain-language analytics answers only the questions its built-in rules cover")
+		asker = &nlq.Asker{Engine: eng, Store: st, Log: log}
 	} else {
 		log.Warn("AI_GATEWAY_URL not set: plain-language analytics is off")
+	}
+	if asker != nil {
+		// Built-in rules first (P2-16): common questions need no model call; REPORTING_NLQ_RULES=off sends all to the model.
+		asker.Rules = os.Getenv("REPORTING_NLQ_RULES") != "off"
 	}
 
 	srv := &server.Server{

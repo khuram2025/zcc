@@ -1,54 +1,309 @@
-import { Bot, Radio } from "lucide-react";
-import { useAiAgentsLive, type AiAgentsLive } from "@/lib/aiAgents";
-import { useTenantId } from "@/lib/session";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Archive, Bot, FileClock, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
+import { useAiAgentsLive } from "@/lib/aiAgents";
+import {
+  AGENT_ID, idFromName, starterDefinition, statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
+  type AgentDefinition, type RegistryAgent,
+} from "@/lib/aiAgentRegistry";
+import { ApiError, errorText, isMissing } from "@/lib/api";
+import { relative } from "@/lib/format";
+import { rolesIn, useMe, useTenantId } from "@/lib/session";
+import { svc } from "@/lib/svc";
 import { PageHeader } from "@/components/ui/misc";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Field, Input, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { DataTable, KpiTile, StatusPill, type Column } from "@/components/ds";
 
 const LANG: Record<string, string> = { ar: "Arabic", en: "English" };
 const language = (code: string) => LANG[code.split("-")[0]!.toLowerCase()] ?? code;
 
+/** One row of the table: a registry agent, or an agent from the voice agent's config file (read-only here). */
+interface Row {
+  id: string;
+  name: string;
+  languages: string[];
+  live: number;
+  registry: RegistryAgent | null;
+}
+
+interface QueueOption { name: string; display_name: string; number: string | null }
+
+function useQueues(tid: string) {
+  return useQuery({
+    queryKey: ["acd", tid, "queues"],
+    queryFn: () => svc<{ items: QueueOption[] }>("acd", `tenants/${tid}/queues?limit=200`),
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+function queueOptions(queues: QueueOption[] | undefined, current?: string) {
+  const opts = (queues ?? []).map((q) => ({ value: q.name, label: `${q.display_name || q.name}${q.number ? ` (${q.number})` : ""}` }));
+  if (current && !opts.some((o) => o.value === current)) opts.unshift({ value: current, label: `${current} (not found)` });
+  return opts;
+}
+
 /**
- * AI agents (build plan P0-03 menu entry; the full page with the AI team table, tiles and the agent
- * builder is P2-01 to P2-03). For now: the live count, and each AI agent with the calls it has now.
+ * AI agents (build plan P2-03 on the P2-01 registry): every AI agent with its status, published version,
+ * handover queue and live calls. Company admins create agents, edit the draft, publish, roll back to
+ * an earlier version and archive; supervisors see the same screen read-only.
  */
 export function AiAgentsPage() {
   const tid = useTenantId();
-  const q = useAiAgentsLive(tid);
-  const d = q.data;
-  const columns: Array<Column<AiAgentsLive["agents"][number]>> = [
+  const { data: me } = useMe();
+  const canEdit = rolesIn(me).has("tenant_admin");
+  const live = useAiAgentsLive(tid);
+  const reg = useRegistryAgents(tid);
+  const [open, setOpen] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const noRegistry = reg.isError && isMissing(reg.error);
+
+  const rows = useMemo<Row[]>(() => {
+    const liveById = new Map((live.data?.agents ?? []).map((a) => [a.id, a]));
+    const out: Row[] = (reg.data?.items ?? []).map((r) => ({
+      id: r.agent_id, name: r.name, languages: r.languages ?? [], live: liveById.get(r.agent_id)?.live ?? 0, registry: r,
+    }));
+    const known = new Set(out.map((r) => r.id));
+    for (const a of live.data?.agents ?? []) if (!known.has(a.id)) out.push({ id: a.id, name: a.name, languages: a.languages, live: a.live, registry: null });
+    return out;
+  }, [live.data, reg.data]);
+
+  const items = reg.data?.items ?? [];
+  const published = items.filter((a) => a.status === "published").length;
+  const drafts = items.filter((a) => a.status === "draft" || (a.status === "published" && a.draft_version !== null)).length;
+
+  const columns: Array<Column<Row>> = [
     {
       key: "name", header: "AI agent", sort: (a) => a.name,
       cell: (a) => (
         <span className="flex items-center gap-2 font-medium">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ai/10 text-ai" aria-hidden><Bot className="h-4 w-4" /></span>
-          {a.name}
+          {a.registry ? (
+            <button type="button" className="rounded text-left hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              onClick={(e) => { e.stopPropagation(); setOpen(a.id); }}>
+              <span className="sr-only">Open </span>{a.name}
+              <span className="block text-[12px] font-normal text-muted-fg">{a.id}</span>
+            </button>
+          ) : (
+            <span>{a.name}<span className="block text-[12px] font-normal text-muted-fg">Built in, from the configuration file</span></span>
+          )}
         </span>
       ),
     },
+    {
+      key: "status", header: "Status", sort: (a) => a.registry?.status ?? "config",
+      cell: (a) => {
+        if (!a.registry) return <StatusPill tone="info">Built in</StatusPill>;
+        const s = statusOf(a.registry);
+        return (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <StatusPill tone={s.tone} dot>{s.label}</StatusPill>
+            {s.changes && <StatusPill tone="warning">Unpublished changes</StatusPill>}
+          </span>
+        );
+      },
+    },
     { key: "languages", header: "Languages", cell: (a) => a.languages.map(language).join(", ") || "Not set", priority: 2 },
+    { key: "queue", header: "Hands over to", cell: (a) => a.registry?.handoff_queue ?? <span className="text-muted-fg">Not set</span>, priority: 3 },
+    { key: "tools", header: "Actions", align: "right", cell: (a) => a.registry?.tools ?? "", priority: 3 },
+    { key: "updated", header: "Changed", cell: (a) => (a.registry ? relative(a.registry.updated_at) : ""), sort: (a) => a.registry?.updated_at ?? "", priority: 2 },
     {
       key: "live", header: "Live now", align: "right", sort: (a) => a.live,
       cell: (a) => (a.live > 0 ? <StatusPill tone="ai" pulse>{a.live} live</StatusPill> : <span className="text-muted-fg">Idle</span>),
     },
   ];
+
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-      <PageHeader title="AI agents" description="AI agents answering calls for your contact center, and the calls they are on now." />
+      <PageHeader
+        title="AI agents"
+        description="AI agents answering calls for your contact center: what each one runs now, its changes waiting to go live, and the calls it is on."
+        actions={canEdit && !noRegistry ? <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />New AI agent</Button> : undefined}
+      />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiTile label="Live AI calls" value={d?.live ?? null} icon={<Radio />} loading={q.isLoading}
-          hint={d?.source === "unavailable" ? "The voice agent is not answering" : d?.source === "demo" ? "Demo company" : undefined} />
-        <KpiTile label="AI agents" value={d ? d.agents.length : null} icon={<Bot />} loading={q.isLoading} />
+        <KpiTile label="Live AI calls" value={live.data?.live ?? null} icon={<Radio />} loading={live.isLoading}
+          hint={live.data?.source === "unavailable" ? "The voice agent is not answering" : live.data?.source === "demo" ? "Demo company" : undefined} />
+        <KpiTile label="Taking calls" value={reg.data ? published : null} icon={<Bot />} loading={reg.isLoading}
+          hint={noRegistry ? "Agent versions are not installed on this system" : undefined} />
+        <KpiTile label="Drafts and changes" value={reg.data ? drafts : null} icon={<FileClock />} loading={reg.isLoading} />
+        <KpiTile label="Built in" value={live.data ? rows.filter((r) => !r.registry).length : null} icon={<Bot />} loading={live.isLoading}
+          hint="From the voice agent's configuration file" />
       </div>
       <div className="mt-5">
         <DataTable
-          caption="AI agents and their live calls"
+          caption="AI agents, their status and live calls"
           columns={columns}
-          rows={d?.agents ?? []}
+          rows={rows}
           rowKey={(a) => a.id}
           initialSort={{ key: "live", dir: "desc" }}
-          empty={q.isError ? "AI agents could not be loaded. Try again in a moment." : q.isLoading ? "Loading AI agents" : "No AI agents yet"}
+          onRowClick={(a) => a.registry && setOpen(a.id)}
+          empty={reg.isError && !noRegistry ? "AI agents could not be loaded. Try again in a moment."
+            : reg.isLoading || live.isLoading ? "Loading AI agents" : canEdit ? "No AI agents yet. Create one to start." : "No AI agents yet"}
         />
       </div>
+      {open && <AgentDialog tid={tid} aid={open} canEdit={canEdit} onClose={() => setOpen(null)} />}
+      {creating && <NewAgentDialog tid={tid} onClose={() => setCreating(false)} onCreated={(aid) => { setCreating(false); setOpen(aid); }} />}
     </div>
   );
 }
+
+function NewAgentDialog({ tid, onClose, onCreated }: { tid: string; onClose: () => void; onCreated: (aid: string) => void }) {
+  const { create } = useRegistryActions(tid);
+  const queues = useQueues(tid);
+  const [name, setName] = useState("");
+  const [id, setId] = useState("");
+  const [idTouched, setIdTouched] = useState(false);
+  const [lang, setLang] = useState("en");
+  const [queue, setQueue] = useState("");
+  const agentId = idTouched ? id : idFromName(name);
+  const err = create.error instanceof ApiError ? create.error : null;
+  const idError = agentId && !AGENT_ID.test(agentId) ? "2-40 lower-case letters, digits, - and _, starting with a letter" : err?.fieldError("agent_id");
+  const submit = () => create.mutate(
+    { agent_id: agentId, definition: starterDefinition(name, lang, queue || undefined), note: "Created" },
+    { onSuccess: () => onCreated(agentId) },
+  );
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()} title="New AI agent"
+      description="It starts as a draft. Callers reach it only after you publish it."
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button onClick={submit} loading={create.isPending} disabled={!name.trim() || !agentId || !!idError}>Create draft</Button>
+      </>}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <Field label="Name" htmlFor="na-name" error={err?.fieldError("definition.name")}>
+          <Input id="na-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Order help" autoFocus maxLength={80} />
+        </Field>
+        <Field label="Agent id" htmlFor="na-id" hint="Used in IVR flows and reports. It cannot be changed later." error={idError}>
+          <Input id="na-id" value={agentId} onChange={(e) => { setIdTouched(true); setId(e.target.value); }} spellCheck={false} aria-invalid={!!idError} />
+        </Field>
+        <Field label="Language" htmlFor="na-lang">
+          <Select id="na-lang" value={lang} onValueChange={setLang} options={[{ value: "en", label: "English" }, { value: "ar", label: "Arabic" }]} />
+        </Field>
+        <Field label="Hands over to" htmlFor="na-queue" hint="The queue of people who take the call when the AI agent cannot help. Needed before publishing.">
+          {queues.isError
+            ? <Input id="na-queue" value={queue} onChange={(e) => setQueue(e.target.value)} placeholder="Queue name, e.g. support" />
+            : <Select id="na-queue" value={queue} onValueChange={setQueue} options={queueOptions(queues.data?.items)} placeholder="Choose a queue" />}
+        </Field>
+        {err && !err.errors.length && <p role="alert" className="text-[13px] text-danger">{errorText(err)}</p>}
+      </form>
+    </Dialog>
+  );
+}
+
+function AgentDialog({ tid, aid, canEdit, onClose }: { tid: string; aid: string; canEdit: boolean; onClose: () => void }) {
+  const detail = useRegistryAgent(tid, aid);
+  const versions = useAgentVersions(tid, aid);
+  const queues = useQueues(tid);
+  const { saveDraft, publish, archive } = useRegistryActions(tid);
+  const a = detail.data;
+  const source = a?.draft ?? a?.published ?? null;
+  const [def, setDef] = useState<AgentDefinition | null>(null);
+  const [json, setJson] = useState<string | null>(null);
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+
+  // Start editing from the draft, or from the published version when there is no draft.
+  useEffect(() => { if (source) setDef(source.definition); }, [source?.version, a?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const s = a ? statusOf(a) : null;
+  const dirty = !!def && !!source && JSON.stringify(def) !== JSON.stringify(source.definition);
+  const actionError = [saveDraft.error, publish.error].find((e) => e instanceof ApiError) as ApiError | undefined;
+  const queueError = actionError?.fieldError("handoff.queue");
+
+  const set = (patch: Partial<AgentDefinition>) => setDef((d) => (d ? { ...d, ...patch } : d));
+  const current = (): AgentDefinition | null => {
+    if (json === null) return def;
+    try { const v = JSON.parse(json) as AgentDefinition; setJsonError(null); return v; } catch (e) { setJsonError(`Not valid JSON: ${(e as Error).message}`); return null; }
+  };
+  const save = () => { const d = current(); if (d) saveDraft.mutate({ aid, definition: d }, { onSuccess: () => { setJson(null); setDef(d); } }); };
+  const canPublishDraft = !!a && a.draft_version !== null && !dirty && json === null;
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()} wide
+      title={a?.name ?? "AI agent"}
+      description={a ? <span className="flex flex-wrap items-center gap-1.5"><span>{aid}</span>{s && <StatusPill tone={s.tone} dot>{s.label}</StatusPill>}{s?.changes && <StatusPill tone="warning">Unpublished changes</StatusPill>}</span> : aid}
+      footer={canEdit && a ? <>
+        {a.status !== "archived" && (confirmArchive
+          ? <Button variant="outlineDanger" loading={archive.isPending} onClick={() => archive.mutate({ aid }, { onSuccess: onClose })}>Archive: stop taking calls</Button>
+          : <Button variant="ghost" onClick={() => setConfirmArchive(true)}><Archive className="h-4 w-4" />Archive</Button>)}
+        <span className="flex-1" />
+        <Button variant="secondary" onClick={save} loading={saveDraft.isPending} disabled={!dirty && json === null}><Save className="h-4 w-4" />Save draft</Button>
+        <Button onClick={() => publish.mutate({ aid })} loading={publish.isPending} disabled={!canPublishDraft}
+          title={dirty ? "Save the draft first" : a.draft_version === null ? "No draft to publish" : undefined}>
+          <Rocket className="h-4 w-4" />Publish draft
+        </Button>
+      </> : undefined}>
+      {detail.isLoading && <p className="text-[13px] text-muted-fg">Loading</p>}
+      {detail.isError && <p role="alert" className="text-[13px] text-danger">{errorText(detail.error)}</p>}
+      {a && def && (
+        <div className="space-y-5">
+          {actionError && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-[13px] text-danger dark:text-red-300">{actionError.title}{actionError.detail ? `: ${actionError.detail}` : ""}</p>}
+          <section aria-labelledby="ag-def" className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="ag-def" className="text-[14px] font-semibold">
+                {a.draft ? `Draft, version ${a.draft.version}` : `Version ${a.published?.version} (live)`}
+              </h3>
+              {canEdit && (
+                <Button size="sm" variant="ghost" onClick={() => { if (json === null) { setJson(JSON.stringify(def, null, 2)); } else { const d = current(); if (d) { setDef(d); setJson(null); } } }}>
+                  {json === null ? "Edit as JSON" : "Back to the form"}
+                </Button>
+              )}
+            </div>
+            {json !== null ? (
+              <Field label="Definition (JSON)" htmlFor="ag-json" error={jsonError ?? undefined} hint="Every setting the voice agent reads: tools, outcomes, voices, timeouts. Checked when you save.">
+                <Textarea id="ag-json" value={json} onChange={(e) => setJson(e.target.value)} rows={16} spellCheck={false} className="font-mono text-[12.5px]" aria-invalid={!!jsonError} />
+              </Field>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Name" htmlFor="ag-name" error={actionError?.fieldError("definition.name")}>
+                  <Input id="ag-name" value={def.name} onChange={(e) => set({ name: e.target.value })} disabled={!canEdit} maxLength={80} />
+                </Field>
+                <Field label="Hands over to" htmlFor="ag-queue" error={queueError} hint="Required to publish.">
+                  {queues.isError
+                    ? <Input id="ag-queue" value={def.handoff?.queue ?? ""} disabled={!canEdit} aria-invalid={!!queueError}
+                        onChange={(e) => set({ handoff: { ...def.handoff, queue: e.target.value || undefined } })} />
+                    : <Select id="ag-queue" value={def.handoff?.queue ?? ""} disabled={!canEdit} placeholder="Choose a queue"
+                        onValueChange={(v) => set({ handoff: { ...def.handoff, queue: v } })} options={queueOptions(queues.data?.items, def.handoff?.queue)} />}
+                </Field>
+                <div className="sm:col-span-2">
+                  <Field label="Instructions" htmlFor="ag-ins" hint="What the AI agent is for, what it may do and when to hand over. Callers never hear this text.">
+                    <Textarea id="ag-ins" value={def.instructions ?? ""} onChange={(e) => set({ instructions: e.target.value })} rows={6} disabled={!canEdit} maxLength={8000} />
+                  </Field>
+                </div>
+                <p className="text-[13px] text-muted-fg sm:col-span-2">
+                  Languages: {def.languages.map(language).join(", ")}. Actions it may use: {def.tools?.length ? def.tools.map((t) => t.name).join(", ") : "none"}.
+                </p>
+              </div>
+            )}
+          </section>
+          <section aria-labelledby="ag-versions">
+            <h3 id="ag-versions" className="mb-2 text-[14px] font-semibold">Versions</h3>
+            {versions.isError && <p className="text-[13px] text-danger">{errorText(versions.error)}</p>}
+            <ul className="divide-y divide-border rounded-xl border border-border">
+              {(versions.data?.items ?? []).map((v) => (
+                <li key={v.version} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]">
+                  <span className="font-medium">Version {v.version}</span>
+                  {v.is_published && <StatusPill tone="info" dot>Live</StatusPill>}
+                  {v.is_draft && <StatusPill tone="warning">Draft</StatusPill>}
+                  {v.note && <span className="text-muted-fg">{v.note}</span>}
+                  <span className="text-muted-fg">{v.published_at ? `published ${relative(v.published_at)}` : `saved ${relative(v.updated_at)}`}</span>
+                  <span className="flex-1" />
+                  {canEdit && !v.is_published && !v.is_draft && v.published_at && (
+                    <Button size="sm" variant="secondary" loading={publish.isPending && publish.variables?.version === v.version}
+                      onClick={() => publish.mutate({ aid, version: v.version, rollback: true })}>
+                      <RotateCcw className="h-3.5 w-3.5" />Roll back to this
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+

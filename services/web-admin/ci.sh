@@ -41,6 +41,10 @@ MAX_DIFF=${DS_MAX_DIFF:-0.05} OUT=${DS_OUT:-e2e/visual/.actual} npx tsx e2e/desi
 # the access notice on supervisor URLs, search and breadcrumb, axe on the AI agents page. Stubbed API.
 npx tsx e2e/navigation.e2e.ts
 
+# AI agents page on the registry (P2-03): create, publish rules, save, publish, rollback, archive,
+# supervisor read-only, axe on page and agent dialog. In-memory registry stand-in.
+npx tsx e2e/ai-agents.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

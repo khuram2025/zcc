@@ -46,7 +46,7 @@ CALL=""
 while read -r id path; do
   [ -n "$id" ] || continue
   "${DC[@]}" exec -T web-admin test -r "/recordings/${path#/var/lib/freeswitch/recordings/}" </dev/null && { CALL=$id; break; }
-done <<<"$(q "SELECT c.call_uuid, c.recording_path FROM cdrs c WHERE c.tenant_id = '$TA' AND nullif(c.recording_path, '') IS NOT NULL
+done <<<"$(q "SELECT c.call_uuid, c.recording_path FROM cdrs c WHERE c.tenant_id = '$TA' AND c.recording_path LIKE '%/acme.local/%'
   AND c.billsec >= 8 AND NOT EXISTS (SELECT 1 FROM insight_conversations i WHERE i.tenant_id = c.tenant_id AND i.call_id = c.call_uuid::text)
   ORDER BY c.start_stamp DESC LIMIT 30" | tr '|' ' ')"
 SECS=$(q "SELECT billsec FROM cdrs WHERE call_uuid = '$CALL' ORDER BY id DESC LIMIT 1")
@@ -60,7 +60,7 @@ TAG="p2r$(date +%s)$RANDOM"
 SC=""; SUP=""; AGENT=""; OTHER=""; CLIP=""; PLAN=""; MOMENT=""
 
 http() {  # jar method path [json] -> body in $WORK/out, prints the status
-  curl -s -X "$2" -b "$WORK/$1.jar" -H 'Content-Type: application/json' -H 'X-Requested-With: zenconnect' \
+  curl -s -X "$2" -b "$WORK/$1.jar" ${4:+-H 'Content-Type: application/json'} -H 'X-Requested-With: zenconnect' \
     -o "$WORK/out" -w '%{http_code}' ${4:+--data-binary "$4"} "$WA$3"
 }
 signin() {  # name email password
@@ -89,7 +89,11 @@ DELETE FROM coach_moments WHERE tenant_id = '$TA' AND call_id = '$CALL';
 DELETE FROM insight_conversations WHERE tenant_id = '$TA' AND call_id = '$CALL';
 DELETE FROM insight_scorecards WHERE tenant_id = '$TA' AND name = '$TAG';
 SQL
-  for u in "$SUP" "$AGENT" "$OTHER"; do [ -n "$u" ] && http admin DELETE "/tenants/$TA/users/$u" >/dev/null; done
+  local u c
+  for u in "$SUP" "$AGENT" "$OTHER"; do
+    [ -n "$u" ] || continue
+    c=$(http admin DELETE "/tenants/$TA/users/$u"); [ "$c" = 204 ] || echo "removing test user $u: $c"
+  done
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT

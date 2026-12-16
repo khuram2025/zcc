@@ -62,6 +62,9 @@ type env struct {
 	acts     *actions.Client // copilot actions; tests set BaseURL to a fake integrations service
 }
 
+// startApprovalWait is the copilot approval wait of servers that start() makes (0: not routed).
+var startApprovalWait time.Duration
+
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
 	t.Helper()
 	tn := tenant{domain: slug + ".test", users: map[string]string{}}
@@ -241,7 +244,7 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.Actions = e.acts
 	e.eng = eng
 	ver := &auth.Verifier{Issuer: "zenconnect", Audience: "conv-intel", Keys: auth.StaticKeys{"k1": pub}}
-	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log,
+	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log, ApprovalWait: startApprovalWait,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
 		STT:   &media.STT{Speech: eng.Speech, Log: log}}
 	e.srv = httptest.NewServer(srv.Handler())

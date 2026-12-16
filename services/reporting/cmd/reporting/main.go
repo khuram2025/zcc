@@ -99,6 +99,11 @@ func run(log *slog.Logger) error {
 		log.Warn("NATS_URL not set: no events are ingested, reports show only data already in the database")
 	}
 
+	if os.Getenv("REPORTING_CONVERSATIONS") != "off" {
+		cb := &ingest.ConversationBuilder{DB: st, Log: log, Batch: envInt("REPORTING_CONVERSATION_BATCH", 2000)}
+		go cb.Loop(ctx, time.Minute)
+	}
+
 	var mailer schedule.Mailer
 	if h := os.Getenv("SMTP_HOST"); h != "" {
 		mailer = &schedule.SMTPMailer{Host: h, Port: env("SMTP_PORT", "587"), User: os.Getenv("SMTP_USER"),

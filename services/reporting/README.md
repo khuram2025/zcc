@@ -48,6 +48,16 @@ On first start a consumer replays everything its stream still holds, so a new
 install backfills the retention window (30 days for queue events). Applying an
 event twice changes nothing.
 
+Conversations (ADR 0022, migration 068): every call, queue and AI event also
+rebuilds its call's row in `rpt_conversations` (with its AI, queue and agent
+segments) through `rpt_conversation_refresh()`. Internal calls are not
+conversations. A builder loop backfills calls that have no conversation yet
+(older calls, demo data) once a minute and closes conversations whose call never
+ended after 24 hours; `REPORTING_CONVERSATIONS=off` stops it and
+`REPORTING_CONVERSATION_BATCH` (default 2000) sets calls per tenant per round.
+The report catalog's `conversations` source gives handled by / resolved by /
+outcome and the AI resolution rate.
+
 ## Plain-language questions
 
 `POST /api/v1/tenants/{tid}/reporting/analytics/ask` with `{"question": "..."}`:

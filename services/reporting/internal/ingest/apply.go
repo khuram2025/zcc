@@ -67,6 +67,13 @@ func Parse(subject string, body []byte) (*Envelope, error) {
 // Apply writes one event's facts in tx (already scoped to the event's tenant).
 // Unknown types are ignored.
 func Apply(ctx context.Context, tx pgx.Tx, e *Envelope) error {
+	if err := applyFacts(ctx, tx, e); err != nil {
+		return err
+	}
+	return refreshConversation(ctx, tx, e)
+}
+
+func applyFacts(ctx context.Context, tx pgx.Tx, e *Envelope) error {
 	switch e.Type {
 	case "zc.queue.contact.enqueued":
 		return applyEnqueued(ctx, tx, e)

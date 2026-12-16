@@ -180,6 +180,12 @@ func build() *Catalog {
 			Values: []string{"caller_request", "policy", "low_confidence", "tool_denied", "error", "other"}},
 		{Name: "handoff_queue", Label: "Handoff queue", Kind: DimAttribute, Description: "Queue the AI handed the caller to"},
 		{Name: "ai_profile", Label: "AI profile", Kind: DimAttribute, Description: "AI pipeline used (cascade_cloud, cascade_local, ...)"},
+		{Name: "handled_by", Label: "Handled by", Kind: DimAttribute, Description: "Who handled the conversation",
+			Values: []string{"ai", "agent", "ai_then_agent", "self_service", "none"}},
+		{Name: "resolved_by", Label: "Resolved by", Kind: DimAttribute, Description: "Who resolved the conversation",
+			Values: []string{"ai", "agent", "none"}},
+		{Name: "conversation_outcome", Label: "Conversation outcome", Kind: DimAttribute, Description: "How the conversation ended",
+			Values: []string{"resolved", "handed_over", "abandoned", "callback", "voicemail", "failed"}},
 		{Name: "scorecard", Label: "Scorecard", Kind: DimAttribute, Description: "Quality scorecard name"},
 		{Name: "evaluator", Label: "Evaluator", Kind: DimAttribute, Description: "ai or human", Values: []string{"ai", "human"}},
 		{Name: "sentiment", Label: "Customer sentiment", Kind: DimAttribute, Description: "positive, neutral or negative",
@@ -422,6 +428,39 @@ func build() *Catalog {
 			Expr: "round(avg(a.duration_sec)::numeric, 1)", Description: "Average AI session duration"},
 		{Name: "ai_avg_turns", Label: "Average turns", Unit: UnitCount,
 			Expr: "round(avg(a.turns)::numeric, 1)", Description: "Average conversation turns per AI session"},
+	})
+
+	// --- conversations: one row per customer interaction (ADR 0022) --------------------------
+	v := &Source{
+		Name: "conversations", Label: "Conversations", From: "rpt_conversations v", TimeCol: "v.started_at",
+		Description: "One row per customer conversation (an outside call, with its AI, queue and agent segments).",
+		Dims: map[string]sourceDim{
+			"channel":              {Expr: "v.channel"},
+			"direction":            {Expr: "v.direction"},
+			"language":             {Expr: "v.language"},
+			"handled_by":           {Expr: "v.handled_by"},
+			"resolved_by":          {Expr: "v.resolved_by"},
+			"conversation_outcome": {Expr: "v.outcome"},
+		},
+	}
+	addSource(c, v, []*Metric{
+		{Name: "conversations", Label: "Conversations", Unit: UnitCount, Additive: true, Expr: "count(*)",
+			Description: "Customer conversations (internal calls are not counted)"},
+		{Name: "conversations_resolved", Label: "Resolved conversations", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE v.resolved_by IN ('ai', 'agent'))", Description: "Conversations resolved by AI or a person"},
+		{Name: "resolved_by_ai", Label: "Resolved by AI", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE v.resolved_by = 'ai')", Description: "Conversations an AI agent resolved without a person"},
+		{Name: "resolved_by_agent", Label: "Resolved by agents", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE v.resolved_by = 'agent')", Description: "Conversations a person resolved"},
+		{Name: "ai_resolution_rate_pct", Label: "AI resolution rate %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE v.resolved_by = 'ai') / NULLIF(count(*), 0))::numeric, 1)",
+			Description: "Resolved by AI / conversations x 100"},
+		{Name: "conversation_resolution_rate_pct", Label: "Resolution rate %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE v.resolved_by IN ('ai', 'agent')) / NULLIF(count(*), 0))::numeric, 1)",
+			Description: "Resolved conversations / conversations x 100"},
+		{Name: "conversation_avg_handle_seconds", Label: "Average handling time", Unit: UnitSeconds,
+			Expr:        "round(avg(coalesce(v.talk_seconds, 0) + coalesce(v.ai_seconds, 0)) FILTER (WHERE v.handled_by <> 'none')::numeric, 1)",
+			Description: "Average AI plus agent time in handled conversations"},
 	})
 
 	// --- qa: quality evaluations -------------------------------------------------------------

@@ -1,6 +1,6 @@
 # ADR 0022: One conversation and customer model
 
-Status: Proposed (build plan task P0-06). Needs approval from the owners of `reporting`, `conv-intel`,
+Status: Accepted for test builds (build plan P0-06, P1-01), pending owner review. Needs approval from the owners of `reporting`, `conv-intel`,
 `channels`, `acd` and `voice-agent`. The ADR number may clash with ADRs on review branches; renumber on merge.
 
 ## Context
@@ -91,12 +91,22 @@ channels' API (`POST /customers/resolve {kind, value}` → `customer_id`), so th
 - Backfill: a one-off job builds conversations for existing `rpt_calls`, `rpt_ai_sessions` and
   `chn_conversations`; reasons and sentiment only where conv-intel has insights.
 
-## Migrations (drafted, not applied)
+## Migrations
 
-`docs/migrations-draft/064_conversation_model.sql`: `rpt_conversations`, `rpt_conversation_segments`, the
-`customers` view, identity kinds `whatsapp` and `crm`, `rpt_settings.fcr_days`. It moves to
-`deploy/compose/migrations/` when this ADR is approved, after checking 064 is still free (Husnain's branch uses up
-to 063).
+`deploy/compose/migrations/068_conversation_model.sql` (was drafted as 064, which is taken):
+`rpt_conversations`, `rpt_conversation_segments`, the `customers` view, identity kinds `whatsapp` and `crm`,
+`rpt_settings.fcr_days`, and the SQL functions reporting uses:
+
+- `rpt_conversation_refresh(tenant, call_id)` rebuilds one call's segments and facts from `rpt_calls`,
+  `rpt_queue_legs` and `rpt_ai_sessions`. reporting calls it in the same transaction as every `call.*`,
+  `queue.contact.*` and `voice.ended` event, so order and redelivery do not matter.
+- `rpt_conversation_close_stale(tenant)` closes conversations with no event for 24 h as `failed`.
+- reporting's conversation builder backfills calls that have no conversation (older calls, demo data written
+  straight to `rpt_calls`) once a minute, 2000 calls per tenant per round (`REPORTING_CONVERSATIONS=off` stops it).
+
+Version 1 (build plan P1-01) covers voice calls with an outside party. Still to come: digital conversations from
+channels events, `customer_id` through channels' resolve API (P1-02), reason/topics/sentiment from conv-intel
+(P2-14), CSAT from the survey results and first-contact resolution.
 
 ## Open questions
 

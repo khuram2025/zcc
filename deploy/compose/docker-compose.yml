@@ -31,7 +31,10 @@ services:
       - ./initdb:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:5432:5432"
-    mem_limit: 512m
+    # Sized for the 2 GB dev VM. On a bigger appliance set POSTGRES_MEM_LIMIT in .env (for example 2g on
+    # 16 GB): at 512m the container runs at its limit under a long test run and the kernel kills a backend,
+    # which restarts the database for every service (seen on the 16 GB build server, 2026-12-16).
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
     shm_size: 128m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]

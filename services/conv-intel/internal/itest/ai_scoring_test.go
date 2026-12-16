@@ -299,6 +299,26 @@ func TestAIConversationScoring(t *testing.T) {
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM rpt_wrapups WHERE call_id LIKE 'ai:%' OR call_id = $1`, c1).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("AI conversations in wrap-ups: %d %v", n, err)
 	}
+	// Reports read wrap-ups as zen_report_reader, which may not see agent user ids (080): the AI filter must not
+	// need them (103 fixed 100, whose filter made every wrap-up report fail for that role).
+	var all, asReader int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM rpt_wrapups WHERE tenant_id = $1`, a.id).Scan(&all); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, a.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL ROLE zen_report_reader`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM rpt_wrapups`).Scan(&asReader); err != nil || asReader != all {
+		t.Fatalf("wrap-ups as the report reader: %d of %d, %v", asReader, all, err)
+	}
 }
 
 func containsAny(s string, subs ...string) bool {

@@ -52,6 +52,7 @@ LOGINS = COMPOSE_DIR / "secrets" / "northwind-logins.txt"
 OUT = HERE / "out"
 TID = D.TENANT_ID
 LOCAL = timezone(timedelta(hours=D.UTC_OFFSET_H))
+INSIGHT_DAYS = 60  # summaries and call insights: two months, so topics compare with a full previous month
 
 # ----------------------------------------------------------------------------------- database access
 
@@ -227,6 +228,9 @@ class Seed:
         # Post-call survey answers use their own generator, so adding them left every other figure as it was.
         self.r_csat = Rnd(rng_seed + 54)
         self.csat_flow = str(uuid.UUID(int=Rnd(rng_seed + 541).getrandbits(128), version=4))
+        # Topic trends (P2-14) and the extra month of insights use their own generators too.
+        self.r_topic = Rnd(rng_seed + 214)
+        self.r_old = Rnd(rng_seed + 2141)
         self.sql: list[str] = []
 
     # -- people, queues, skills ---------------------------------------------------------------
@@ -312,7 +316,13 @@ class Seed:
             self.sql.append(f"INSERT INTO insight_knowledge_articles (tenant_id, title, body, lang, tags) VALUES "
                             f"({q(TID)}, {q(title)}, {q(body)}, {q(lang)}, {q(tags)});")
 
+        # Sales reasons the admin marked as opportunities on the managed topic list (P2-14).
+        self.sql.append("INSERT INTO insight_topics (tenant_id, key, kind, updated_by) VALUES "
+                        + ", ".join(f"({q(TID)}, {q(k)}, 'opportunity', 'admin@{D.MAIL_DOMAIN}')"
+                                    for k in ("trade-in", "bulk quote")) + ";")
+
     # -- customers and orders -----------------------------------------------------------------------
+
     def customers(self, n=6000):
         r = self.r
         cust = Copy("chn_customers", ["id", "tenant_id", "display_name", "language", "created_at", "updated_at"])
@@ -418,7 +428,7 @@ class Seed:
         dow = [1.12, 1.0, 0.98, 1.0, 0.86, 0.66, 0.8]  # Mon..Sun
         today = self.now.astimezone(LOCAL).date()
         first = today - timedelta(days=self.days - 1)
-        insight_from = self.now - timedelta(days=30)
+        insight_from = self.now - timedelta(days=INSIGHT_DAYS)
         for d in range(self.days):
             day = first + timedelta(days=d)
             frac = d / max(1, self.days - 1)
@@ -622,6 +632,9 @@ class Seed:
                         qrow["end"] + timedelta(minutes=r.randint(2, 600)), json.dumps(sections), label)
         if qrow["end"] < insight_from:
             return
+        if qrow["end"] < self.now - timedelta(days=30):
+            r = self.r_old  # the first month of insights came later; the last 30 days keep their figures
+        topic = self._trend(intent, queue_key, qrow["end"])
         cid = r.uuid()
         talk_ms = int(qrow["talk"] * 1000)
         agent_ratio = max(0.2, min(0.8, r.gauss(0.46, 0.08)))
@@ -629,13 +642,29 @@ class Seed:
         speech = talk_ms - silence
         C["iconv"].add(cid, TID, call_id, "voice", "ended", a["ext"], a["id"], qd["id"], contact_id, "inbound", lang, "live",
                        qrow["answered"], qrow["end"], round(sent, 2), "done", qrow["answered"], qrow["end"])
-        summary = D.SUMMARY.get(intent, "Customer call handled and resolved.")
-        C["isum"].add(cid, TID, summary, "resolved" if r.random() < 0.86 else "follow_up", {"topic": intent, "language": lang},
+        summary = D.SUMMARY.get(topic, "Customer call handled and resolved.")
+        C["isum"].add(cid, TID, summary, "resolved" if r.random() < 0.86 else "follow_up", {"topic": topic, "language": lang},
                       "model", "demo-model", "confirmed" if r.random() < 0.7 else "draft", summary,
                       qrow["end"] + timedelta(seconds=40), qrow["end"] + timedelta(seconds=40))
         C["iins"].add(TID, cid, int(speech * (1 - agent_ratio)), int(speech * agent_ratio), silence, int(talk_ms * r.uniform(0.01, 0.04)),
                       int(r.uniform(3, 18) * 1000), int(r.uniform(15, 70) * 1000), round(agent_ratio, 3), r.randint(0, 6),
-                      intent, [intent.lower()], "[]", "[]", "model", "demo-model", qrow["end"] + timedelta(seconds=45))
+                      topic, [topic.lower()], "[]", "[]", "model", "demo-model", qrow["end"] + timedelta(seconds=45))
+
+    def _trend(self, intent, queue_key, end) -> str:
+        """The contact reason the insights record, with three stories for Call intelligence (P2-14): delivery
+        delays rise over the last two weeks, an account access spike in the last three days (a login
+        outage), and invoice copy calls fall in the last ten days (self-service invoices went live)."""
+        rt = self.r_topic
+        age = (self.now - end).total_seconds() / 86400
+        roll = rt.random()
+        if queue_key == "support" and age < 3 and intent != "Account access" and roll < 0.6:
+            return "Account access"
+        if queue_key in ("support", "arabic", "orders") and age < 14 and intent not in ("Delivery delay", "Account access") \
+                and roll < 0.3 * (14 - age) / 14:
+            return "Delivery delay"
+        if intent == "Invoice copy" and age < 10 and roll < 0.6:
+            return rt.choice(["Payment method", "Refund status"])
+        return intent
 
     def _rayan(self, day0: datetime, frac: float):
         """Rayan's outbound payment reminders, weekdays 10:00-18:00."""

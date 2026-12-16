@@ -10,13 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/kbtext"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/qa"
 )
 
@@ -27,7 +27,11 @@ var ErrNotFound = errors.New("not found")
 var ErrConflict = errors.New("conflict")
 
 // Store wraps a pool connected as zen_app.
-type Store struct{ Pool *pgxpool.Pool }
+type Store struct {
+	Pool *pgxpool.Pool
+	// Embedder embeds knowledge search queries (nil: the deterministic mock, kbtext.HashEmbedder).
+	Embedder kbtext.Embedder
+}
 
 // Open connects.
 func Open(ctx context.Context, url string) (*Store, error) {
@@ -844,73 +848,7 @@ func (s *Store) ListArticles(ctx context.Context, tid, q string, limit, offset i
 	return out, mapErr(err)
 }
 
-// SearchHit is a knowledge search result.
-type SearchHit struct {
-	ArticleID string  `json:"article_id"`
-	Title     string  `json:"title"`
-	Snippet   string  `json:"snippet"`
-	Score     float64 `json:"score"`
-	SourceURL *string `json:"source_url"`
-	Lang      string  `json:"lang"`
-}
-
-// Search finds enabled articles matching any of the query's words
-// (PostgreSQL full text with the language-neutral "simple" configuration,
-// so Arabic and English both work), ranked by ts_rank_cd.
-func (s *Store) Search(ctx context.Context, tid, query, lang string, limit int) ([]SearchHit, error) {
-	terms := searchTerms(query)
-	if len(terms) == 0 {
-		return nil, nil
-	}
-	tsq := strings.Join(terms, " | ")
-	var out []SearchHit
-	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text, title,
-			  ts_headline('simple', body, q, 'MaxWords=35, MinWords=12, MaxFragments=1, StartSel="", StopSel=""') AS snippet,
-			  ts_rank_cd(search, q, 32) AS score, source_url, lang
-			FROM insight_knowledge_articles, to_tsquery('simple', $1) q
-			WHERE enabled AND search @@ q AND ($2 = '' OR lang = $2 OR lang LIKE $2 || '-%')
-			ORDER BY score DESC, updated_at DESC LIMIT $3`, tsq, lang, limit)
-		if err != nil {
-			return err
-		}
-		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (SearchHit, error) {
-			var h SearchHit
-			return h, r.Scan(&h.ArticleID, &h.Title, &h.Snippet, &h.Score, &h.SourceURL, &h.Lang)
-		})
-		return err
-	})
-	return out, mapErr(err)
-}
-
-var stop = map[string]bool{
-	"the": true, "a": true, "an": true, "and": true, "or": true, "is": true, "are": true, "to": true, "of": true,
-	"in": true, "on": true, "for": true, "my": true, "your": true, "it": true, "i": true, "you": true, "me": true,
-	"we": true, "this": true, "that": true, "with": true, "can": true, "do": true, "does": true, "have": true,
-	"has": true, "be": true, "was": true, "what": true, "how": true, "please": true, "hi": true, "hello": true,
-	"yes": true, "no": true, "not": true, "but": true, "so": true, "just": true, "it's": true, "i'm": true,
-	"في": true, "من": true, "على": true, "عن": true, "الى": true, "إلى": true, "ما": true, "هل": true, "انا": true,
-	"أنا": true, "هذا": true, "هذه": true, "او": true, "أو": true, "و": true, "يا": true, "لو": true, "مع": true,
-}
-
-func searchTerms(q string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
-		return !(r == '\'' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r > 127 && !strings.ContainsRune("،؟؛«»…“”’", r))
-	}) {
-		w = strings.Trim(w, "'")
-		if len([]rune(w)) < 3 || stop[w] || seen[w] {
-			continue
-		}
-		seen[w] = true
-		out = append(out, w+":*")
-		if len(out) == 12 {
-			break
-		}
-	}
-	return out
-}
+// Knowledge search (SearchHit, Search) is in knowledge.go.
 
 // ---------- scorecards ----------
 

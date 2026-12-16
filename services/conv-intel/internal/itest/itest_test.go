@@ -34,6 +34,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/gateway"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/knowledge"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/media"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/server"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/speech"
@@ -58,6 +59,8 @@ type env struct {
 	eng      *engine.Engine
 	gwBodies chan string
 	events   chan *nats.Msg
+	st       *store.Store
+	kb       *knowledge.Indexer
 }
 
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
@@ -233,9 +236,13 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.ModelInterval = 0
 	e.eng = eng
 	ver := &auth.Verifier{Issuer: "zenconnect", Audience: "conv-intel", Keys: auth.StaticKeys{"k1": pub}}
+	e.st = st
+	e.kb = &knowledge.Indexer{Store: st, Log: log, Interval: 200 * time.Millisecond}
+	go e.kb.Run(ctx)
 	srv := &server.Server{Store: st, Engine: eng, Pub: bus, Verifier: ver, Log: log,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
-		STT:   &media.STT{Speech: eng.Speech, Log: log}}
+		STT:   &media.STT{Speech: eng.Speech, Log: log},
+		KB:    e.kb, FetchPolicy: knowledge.FetchPolicy{AllowPrivate: true}}
 	e.srv = httptest.NewServer(srv.Handler())
 	t.Cleanup(e.srv.Close)
 	eng.MediaURL = "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/media/v1/streams"

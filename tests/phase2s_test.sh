@@ -145,6 +145,8 @@ for i, e in enumerate(qs):
         continue
     if kind == "refused":
         res[k, "wrong"] += 1; wrong.append(f"{i} {k} refused: {e['question']}"); continue
+    if st == "failed":
+        res[k, "failed"] += 1; clarify.append(f"{i} {k} FAILED ({(a.get('message') or '')[:120]}): {e['question']}"); continue
     if st != "answered":
         res[k, "clarify"] += 1; clarify.append(f"{i} {k}: {e['question']}"); continue
     if k == "what":
@@ -168,7 +170,7 @@ nwrong = sum(v for (k, s), v in res.items() if s in ("wrong", "error"))
 lat.sort()
 if mode == "report":
     for k in ("what", "why", "refuse"):
-        print(f"     {k}: {res[k,'right']}/{tot[k]} right, {res[k,'clarify']} clarify, {res[k,'wrong'] + res[k,'error']} wrong")
+        print(f"     {k}: {res[k,'right']}/{tot[k]} right, {res[k,'clarify']} clarify, {res[k,'failed']} could not run, {res[k,'wrong'] + res[k,'error']} wrong")
     print(f"     planners of the what answers: {dict(planners)}; latency p50 {lat[len(lat)//2]} ms, p95 {lat[int(len(lat)*0.95)-1]} ms")
     for w in wrong[:20]: print("     WRONG " + w)
     for c in clarify[:40]: print("     clarify " + c)
@@ -183,7 +185,7 @@ check_eval() {
   echo "$out" | grep -v '^RESULT'
   read -r _ right total wrong ref reftot <<<"$(echo "$out" | grep '^RESULT')"
   if [ "${wrong:-1}" = 0 ] && [ "$ref" = "$reftot" ]; then
-    pass eval "$right of $total answered correctly ($((right * 100 / total))%), no wrong answer, $ref/$reftot refused; the rest ask to clarify"
+    pass eval "$right of $total answered correctly ($((right * 100 / total))%), no wrong answer, $ref/$reftot refused; the rest ask to clarify or could not run"
   else fail eval "$wrong wrong answer(s), $ref/$reftot refused, $right of $total right"; fi
 }
 
@@ -235,7 +237,7 @@ check_open() {
     info "why: $(echo "$line" | jq -r .answer.question) -> topic $key $count; topics again ($c) -> ${got:-none}"
     [ "$c" = 200 ] && [ "$got" = "$count" ] || ok=0
     from=$(echo "$cq" | jq -r .from); to=$(echo "$cq" | jq -r .to)
-    c=$(http admin GET "/svc/conv-intel/tenants/$TN/insights/topics/$key/conversations?from=$(jq -rn --arg v "$from" '$v|@uri')&to=$(jq -rn --arg v "$to" '$v|@uri')")
+    c=$(http admin GET "/svc/conv-intel/tenants/$TN/insights/topics/$(jq -rn --arg v "$key" '$v|@uri')/conversations?from=$(jq -rn --arg v "$from" '$v|@uri')&to=$(jq -rn --arg v "$to" '$v|@uri')")
     got=$(jq -r '.detail.conversations' "$WORK/out" 2>/dev/null)
     want=$(echo "$line" | jq -r '.answer.detail.conversations')
     info "why: conversations list ($c) -> $got conversations, $(jq -r '.detail.examples | length' "$WORK/out" 2>/dev/null) listed; answer says $want"

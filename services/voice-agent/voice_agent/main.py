@@ -19,6 +19,7 @@ from .events import LogSink, NatsCallControl, NatsSink, RecordingCallControl
 from .features import FeatureGate
 from .manager import SessionManager
 from .providers import ProviderRegistry
+from .registry import Registry
 from .server import App, subscribe_commands
 from .session import Deps
 from .tools import ToolRunner
@@ -100,6 +101,16 @@ async def amain() -> None:
     app = App(manager, verifier=verifier, dev_insecure_auth=dev_auth,
               ready=lambda: nc is None or nc.is_connected)
     sub = await subscribe_commands(nc, manager) if nc else None
+    agents_registry = None
+    if nc and env("VOICE_AGENT_REGISTRY", "1") != "0":
+        # ADR 0026: agents companies publish in the console, from the NATS bucket web-admin writes
+        agents_registry = Registry(catalog, knowledge_url=env("VOICE_AGENT_KNOWLEDGE_URL", "http://127.0.0.1:8102"),
+                                   integrations_url=env("VOICE_AGENT_INTEGRATIONS_URL", "http://127.0.0.1:8095"))
+        try:
+            await agents_registry.start(nc)
+        except Exception as e:  # JetStream missing: the file's agents still work
+            log.error("could not watch the AI agent registry (%s); only the file's agents are available", e)
+            agents_registry = None
 
     runner = web.AppRunner(app.app)
     await runner.setup()
@@ -115,6 +126,8 @@ async def amain() -> None:
     log.info("shutting down: draining %d live sessions", len(manager.live))
     if sub:
         await sub.unsubscribe()
+    if agents_registry:
+        await agents_registry.stop()
     await manager.drain(float(env("VOICE_AGENT_DRAIN_SECONDS", "30")))
     await runner.cleanup()
     await registry.close()

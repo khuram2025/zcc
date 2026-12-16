@@ -81,6 +81,15 @@ Profiles in [config/agents.dev.json](config/agents.dev.json):
 See [.env.example](.env.example). Secrets (media secret, signing key, provider keys) go
 only in the git-ignored `.env` or files it points to.
 
+## Agents a company publishes (ADR 0026)
+
+Besides the file, the service watches the NATS key-value bucket `zc_ai_agents`, which web-admin
+writes when a company publishes, rolls back or archives an agent in the console (migration 071).
+The next call uses the new version, no restart. Company definitions may use only the mock,
+knowledge and integration tool executors; the knowledge and integrations addresses come from
+`VOICE_AGENT_KNOWLEDGE_URL` and `VOICE_AGENT_INTEGRATIONS_URL`. A definition that does not build is
+logged and the previous version stays. `VOICE_AGENT_REGISTRY=0` turns the watch off.
+
 ## When the AI is off or down (ADR 0024)
 
 Before a session takes a call, the runtime asks the AI gateway's off switches

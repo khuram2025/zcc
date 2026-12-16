@@ -7,6 +7,7 @@ import { LiveHub } from "./live/hub.js";
 import { buildApp } from "./app.js";
 import { hashPassword } from "./auth/password.js";
 import { CallPolicyForwarder } from "./live/call-policy.js";
+import { syncPublishedAgents } from "./routes/ai-agent-registry.js";
 
 const cfg = loadConfig();
 const db = new Db(cfg.db);
@@ -30,6 +31,13 @@ else if (cfg.liveSimulator) app.log.warn("LIVE_SIMULATOR=1: wallboard and agent 
 if (cfg.nats) {
   // Owned by pbx-provisioner; created here only if missing. Never pbx.cmd.* (ADR 0003 §2, ADR 0004 §1).
   await bus.ensureStream("pbx", ["zc.*.pbx.extension.*", "zc.*.pbx.trunk.*", "zc.*.pbx.did.*", "zc.*.pbx.dialing.*", "zc.*.pbx.routing.*", "zc.*.pbx.group.*"]).catch((e) => app.log.warn({ err: e }, "could not ensure JetStream stream ZC_PBX"));
+}
+
+if (cfg.nats) {
+  // ADR 0026: the voice agent reads published AI agents from NATS; copy them again in case the bucket was lost.
+  syncPublishedAgents(db, bus, app.log)
+    .then((n) => n && app.log.info(`copied ${n} published AI agent(s) to NATS`))
+    .catch((e) => app.log.warn({ err: e }, "could not copy published AI agents to NATS"));
 }
 
 if (cfg.bootstrapAdmin) {

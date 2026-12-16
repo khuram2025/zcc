@@ -192,9 +192,9 @@ class App:
 
     async def list_agents(self, req: web.Request, p: Principal) -> web.Response:
         tid = req.match_info["tid"]
-        agents = {**self.m.catalog.tenants.get("default", {}), **self.m.catalog.tenants.get(tid, {})}
         items = [{"id": a.id, "name": a.name, "profile": a.profile, "languages": a.languages,
-                  "outcomes": sorted(a.outcomes)} for a in agents.values()]
+                  "outcomes": sorted(a.outcomes), "source": src, "version": version}
+                 for a, src, version in self.m.catalog.agents_for(tid).values()]
         return web.json_response({"items": items, "next_cursor": None})
 
 

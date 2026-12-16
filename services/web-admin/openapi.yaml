@@ -260,6 +260,39 @@ paths:
     get:
       summary: "AI calls live now and the company's AI agents (menu count, P0-03). {live: number|null, source: voice-agent|demo|unavailable, agents:[{id, name, languages, live}]}. Demo companies count the seeded AI sessions in progress a week earlier. Supervisors and admins."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "AI agent registry (P2-01, ADR 0026): the company's agents {items:[{agent_id, name, status, draft_version, published_version, updated_at, languages, profile, handoff_queue, tools}]}. Supervisors and admins."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    post:
+      summary: "New AI agent as draft version 1 {agent_id, definition, note?}. Definitions have the voice agent's agent shape; tools only mock, knowledge or integration executors. Tenant admins."
+      responses: { "201": { description: Created }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "One AI agent with its draft and published definitions {agent_id, name, status, draft_version, published_version, draft, published}"
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/versions:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "Every version, newest first {items:[{version, note, created_at, updated_at, published_at, is_draft, is_published}]}"
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/draft:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    put:
+      summary: "Save the draft {definition, note?}. Editing a published agent starts a new version; an archived agent becomes a draft again. Tenant admins."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/publish:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: "Publish the draft, or roll back with {version}. Needs a handover queue of the company (422 handover_queue_required or unknown_queue; 409 nothing_to_publish). Copies the definition to NATS key-value zc_ai_agents, which the voice agent watches {agent_id, status, published_version, synced}."
+      responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/archive:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: "Take the agent off calls (removes its NATS key). Its versions are kept. Tenant admins."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/live/stream:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Server-sent events: `snapshot` event, then every zc.<tid>.(call|agent|ai).* CloudEvent", responses: { "200": { description: text/event-stream } } }

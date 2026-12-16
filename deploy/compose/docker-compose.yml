@@ -735,7 +735,8 @@ services:
   # session (zc.<tid>.voice.cmd.session_open on NATS) when a call reaches an ai_agent target or IVR node; the media
   # gateway (host network) then streams the caller's audio to ws://127.0.0.1:8101/media/v1/streams. Speech comes
   # from conv-intel (on-site recognizer) and replies from the AI gateway; both trust its own key (service-keys.sh).
-  # Agents: ./voice-agent/agents.json (profile "appliance" needs no API keys; "cascade_cloud" uses OPENAI_API_KEY).
+  # Agents: ./voice-agent/agents.json (profile "appliance" needs no API keys; "cascade_cloud" uses OPENAI_API_KEY),
+  # plus the agents each company publishes in the console (ADR 0026), which win over a file agent of the same id.
   voice-agent:
     build: ../../services/voice-agent
     image: zenconnect/voice-agent:dev
@@ -749,6 +750,10 @@ services:
       VOICE_AGENT_ADDR: 0.0.0.0:8101
       VOICE_AGENT_MEDIA_URL: ws://127.0.0.1:8101/media/v1/streams
       VOICE_AGENT_AGENTS_FILE: /config/agents.json
+      # ADR 0026: agents published in the console arrive through the NATS bucket zc_ai_agents; their
+      # knowledge and integration tools always call these addresses, never ones from a definition.
+      VOICE_AGENT_KNOWLEDGE_URL: http://conv-intel:8102
+      VOICE_AGENT_INTEGRATIONS_URL: http://integrations:8095
       VOICE_AGENT_SAMPLE_RATE: "16000"
       VOICE_AGENT_MAX_SESSIONS: ${VOICE_AGENT_MAX_SESSIONS:-20}
       AI_GATEWAY_URL: http://ai-gateway:8091

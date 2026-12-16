@@ -169,18 +169,51 @@ def _build(cls: type, raw: dict[str, Any], where: str, **extra: Any) -> Any:
     return cls(**{**raw, **extra})
 
 
+def build_agent(aid: str, raw: dict[str, Any], profiles: dict[str, Profile]) -> Agent:
+    """One agent from its definition (the file's shape, also the registry's; ADR 0026)."""
+    a = dict(raw)
+    a.pop("$comment", None)
+    tools = [_build(ToolSpec, x, f"agent {aid} tool") for x in a.pop("tools", None) or []]
+    handoff = _build(Handoff, a.pop("handoff", None) or {}, f"agent {aid} handoff")
+    agent = _build(Agent, a, f"agent {aid}", id=aid, tools=tools, handoff=handoff)
+    if agent.profile not in profiles:
+        raise ConfigError(f"agent {aid}: unknown profile {agent.profile!r}")
+    if agent.default_language not in agent.languages:
+        raise ConfigError(f"agent {aid}: default_language must be one of languages")
+    for name in agent.outcomes:
+        if name in ("handoff",):
+            raise ConfigError(f"agent {aid}: outcome {name!r} is reserved")
+    return agent
+
+
 @dataclass
 class AgentCatalog:
     profiles: dict[str, Profile]
     tenants: dict[str, dict[str, Agent]]
     speech_providers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Agents a company published in the console (registry.py, ADR 0026): tenant -> agent id -> (version, agent).
+    # They come before the file's agents of the same id.
+    registry: dict[str, dict[str, tuple[int, Agent]]] = field(default_factory=dict)
 
     def agent(self, tenant_id: str, agent_id: str) -> Agent | None:
+        hit = self.registry.get(tenant_id, {}).get(agent_id)
+        if hit:
+            return hit[1]
         for key in (tenant_id, "default"):
             a = self.tenants.get(key, {}).get(agent_id)
             if a:
                 return a
         return None
+
+    def agents_for(self, tenant_id: str) -> dict[str, tuple[Agent, str, int | None]]:
+        """Every agent a company can use: (agent, source "file" or "registry", registry version)."""
+        out: dict[str, tuple[Agent, str, int | None]] = {}
+        for key in ("default", tenant_id):
+            for aid, a in self.tenants.get(key, {}).items():
+                out[aid] = (a, "file", None)
+        for aid, (version, a) in self.registry.get(tenant_id, {}).items():
+            out[aid] = (a, "registry", version)
+        return out
 
     def profile(self, name: str) -> Profile:
         p = self.profiles.get(name)
@@ -204,19 +237,7 @@ class AgentCatalog:
         for tid, t in (raw.get("tenants") or {}).items():
             agents = {}
             for aid, a in (t.get("agents") or {}).items():
-                a = dict(a)
-                a.pop("$comment", None)
-                tools = [_build(ToolSpec, x, f"agent {aid} tool") for x in a.pop("tools", [])]
-                handoff = _build(Handoff, a.pop("handoff", {}), f"agent {aid} handoff")
-                agent = _build(Agent, a, f"agent {aid}", id=aid, tools=tools, handoff=handoff)
-                if agent.profile not in profiles:
-                    raise ConfigError(f"agent {aid}: unknown profile {agent.profile!r}")
-                if agent.default_language not in agent.languages:
-                    raise ConfigError(f"agent {aid}: default_language must be one of languages")
-                for name in agent.outcomes:
-                    if name in ("handoff",):
-                        raise ConfigError(f"agent {aid}: outcome {name!r} is reserved")
-                agents[aid] = agent
+                agents[aid] = build_agent(aid, a, profiles)
             tenants[tid] = agents
         cat = cls(profiles, tenants, providers)
         cat.check_localities()

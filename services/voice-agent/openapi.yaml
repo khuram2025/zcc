@@ -29,7 +29,7 @@ paths:
   /api/v1/tenants/{tid}/voice/agents:
     parameters: [ { $ref: "#/components/parameters/tid" } ]
     get:
-      summary: AI agents configured for the tenant (tenant_admin, supervisor)
+      summary: "AI agents for the tenant (tenant_admin, supervisor): file agents and the ones the company published in the console (ADR 0026); each item has source (file or registry) and version (registry only)"
       responses:
         "200":
           description: Agents

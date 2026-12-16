@@ -155,8 +155,8 @@ type RowError struct {
 
 // TableResult is what an import did to one table.
 type TableResult struct {
-	Table     string     `json:"table"`
-	Label     string     `json:"label"`
+	Table     string     `json:"table,omitempty"` // empty in totals
+	Label     string     `json:"label,omitempty"`
 	Inserted  int        `json:"inserted"`
 	Updated   int        `json:"updated"`
 	Unchanged int        `json:"unchanged"`

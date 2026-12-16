@@ -59,3 +59,9 @@ or `OPS_TEST_PG_ADMIN_URL`). On the appliance: `make test-phase6a` (tests/phase6
   health endpoint reachable from the bridge network); Kamailio is checked by SIP OPTIONS.
 - Notification delivery is mocked. Real SMTP/Teams/SNMP sending is a later, owner-approved step.
 - The licence check (`/system/licence/check`) is advisory: other services do not call it yet.
+- Central logs remove secrets as lines arrive; e-mail addresses and phone numbers stay in the
+  appliance's own logs (read only by its administrators) and are removed from the support bundle.
+- The console's System page opens at `/audit/system` (under the Audit log menu item) until the menu
+  (`AppShell.tsx`, owned elsewhere) gets a System item pointing at `/system`; supervisors reach it then.
+- Config export covers settings tables, not people (users, extensions, agents, memberships); an
+  import is matched by id, so it is for copying between appliances, not between companies on one.

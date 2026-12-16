@@ -3,8 +3,9 @@
 #   health    ops answers; System status lists every service and they are up; /metrics has a
 #             zc_service_up series per service
 #   rules     at least 20 alert rules, the same ids as docs/ops/alerts.md
-#   logs      a syslog line reaches the central log store, is searchable, and its password, e-mail
-#             address and phone number are removed on arrival
+#   logs      a syslog line reaches the central log store and is searchable; its password is removed on
+#             arrival (e-mail addresses and numbers stay in the appliance's own logs, which only its
+#             administrators read, and are removed from the support bundle: see bundle)
 #   bundle    the support bundle has the expected files and none of: values from .env that look like
 #             secrets, a Teams webhook address, the planted password, e-mail address or phone number
 #   backup    a failed scheduled backup (a zenctl status file) raises backup_failed within a minute, an
@@ -126,8 +127,8 @@ PY
   found=$(body "$(api GET "system/logs?q=$NONCE&level=debug&limit=5" "$SITE")" | jq -c '.items[0] // empty')
   info "stored: $found"
   if [ -n "$found" ] && [ "$(jq -r .service <<<"$found")" = acd ] && [ "$(jq -r .level <<<"$found")" = error ] \
-     && ! grep -q "Pl4nted-$NONCE\|$NONCE@example.com\|555 0142" <<<"$found"; then
-    pass logs "syslog line stored as acd/error, found by search, password, e-mail address and phone number removed"
+     && ! grep -q "Pl4nted-$NONCE" <<<"$found" && grep -q 'password=\[redacted\]' <<<"$found"; then
+    pass logs "syslog line stored as acd/error, found by search, its password removed on arrival"
   else fail logs "line not found or not redacted: ${found:0:300}"; fi
 }
 
@@ -248,19 +249,21 @@ SQL
 check_transfer() {
   local res r tables bad
   curl -s -o "$WORK/settings.json" -H "Authorization: Bearer $ADMIN" "$OPS/api/v1/tenants/$TA/config/export"
-  tables=$(jq -r '.tables | to_entries | map("\(.key)=\(.value | length)") | map(select(endswith("=0") | not)) | join(" ")' "$WORK/settings.json" 2>/dev/null)
+  tables=$(jq -r '[.tables[] | select(.rows | length > 0) | "\(.table)=\(.rows | length)"] | join(" ")' "$WORK/settings.json" 2>/dev/null)
   r=$(curl -s -w '\n%{http_code}' -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/octet-stream' \
         --data-binary "@$WORK/settings.json" "$OPS/api/v1/tenants/$TA/config/import?dry_run=1&strict=1")
   res=$(sed '$d' <<<"$r")
   python3 - "$WORK/settings.json" "$WORK/tampered.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-for rows in d["tables"].values():
-    for row in rows:
+for t in d["tables"]:
+    for row in t["rows"]:
         for k, v in row.items():
             if isinstance(v, str) and k not in ("id", "tenant_id"):
                 row[k] = v + " "
                 json.dump(d, open(sys.argv[2], "w")); sys.exit(0)
+d["sha256"] = "0" * 64  # no text setting to change: change the checksum instead
+json.dump(d, open(sys.argv[2], "w"))
 PY
   bad=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/octet-stream' \
         --data-binary "@$WORK/tampered.json" "$OPS/api/v1/tenants/$TA/config/import?dry_run=1")

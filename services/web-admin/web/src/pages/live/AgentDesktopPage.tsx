@@ -13,6 +13,7 @@ import { useLive, useNow, type LiveCall, type Segment, type Suggestion } from "@
 import { useAiFeature } from "@/lib/ai-features";
 import { segmentFrom, suggestionFrom, type AiBrief } from "@server/live/projection";
 import { AiBriefCard } from "@/components/AiBriefCard";
+import { Customer360Card } from "@/components/Customer360Card";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -362,6 +363,10 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
               {call.topic && !brief && <p className="mt-2 text-[13.5px] text-muted-fg">AI intent: <span className="font-medium text-fg">{call.topic}</span></p>}
             </div>
             {brief && <AiBriefCard brief={brief} now={now} />}
+            {/* P1-08: who is calling, loaded while it rings */}
+            <div className="w-full max-w-md rounded-xl border border-border bg-card p-4 text-left" data-testid="c360-ringing">
+              <Customer360Card tid={tid} number={call.caller_id_number} compact />
+            </div>
             {simulated ? (
               <>
                 <div className="flex gap-3">
@@ -399,6 +404,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
               </div>
             )}
             {brief && !wrapping && <div className="px-5 pt-3"><AiBriefCard brief={brief} now={now} compact /></div>}
+            {!wrapping && <div className="border-b border-border px-5 py-3 xl:hidden" data-testid="c360-narrow"><Customer360Card tid={tid} number={call.caller_id_number} compact /></div>}
             <div className="flex items-center justify-between px-5 pb-1 pt-3">
               <span className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">{publicPilot?"Local speech assistance":"Live transcript"}</span>
               <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-fg"><Bot className="h-3.5 w-3.5" />Speech to text · {LANG_NAME[call.language] ?? call.language}</span>
@@ -444,6 +450,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
         <Card>
           <CardHeader title="Customer" action={<User className="h-4 w-4 text-muted-fg" />} />
           <CardBody className="space-y-3 text-[13px]">
+            <Customer360Card tid={tid} number={call.caller_id_number} />
             <Row icon={<Phone />} label="Number" value={<span className="font-mono">{phone(call.caller_id_number)}</span>} />
             <Row icon={<Globe />} label="Language" value={LANG_NAME[call.language] ?? call.language} />
             <Row icon={<Zap />} label="Intent" value={call.topic ?? "Unknown"} />

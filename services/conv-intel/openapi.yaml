@@ -479,6 +479,56 @@ paths:
                         prev_avg_score_pct: { type: [number, "null"], description: The same length of time just before from }
         "400": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/tenants/{tenant_id}/quality/coverage:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: >-
+        Scoring coverage (P2-13, supervisors): conversations that ended in the period, how many could be scored (they
+        have a transcript), how many were scored and how many within target_seconds (600) of the end, latency
+        percentiles of the first evaluation, and one reason for each unscored conversation. Overall and per language.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: Default 30 days before to }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: Default now }
+      responses:
+        "200":
+          description: Coverage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  target_seconds: { type: integer }
+                  overall: { $ref: "#/components/schemas/Coverage" }
+                  languages: { type: array, items: { $ref: "#/components/schemas/Coverage" } }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/quality/agreement:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: >-
+        AI against human scores (P2-13, supervisors): for evaluations a person reviewed or resolved in the period, the
+        AI's last score before the first human action against the score after the last one. within_points counts
+        those within `points` (10). Overall and per language, each language with its largest differences.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Agreement
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  points: { type: number }
+                  overall: { $ref: "#/components/schemas/Agreement" }
+                  languages: { type: array, items: { $ref: "#/components/schemas/Agreement" } }
+        "400": { $ref: "#/components/responses/Problem" }
+
   /api/v1/tenants/{tenant_id}/insights/topics:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:
@@ -648,6 +698,40 @@ components:
       description: RFC 9457 problem
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    Coverage:
+      type: object
+      properties:
+        language: { type: string, description: Empty for overall; "unknown" when no language was detected }
+        ended: { type: integer }
+        scorable: { type: integer, description: Ended with a transcript (or scored anyway) }
+        scored: { type: integer }
+        scored_pct: { type: [number, "null"] }
+        within_target: { type: integer }
+        within_target_pct: { type: [number, "null"], description: Of the scored }
+        p50_seconds: { type: [number, "null"] }
+        p95_seconds: { type: [number, "null"] }
+        no_transcript: { type: integer }
+        waiting: { type: integer, description: Post-call job pending or retrying }
+        failed: { type: integer, description: Post-call job failed after its retries }
+        post_call_off: { type: integer }
+        no_scorecard: { type: integer, description: Processed but no active scorecard applied }
+    Agreement:
+      type: object
+      properties:
+        language: { type: string }
+        reviewed: { type: integer }
+        within_points: { type: integer }
+        within_points_pct: { type: [number, "null"] }
+        mean_abs_diff: { type: [number, "null"] }
+        mean_diff: { type: [number, "null"], description: AI minus human; positive when the AI scores higher }
+        largest_diffs:
+          type: array
+          items:
+            type: object
+            properties:
+              evaluation_id: { type: string }
+              ai_score: { type: number }
+              human_score: { type: number }
     Status: { type: object, properties: { status: { type: string } } }
     Problem:
       type: object

@@ -120,3 +120,15 @@ positive and negative customers, and every `INSIGHT_TOPIC_CHECK_SECONDS` (300; 0
 compared with the same hour on the 7 days before; a surge is stored once per topic and hour
 (`insight_topic_signals`) and published as `zc.<tid>.insight.topic_signal`. Rules-based topics are deterministic;
 the model path's rerun agreement (plan: 90%) is not measured while the model is a mock.
+
+## Every conversation scored (P2-13)
+
+Every ended conversation with a transcript gets its post-call job (summary, insights, QA) within seconds,
+retried with backoff up to 6 times; a company without a scorecard gets the starter one on its first call.
+`GET .../quality/coverage` shows how many ended conversations were scored, how many within 10 minutes, p50/p95
+latency and a reason for each unscored one (no transcript, waiting, failed, post-call off, no scorecard), overall
+and per language. `GET .../quality/agreement` compares the AI's score with the score after a person's review
+(plan: 85% within 10 points per language on 200 reviewed calls each). Customer mood comes from customer lines
+only (`sentiment.Score` refuses other speakers). AI-handled calls (voice agent, no human agent) are not scored
+yet, and the agreement target can only be measured once real reviews exist: the model is a mock.
+

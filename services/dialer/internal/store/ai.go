@@ -62,9 +62,9 @@ func (s *Store) SaveAIResult(ctx context.Context, tid, attemptID string, r campa
 		ct, err := tx.Exec(ctx, `UPDATE dialer_attempts SET ai_outcome = $2, ai_flow_outcome = $3, ai_handoff_reason = $4,
 		    ai_summary = $5, ai_disclosed = $6, ai_session_id = coalesce($7, ai_session_id), ai_agent_id = coalesce(ai_agent_id, $8),
 		    ai_ended_at = coalesce($9, ai_ended_at)
-		  WHERE id = $1`, attemptID, r.Outcome, nz(trunc(r.FlowOutcome, 64)), nz(trunc(r.HandoffReason, 64)), nz(r.Summary),
-			r.Disclosed, nz(trunc(r.SessionID, 64)), nz(r.AgentID), ended)
-		if err == nil && ct.RowsAffected() == 0 {
+		  WHERE id = $1 AND (NOT $10 OR ai_outcome IS NULL)`, attemptID, r.Outcome, nz(trunc(r.FlowOutcome, 64)), nz(trunc(r.HandoffReason, 64)), nz(r.Summary),
+			r.Disclosed, nz(trunc(r.SessionID, 64)), nz(r.AgentID), ended, r.Provisional)
+		if err == nil && ct.RowsAffected() == 0 && !r.Provisional {
 			return ErrNotFound
 		}
 		return err
@@ -113,6 +113,7 @@ func (s *Store) DueCRM(ctx context.Context, tid string, now time.Time, limit int
 		          FROM dialer_attempts
 		         WHERE crm_status = 'pending' AND crm_next_at <= $1 AND outcome IS NOT NULL
 		           AND (connected_at IS NULL OR disposition IS NOT NULL OR ai_outcome = 'contained'
+		                OR (ai_started_at IS NOT NULL AND agent_extension IS NULL)
 		                OR ended_at <= $1 - make_interval(secs => $3))
 		         ORDER BY crm_next_at LIMIT $2) q
 		  JOIN dialer_campaigns c ON c.id = q.x_cid::uuid JOIN dialer_records r ON r.id = q.x_rid::uuid`,

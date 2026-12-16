@@ -316,7 +316,7 @@ func HandleEvent(ctx context.Context, m Engines, subject string, body []byte) bo
 	}
 	ev := campaign.CallEvent{Kind: kind, CallID: d.CallID, At: env.Time, AMD: d.Result, Extension: d.Extension,
 		ContactID: d.ContactID, HangupCause: d.HangupCause, Billsec: d.Billsec, Reason: d.Reason,
-		AgentID: d.AgentID, SessionID: d.SessionID}
+		AgentID: d.AgentID, SessionID: d.SessionID, Outcome: d.Outcome}
 	if d.Origin != nil && d.Origin.Connector == "dialer" {
 		ev.AttemptID = d.Origin.RecordID
 	}

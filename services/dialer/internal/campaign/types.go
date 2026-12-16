@@ -564,6 +564,9 @@ type AIResult struct {
 	Summary       string
 	Disclosed     *bool
 	EndedAt       time.Time
+	// Provisional results come from pbx-control's call.ai_ended, for a voice.ended that is late or lost: they
+	// fill an empty AI result only, and voice.ended (the runtime's own report) replaces them.
+	Provisional bool
 }
 
 // Event is something the engine publishes (ADR 0012).
@@ -658,6 +661,7 @@ type CallEvent struct {
 	Billsec     int
 	AgentID     string // ai_started
 	SessionID   string // ai_started
+	Outcome     string // ai_ended: the end frame's outcome, if the runtime sent one
 }
 
 // QueueStats is the ACD's picture of a queue (queue.stats_updated).

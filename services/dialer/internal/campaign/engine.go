@@ -575,6 +575,9 @@ func (e *Engine) OnCall(ctx context.Context, ev CallEvent) {
 			e.byCall[ev.CallID] = a
 		}
 	}
+	if ev.Kind == "ai_ended" {
+		e.provisionalAIResult(a, ev)
+	}
 	if a == nil || !a.Open() {
 		return
 	}

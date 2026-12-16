@@ -22,6 +22,7 @@ import signal
 import ipaddress
 import socket
 import tempfile
+import urllib.error
 import urllib.request
 import threading
 import time
@@ -819,13 +820,28 @@ def write_edge(rows):
     return True
 
 
-def kamailio_reload():
-    req = urllib.request.Request(KAM_RPC, data=json.dumps({"jsonrpc": "2.0", "method": "permissions.addressReload",
-                                                          "id": 1}).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=5) as r:
-        body = json.loads(r.read() or b"{}")
-    if "error" in body:
-        raise RuntimeError(f"kamailio addressReload: {body['error']}")
+def kamailio_reload(tries=8, pause=1.0):
+    """Reload the edge's address table. Kamailio refuses a reload that comes within a few seconds of
+    the previous one (HTTP 500 "ongoing reload"); wait and try again rather than leave the edge on the
+    old table until the next resync (a deleted trunk would keep its carrier rows for a minute)."""
+    for attempt in range(tries):
+        req = urllib.request.Request(KAM_RPC, data=json.dumps({"jsonrpc": "2.0", "method": "permissions.addressReload",
+                                                              "id": 1}).encode(), headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                body = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            reason = e.read().decode(errors="replace") if e.fp else ""
+            if e.code == 500 and attempt + 1 < tries and ("ongoing reload" in str(e) or "ongoing reload" in reason):
+                time.sleep(pause)
+                continue
+            raise
+        if "error" in body:
+            if "ongoing reload" in json.dumps(body["error"]) and attempt + 1 < tries:
+                time.sleep(pause)
+                continue
+            raise RuntimeError(f"kamailio addressReload: {body['error']}")
+        return
 
 
 TRUNK_STATES = {"up", "down", "registering", "failed", "unknown"}

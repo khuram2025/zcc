@@ -501,30 +501,158 @@ paths:
   /api/v1/tenants/{tenant_id}/knowledge/search:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:
-      summary: Full-text search over enabled articles (copilot, voice agents' tool)
+      summary: Hybrid search over published knowledge (copilot, AI agents, the console's "Try a search")
+      description: >
+        Full text (Arabic and English stemming, inverse document frequency), trigram word similarity for
+        misspellings and embeddings, fused by reciprocal rank; one hit per document (its best section), each
+        with a citation. Only published documents are searched. Scope: agent=<AI agent id> searches the sets
+        for every AI agent and the sets that list it; audience=ai_agents the sets for every AI agent (the
+        default for the voice agent's service token); audience=any every set (supervisors, administrators and
+        services only, else 403); otherwise the sets the copilot uses. collection_id narrows to those sets.
+        See ADR 0028.
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, maxLength: 1000 } }
-        - { name: lang, in: query, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string }, description: "Language code; boosts nothing yet, validated" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 } }
+        - { name: agent, in: query, schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" } }
+        - { name: audience, in: query, schema: { type: string, enum: [copilot, ai_agents, any] } }
+        - { name: collection_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, explode: true }
       responses:
         "200":
-          description: Hits
+          description: Hits, best first
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        article_id: { type: string }
-                        title: { type: string }
-                        snippet: { type: string }
-                        score: { type: number }
-                        source_url: { type: [string, "null"] }
-                        lang: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/KnowledgeHit" } }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/knowledge/collections:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Knowledge sets (the default set "General" is created on first use)
+      responses:
+        "200":
+          description: Sets, default first
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/KnowledgeSet" } } } }
+    post:
+      summary: Create a knowledge set (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeSetInput" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeSet" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/knowledge/collections/{id}:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    put:
+      summary: Replace a knowledge set, its AI agent list included (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeSetInput" } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeSet" } } } }
+    delete:
+      summary: Delete an empty, non-default knowledge set (tenant_admin)
+      responses:
+        "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/knowledge/documents:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Documents (supervisor, tenant_admin); archived ones only with status=archived
+      parameters:
+        - { name: collection_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, published, archived] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: Title contains }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Page, most recently changed first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/KnowledgeDocument" } }
+                  next_cursor: { type: [string, "null"] }
+    post:
+      summary: Add a document (tenant_admin)
+      description: >
+        Either a file as the raw body (PDF, Word .docx, HTML, Markdown or text, up to 10 MB; the format is
+        found from the bytes and the file name) with its details in the query string, or JSON with a web
+        page address (fetched once; private addresses are refused unless KB_WEB_ALLOW_HOSTS lists the host)
+        or typed text. The document is read into sections at once when it is small, else by the indexer.
+        Drafts (publish=false, the default) are never searched.
+      parameters:
+        - { name: collection_id, in: query, schema: { type: string, format: uuid }, description: "File upload: the knowledge set (default set when empty)" }
+        - { name: file_name, in: query, schema: { type: string } }
+        - { name: title, in: query, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string } }
+        - { name: publish, in: query, schema: { type: boolean, default: false } }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/KnowledgeDocumentInput" } }
+          application/octet-stream: { schema: { type: string, format: binary } }
+          application/pdf: { schema: { type: string, format: binary } }
+          text/html: { schema: { type: string } }
+          text/markdown: { schema: { type: string } }
+      responses:
+        "201": { description: Added, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeDocument" } } } }
+        "413": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/knowledge/documents/{id}:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    get:
+      summary: A document and its sections with citations (supervisor, tenant_admin)
+      responses:
+        "200":
+          description: Document
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document: { $ref: "#/components/schemas/KnowledgeDocument" }
+                  sections: { type: array, items: { $ref: "#/components/schemas/KnowledgeSection" } }
+    patch:
+      summary: Change title, set, language or tags (tenant_admin); a document from an article only moves sets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                collection_id: { type: string, format: uuid }
+                lang: { type: string }
+                tags: { type: array, items: { type: string } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeDocument" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete a document (tenant_admin); for an article's document, the article too
+      responses:
+        "204": { description: Deleted }
+
+  /api/v1/tenants/{tenant_id}/knowledge/documents/{id}/{action}:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { $ref: "#/components/parameters/Id" }
+      - { name: action, in: path, required: true, schema: { type: string, enum: [publish, unpublish, archive, reindex] } }
+    post:
+      summary: Publish, back to draft, archive or read again (tenant_admin)
+      description: An article's document follows the article's enabled flag and cannot be archived (409).
+      responses:
+        "200": { description: Document, content: { application/json: { schema: { $ref: "#/components/schemas/KnowledgeDocument" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /api/v1/tenants/{tenant_id}/transcripts/search:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
@@ -1225,6 +1353,103 @@ components:
               criterion_id: { type: string }
               value: { type: string, description: "yes, no, na, or 0..scale_max" }
               reason: { type: string }
+    KnowledgeSetInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 120 }
+        description: { type: string, maxLength: 500 }
+        all_agents: { type: boolean, description: Every AI agent answers from this set }
+        copilot: { type: boolean, description: The agent copilot suggests from this set }
+        agent_ids: { type: array, items: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" } }
+    KnowledgeSet:
+      allOf:
+        - { $ref: "#/components/schemas/KnowledgeSetInput" }
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            is_default: { type: boolean }
+            documents: { type: integer, description: Not archived }
+            published: { type: integer }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    KnowledgeDocumentInput:
+      type: object
+      properties:
+        collection_id: { type: string, format: uuid }
+        title: { type: string, maxLength: 300 }
+        url: { type: string, description: A web page to fetch (http or https) }
+        text: { type: string, description: Typed text (url or text) }
+        format: { type: string, enum: [text, markdown], default: text }
+        lang: { type: string }
+        tags: { type: array, items: { type: string } }
+        publish: { type: boolean, default: false }
+    KnowledgeDocument:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        collection_id: { type: string, format: uuid }
+        collection_name: { type: string }
+        title: { type: string }
+        source_kind: { type: string, enum: [upload, web, text, article] }
+        format: { type: string, enum: [pdf, docx, html, text, markdown] }
+        file_name: { type: [string, "null"] }
+        source_url: { type: [string, "null"] }
+        size_bytes: { type: integer }
+        sha256: { type: [string, "null"] }
+        lang: { type: string, description: "ar, en or mul" }
+        tags: { type: array, items: { type: string } }
+        content_chars: { type: integer }
+        status: { type: string, enum: [draft, published, archived] }
+        index_status: { type: string, enum: [pending, indexing, ready, failed] }
+        index_error: { type: [string, "null"] }
+        section_count: { type: integer }
+        embedding_model: { type: [string, "null"] }
+        indexed_at: { type: [string, "null"], format: date-time }
+        version: { type: integer }
+        article_id: { type: [string, "null"], description: Set when the document mirrors a knowledge article }
+        created_by: { type: [string, "null"] }
+        updated_by: { type: [string, "null"] }
+        published_by: { type: [string, "null"] }
+        published_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    KnowledgeSection:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ord: { type: integer }
+        heading: { type: string }
+        content: { type: string }
+        page: { type: [integer, "null"] }
+        lang: { type: string }
+        embedded: { type: boolean }
+        citation: { type: string, description: "Title › Heading, p. N" }
+    KnowledgeHit:
+      type: object
+      properties:
+        article_id: { type: string, description: "The article's id for an article's document (copilot), else the document id" }
+        document_id: { type: string, format: uuid }
+        section_id: { type: string, format: uuid }
+        collection_id: { type: string, format: uuid }
+        title: { type: string }
+        heading: { type: string }
+        snippet: { type: string }
+        citation: { type: string }
+        score: { type: number, minimum: 0, maximum: 1 }
+        source_url: { type: [string, "null"] }
+        file_name: { type: [string, "null"] }
+        format: { type: string }
+        page: { type: [integer, "null"] }
+        lang: { type: string }
+        signals:
+          type: object
+          description: Rank of the section in each search that found it, and its embedding similarity
+          properties:
+            keyword: { type: integer }
+            fuzzy: { type: integer }
+            meaning: { type: integer }
+            similarity: { type: number }
     ArticleInput:
       type: object
       required: [title, body]

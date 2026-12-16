@@ -107,7 +107,8 @@ No AI or speech API key exists and there is no GPU, so:
 
 - Azure and Google speech adapters; speaker diarisation for mono recordings.
 - Supervisor features: live "join this call" ranking, coaching plans, QA sampling rules.
-- Embedding search for knowledge (full-text only today); URL / PDF / Confluence import.
+- Knowledge base: a real multilingual embedding model (owner decision; the mock is used today), OCR for scanned PDFs,
+  Confluence / SharePoint import, per-company synonyms.
 - Mid-call recording stops: `recording_ready` then arrives while the call is live and is retried for about 25 s only.
 
 ## Topics and signals (P2-14)
@@ -131,4 +132,23 @@ and per language. `GET .../quality/agreement` compares the AI's score with the s
 (plan: 85% within 10 points per language on 200 reviewed calls each). Customer mood comes from customer lines
 only (`sentiment.Score` refuses other speakers). AI-handled calls (voice agent, no human agent) are not scored
 yet, and the agreement target can only be measured once real reviews exist: the model is a mock.
+
+## Knowledge base (P2-08)
+
+Documents (PDF, Word .docx, HTML, Markdown, text, web pages by address, and the knowledge articles above)
+are read into sections with citations ("Title › Heading, p. 3") and searched three ways at once: Arabic-
+and English-aware full text, trigram similarity for misspellings, and embeddings; the lists are fused by
+rank. Knowledge sets decide which AI agents and whether the copilot use a document; only published
+documents are ever searched. Design and numbers: [ADR 0028](../../docs/adr/0028-knowledge-base.md);
+migrations 086-087; API under `/knowledge/` in `openapi.yaml`; console page AI agents > Knowledge base.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `KB_EMBEDDINGS` | `mock` | Embedding provider; only the deterministic offline mock exists until a model is chosen |
+| `KB_MIN_SIMILARITY` | `0.3` | Lowest embedding similarity that counts as a match |
+| `KB_INDEXER` | on | `off` stops the background indexer (documents are still read when added) |
+| `KB_WEB_ALLOW_HOSTS` | none | Hosts (or `.domain`) on private addresses that web pages may be fetched from |
+
+Evaluation: `go test ./internal/itest -run TestKnowledgeBase -v` (set `KB_EVAL_OUT=report.json` for the
+misses), or `make test-phase2p` on a running stack.
 

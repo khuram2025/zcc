@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Bot, FileClock, PhoneCall, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Archive, BookOpen, Bot, FileClock, PhoneCall, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
 import { useAiAgentsLive } from "@/lib/aiAgents";
 import {
   AGENT_ID, idFromName, starterDefinition, statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
@@ -8,7 +9,7 @@ import {
 } from "@/lib/aiAgentRegistry";
 import { ApiError, errorText, isMissing } from "@/lib/api";
 import { relative } from "@/lib/format";
-import { rolesIn, useMe, useTenantId } from "@/lib/session";
+import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { svc } from "@/lib/svc";
 import { PageHeader } from "@/components/ui/misc";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,7 @@ export function AiAgentsPage() {
   const tid = useTenantId();
   const { data: me } = useMe();
   const canEdit = rolesIn(me).has("tenant_admin");
+  const navigate = useNavigate();
   const live = useAiAgentsLive(tid);
   const reg = useRegistryAgents(tid);
   const [open, setOpen] = useState<string | null>(null);
@@ -124,7 +126,10 @@ export function AiAgentsPage() {
       <PageHeader
         title="AI agents"
         description="AI agents answering calls for your contact center: what each one runs now, its changes waiting to go live, and the calls it is on."
-        actions={canEdit && !noRegistry ? <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />New AI agent</Button> : undefined}
+        actions={<>
+          <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "ai-agents/knowledge"))}><BookOpen className="h-4 w-4" />Knowledge base</Button>
+          {canEdit && !noRegistry && <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />New AI agent</Button>}
+        </>}
       />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiTile label="Live AI calls" value={live.data?.live ?? null} icon={<Radio />} loading={live.isLoading}

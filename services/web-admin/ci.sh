@@ -89,6 +89,11 @@ npx tsx e2e/inbox.e2e.ts
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts
 
+# Knowledge base (P2-08): link from AI agents, documents table, file upload as a draft (raw body), cited
+# sections, publish, web page and written article, delete, knowledge set for one AI agent, search as an
+# AI agent, supervisor read-only, axe on page, dialogs and tabs. In-memory conv-intel stand-in.
+npx tsx e2e/knowledge.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

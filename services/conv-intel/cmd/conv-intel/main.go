@@ -23,6 +23,8 @@ import (
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/gateway"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/kbtext"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/knowledge"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/media"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/server"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/speech"
@@ -217,11 +219,33 @@ func run(log *slog.Logger) error {
 	}
 	go eng.Run(ctx)
 
+	// Knowledge base (ADR 0028): the deterministic mock embedder until a multilingual model is chosen
+	// (an open owner decision; it will be reached through the AI gateway behind kbtext.Embedder).
+	var embedder kbtext.Embedder = kbtext.HashEmbedder{}
+	if m := env("KB_EMBEDDINGS", "mock"); m != "mock" {
+		return fmt.Errorf("KB_EMBEDDINGS=%q: only the mock embedder is available in this build", m)
+	}
+	st.Embedder = embedder
+	if v, err := strconv.ParseFloat(os.Getenv("KB_MIN_SIMILARITY"), 64); err == nil && v > 0 && v < 1 {
+		store.MinSimilarity = v
+	}
+	indexer := &knowledge.Indexer{Store: st, Embedder: embedder, Log: log}
+	if os.Getenv("KB_INDEXER") != "off" {
+		go indexer.Run(ctx)
+	}
+	var allowHosts []string
+	for _, h := range strings.Split(os.Getenv("KB_WEB_ALLOW_HOSTS"), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			allowHosts = append(allowHosts, h)
+		}
+	}
+
 	maxStreams, _ := strconv.Atoi(env("MAX_MEDIA_STREAMS", "200"))
 	srv := &server.Server{
 		Store: st, Engine: eng, Actions: acts, Pub: pub, Verifier: ver, Log: log,
 		Media: &media.Handler{Engine: eng, Speech: router, Log: log, MaxStreams: maxStreams},
 		STT:   &media.STT{Speech: router, Log: log},
+		KB:    indexer, FetchPolicy: knowledge.FetchPolicy{AllowHosts: allowHosts},
 		// An agent's copilot action that needs a supervisor waits this long for one (0 turns routing off).
 		ApprovalWait: time.Duration(envInt("COPILOT_APPROVAL_WAIT_S", 120)) * time.Second,
 		Ready: func(ctx context.Context) error {

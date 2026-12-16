@@ -11,7 +11,7 @@ P1M_CHECKS  ?=
 P1N_CHECKS  ?=
 P1O_CHECKS  ?=
 
-.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o test-phase1p test-phase2a test-phase2b test-phase2c ps logs env migrate provision demo demo-reset demo-remove demo-status test-demo
+.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o test-phase1p test-phase2a test-phase2b test-phase2c test-phase2d ps logs env migrate provision demo demo-reset demo-remove demo-status test-demo
 
 env:
 	bash $(COMPOSE_DIR)/gen-env.sh
@@ -84,6 +84,9 @@ test-phase2b:
 
 test-phase2c:
 	bash tests/phase2c_test.sh
+
+test-phase2d:
+	bash tests/phase2d_test.sh
 
 test-phase1b:
 	bash tests/phase1b_test.sh $(P1B_CHECKS)

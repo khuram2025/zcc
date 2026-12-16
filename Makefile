@@ -11,7 +11,7 @@ P1M_CHECKS  ?=
 P1N_CHECKS  ?=
 P1O_CHECKS  ?=
 
-.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o test-phase1p test-phase2a test-phase2b test-phase2c test-phase2d test-phase2e test-phase2f test-phase2g test-phase2h test-phase2i test-phase2j test-phase2k ps logs env migrate provision demo demo-reset demo-remove demo-status test-demo
+.PHONY: up down test test-phase0 test-phase1 test-phase1b test-phase1c test-phase1d test-phase1e test-phase1l test-phase1m test-phase1n test-phase1o test-phase1p test-phase2a test-phase2b test-phase2c test-phase2d test-phase2e test-phase2f test-phase2g test-phase2h test-phase2i test-phase2j test-phase2k test-phase2l ps logs env migrate provision demo demo-reset demo-remove demo-status test-demo
 
 env:
 	bash $(COMPOSE_DIR)/gen-env.sh
@@ -114,6 +114,10 @@ test-phase2j:
 # Satisfaction surveys (P1-03): chat question and answer, STOP, AI call scored, report matches
 test-phase2k:
 	bash tests/phase2k_test.sh
+
+# Customer 360 card (P1-08): card by number/e-mail, merge and undo with audit, timing, access
+test-phase2l:
+	bash tests/phase2l_test.sh
 
 test-phase1b:
 	bash tests/phase1b_test.sh $(P1B_CHECKS)

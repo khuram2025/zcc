@@ -30,6 +30,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
@@ -58,6 +59,7 @@ type env struct {
 	eng      *engine.Engine
 	gwBodies chan string
 	events   chan *nats.Msg
+	acts     *actions.Client // copilot actions; tests set BaseURL to a fake integrations service
 }
 
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
@@ -139,6 +141,10 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 			} `json:"messages"`
 		}
 		_ = json.Unmarshal(b, &req)
+		if strings.HasSuffix(r.URL.Path, "/ai/tool_authorizations") {
+			fakeAuthorize(w, b)
+			return
+		}
 		if os.Getenv("CONV_INTEL_IT_VERBOSE") != "" && req.Route == "copilot" {
 			fmt.Fprintln(os.Stderr, "COPILOT REQUEST:", req.Messages[0].Content)
 		}
@@ -160,7 +166,7 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 			}}
 		case "call-summary":
 			out = map[string]any{"summary": "Customer reported repeated internet drops and threatened to cancel. Agent booked an engineer for tomorrow 9-11.",
-				"disposition": "follow_up", "fields": map[string]string{"reason": "Internet drops", "resolution": "Engineer booked", "follow_up": "Engineer visit tomorrow 9-11", "customer_sentiment": "negative"}}
+				"disposition": "follow_up", "reason": "technical", "fields": map[string]string{"reason": "Internet drops", "resolution": "Engineer booked", "follow_up": "Engineer visit tomorrow 9-11", "customer_sentiment": "negative"}}
 		case "call-insights":
 			out = map[string]any{"reason": "Repeated internet drops", "topics": []string{"Internet Outage", "Engineer Visit", "Internet Outage"},
 				"action_items": []map[string]any{{"owner": "company", "text": "Engineer visit tomorrow 9-11", "due": "tomorrow"}, {"owner": "boss", "text": "x"}}}
@@ -221,7 +227,8 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	}
 	bus.Start(ctx)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	e := &env{t: t, ctx: ctx, priv: priv, nc: nc, js: js, mock: speech.NewMock(nil), gwBodies: make(chan string, 1000), events: make(chan *nats.Msg, 5000)}
+	e := &env{t: t, ctx: ctx, priv: priv, nc: nc, js: js, mock: speech.NewMock(nil), gwBodies: make(chan string, 1000), events: make(chan *nats.Msg, 5000),
+		acts: &actions.Client{Token: gateway.StaticToken("svc"), CacheFor: time.Millisecond}}
 	gw := fakeGateway(realTenant, e.gwBodies)
 	t.Cleanup(gw.Close)
 
@@ -231,9 +238,10 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.TokenKey = []byte("test-media-key")
 	eng.RecordingsDir = recDir
 	eng.ModelInterval = 0
+	eng.Actions = e.acts
 	e.eng = eng
 	ver := &auth.Verifier{Issuer: "zenconnect", Audience: "conv-intel", Keys: auth.StaticKeys{"k1": pub}}
-	srv := &server.Server{Store: st, Engine: eng, Pub: bus, Verifier: ver, Log: log,
+	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
 		STT:   &media.STT{Speech: eng.Speech, Log: log}}
 	e.srv = httptest.NewServer(srv.Handler())
@@ -575,7 +583,8 @@ func TestConversationIntelligence(t *testing.T) {
 
 		// Summary from the model; QA with rules and AI answers.
 		sm := conv["summary"].(map[string]any)
-		if sm["method"] != "model" || sm["disposition"] != "follow_up" || sm["status"] != "draft" {
+		if sm["method"] != "model" || sm["disposition"] != "follow_up" || sm["reason"] != "technical" || sm["status"] != "draft" ||
+			sm["generated_at"] == nil || sm["edited"] != nil {
 			t.Fatalf("summary %+v", sm)
 		}
 		evID := conv["evaluations"].([]any)[0].(map[string]any)["id"].(string)
@@ -657,10 +666,23 @@ func TestConversationIntelligence(t *testing.T) {
 			t.Fatal("agent 1002 sees 1001's evaluations")
 		}
 
-		// Wrap-up: the agent confirms an edited summary.
+		// Wrap-up (P2-12): the agent's view has the draft and the company's lists; another agent gets nothing.
+		code, wu := e.do("GET", "/api/v1/tenants/"+a.id+"/conversations/"+callID+"/wrap-up", agent1001, nil)
+		if code != 200 || wu["summary"].(map[string]any)["reason"] != "technical" || len(wu["dispositions"].([]any)) != 6 ||
+			len(wu["reasons"].([]any)) != 7 || wu["reasons"].([]any)[0].(map[string]any)["label"] != "Billing and payments" {
+			t.Fatalf("wrap-up %d %+v", code, wu)
+		}
+		if code, _ := e.do("GET", "/api/v1/tenants/"+a.id+"/conversations/"+callID+"/wrap-up", agent1002, nil); code != 404 {
+			t.Fatalf("another agent's wrap-up: %d", code)
+		}
+		if code, _ := e.do("PATCH", "/api/v1/tenants/"+a.id+"/conversations/"+callID+"/summary", agent1001,
+			map[string]any{"reason": "made_up"}); code != 422 {
+			t.Fatalf("unknown reason accepted: %d", code)
+		}
+		// The agent confirms an edited summary with another reason: edited.
 		code, out := e.do("PATCH", "/api/v1/tenants/"+a.id+"/conversations/"+callID+"/summary", agent1001,
-			map[string]any{"summary": "Internet drops; engineer booked for tomorrow 9-11.", "disposition": "follow_up", "status": "confirmed"})
-		if code != 200 || out["status"] != "confirmed" || out["method"] != "human" {
+			map[string]any{"summary": "Internet drops; engineer booked for tomorrow 9-11.", "disposition": "follow_up", "reason": "cancellation", "status": "confirmed"})
+		if code != 200 || out["status"] != "confirmed" || out["method"] != "human" || out["reason"] != "cancellation" || out["edited"] != true {
 			t.Fatalf("confirm summary %d %+v", code, out)
 		}
 		if code, _ := e.do("PATCH", "/api/v1/tenants/"+a.id+"/conversations/"+callID+"/summary", agent1001,
@@ -742,8 +764,13 @@ func TestConversationIntelligence(t *testing.T) {
 			return conv["summary"] != nil && len(evs) == 1
 		})
 		sm := conv["summary"].(map[string]any)
-		if sm["method"] != "extractive" || sm["disposition"] != "follow_up" || !strings.Contains(sm["summary"].(string), "overcharged") {
+		if sm["method"] != "extractive" || sm["disposition"] != "follow_up" || sm["reason"] != "billing" || !strings.Contains(sm["summary"].(string), "overcharged") {
 			t.Fatalf("summary %+v", sm)
+		}
+		// Accepted as drafted: not edited.
+		if code, out := e.do("PATCH", "/api/v1/tenants/"+b.id+"/conversations/"+callID+"/summary", supB,
+			map[string]any{"status": "confirmed"}); code != 200 || out["edited"] != false || out["method"] != "extractive" {
+			t.Fatalf("accept as drafted %d %+v", code, out)
 		}
 		ev := conv["evaluations"].([]any)[0].(map[string]any)
 		if ev["needs_review"] != true {

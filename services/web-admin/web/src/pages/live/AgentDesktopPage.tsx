@@ -14,6 +14,8 @@ import { useAiFeature } from "@/lib/ai-features";
 import { segmentFrom, suggestionFrom, type AiBrief } from "@server/live/projection";
 import { AiBriefCard } from "@/components/AiBriefCard";
 import { Customer360Card } from "@/components/Customer360Card";
+import { WrapUpPanel, type WrapUpHandle } from "@/components/WrapUpPanel";
+import { ActionChip, CopilotActionsPanel, useCopilotActions, type ActionRun } from "@/components/CopilotActions";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,7 +35,6 @@ import { PhoneCard } from "@/components/PhoneCard";
 import { PreviewDialer } from "@/components/PreviewDialer";
 import { AskForHelp, type HelpCall } from "@/components/collab/AskForHelp";
 
-const DISPOSITIONS = ["Resolved", "Follow-up needed", "Escalated", "Sale", "Information only", "Wrong number"];
 const LANG_NAME: Record<string, string> = { en: "English", ar: "Arabic" };
 
 export function AgentDesktopPage() {
@@ -236,7 +237,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const assist = useAiFeature(tid, "copilot");
   const [muted, setMuted] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [disposition, setDisposition] = useState<string | null>(null);
+  const [disposition] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const uuid = call?.call_uuid;
@@ -279,6 +280,14 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
     if (wrapping && !notes) setNotes(draftSummary);
   }, [wrapping]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Copilot actions (P2-11): proposals and Run in the AI assist card, results as chips in the transcript.
+  const acts = useCopilotActions(tid, uuid, onEvent, !publicPilot && !simulated);
+  const timeline = useMemo(() => {
+    const runs: Array<{ at: number; run: ActionRun }> = (acts.view?.runs ?? []).map((r) => ({ at: Date.parse(r.created_at), run: r }));
+    return [...segs.map((seg, i) => ({ at: seg.at, seg, i })), ...runs].sort((a, b) => a.at - b.at);
+  }, [segs, acts.view]);
+  const tips = sugs.filter((x) => x.kind !== "action");
+
   // Keyboard: A answer, H hold/resume, E end, T transfer, Ctrl/⌘+Enter finish wrap-up.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -300,8 +309,15 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const wrapUp = useRef<WrapUpHandle>(null);
+  async function done(outcome: string | undefined, text: string) {
+    const ok = await control("set_state", { state: "available", disposition: outcome, notes: text });
+    if (ok) toast.success("Wrap-up submitted. Check your status before taking another call.");
+    return ok;
+  }
   async function finish() {
-    if (await control("set_state", { state: "available", disposition: disposition ?? undefined, notes })) toast.success("Wrap-up submitted. Check your status before taking another call.");
+    if (!publicPilot && wrapUp.current) return wrapUp.current.finish();
+    await done(disposition ?? undefined, notes);
   }
 
   // ----- Idle -----
@@ -405,6 +421,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
             )}
             {brief && !wrapping && <div className="px-5 pt-3"><AiBriefCard brief={brief} now={now} compact /></div>}
             {!wrapping && <div className="border-b border-border px-5 py-3 xl:hidden" data-testid="c360-narrow"><Customer360Card tid={tid} number={call.caller_id_number} compact /></div>}
+            {!wrapping && acts.view?.available && <div className="border-b border-border px-5 py-2.5 xl:hidden"><CopilotActionsPanel view={acts.view} run={acts.run} compact /></div>}
             <div className="flex items-center justify-between px-5 pb-1 pt-3">
               <span className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">{publicPilot?"Local speech assistance":"Live transcript"}</span>
               <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-fg"><Bot className="h-3.5 w-3.5" />Speech to text · {LANG_NAME[call.language] ?? call.language}</span>
@@ -412,15 +429,15 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
             <div ref={scroller} className={cn("min-h-[180px] flex-1 space-y-2.5 overflow-y-auto px-5 pb-4 pt-1 scroll-thin", wrapping && "max-h-[220px]")}>
               {publicPilot&&!wrapping&&call.state==="talking"&&<CallerExcerpt key={call.call_uuid} tid={tid} id={call.call_uuid}/>}
               {publicPilot&&<div className="space-y-3 xl:hidden"><Guide queue={call.queue??""}/><ContactHistory tid={tid} number={call.caller_id_number??""}/></div>}
-              {segs.length === 0 && <p className="py-3 text-center text-[13px] text-muted-fg">{publicPilot?"Full drafts are processed locally after eligible recorded calls.":"Listening…"}</p>}
-              {segs.map((s, i) => (
+              {timeline.length === 0 && <p className="py-3 text-center text-[13px] text-muted-fg">{publicPilot?"Full drafts are processed locally after eligible recorded calls.":"Listening…"}</p>}
+              {timeline.map((t) => "run" in t ? <ActionChip key={t.run.id} run={t.run} /> : ((s, i) => (
                 <div key={i} className={cn("flex animate-slide-up", s.speaker === "agent" ? "justify-end" : "justify-start")}>
                   <div className="max-w-[80%]">
                     <div className={cn("mb-0.5 text-[11px] text-muted-fg", s.speaker === "agent" && "text-right")}>{s.speaker === "agent" ? "You" : call.caller_name ?? "Caller"}</div>
                     <div dir="auto" className={cn("rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed", s.speaker === "agent" ? "rounded-br-md bg-primary text-primary-fg" : "rounded-bl-md border border-border bg-subtle")}>{s.text}</div>
                   </div>
                 </div>
-              ))}
+              ))(t.seg, t.i))}
             </div>
             {wrapping && (
               <div className="border-t border-border bg-subtle/60 px-5 py-4">
@@ -428,18 +445,13 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                   <span className="text-[13.5px] font-semibold">Wrap-up</span>
                   <span className="text-[12px] text-muted-fg">Finish to become available again</span>
                 </div>
-                {!publicPilot && <><div className="mb-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Disposition">
-                  {DISPOSITIONS.map((d) => (
-                    <button key={d} role="radio" aria-checked={disposition === d} onClick={() => setDisposition(d)} className={cn("rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors", disposition === d ? "border-primary bg-primary text-primary-fg" : "border-border bg-card hover:bg-muted")}>{d}</button>
-                  ))}
-                </div>
-                <div className="relative">
-                  <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} aria-label="Call notes" />
-                  <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"><Sparkles className="h-3 w-3" />Draft from AI</span>
-                </div>
-                </>}<div className="mt-3 flex justify-end gap-2">
-                  <Button onClick={finish} disabled={!publicPilot&&!disposition}><Check className="h-4 w-4" />Finish wrap-up <Kbd className="ml-1 border-white/30 bg-white/15 text-white">⌘↵</Kbd></Button>
-                </div>
+                {publicPilot ? (
+                  <div className="mt-3 flex justify-end gap-2">
+                    <Button onClick={finish}><Check className="h-4 w-4" />Finish wrap-up <Kbd className="ml-1 border-white/30 bg-white/15 text-white">⌘↵</Kbd></Button>
+                  </div>
+                ) : (
+                  <WrapUpPanel key={call.call_uuid} tid={tid} callId={call.call_uuid} fallbackDraft={draftSummary} onDone={done} handle={wrapUp} />
+                )}
               </div>
             )}
           </>
@@ -463,14 +475,14 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
           <CardHeader title="AI assist" description="Next best actions and knowledge for this call." action={<Sparkles className="h-4 w-4 text-primary" />} />
           <CardBody className="space-y-2.5">
             {publicPilot && <Guide queue={call.queue ?? ""} />}
-            {!publicPilot && sugs.length === 0 && (
+            {!publicPilot && tips.length === 0 && !acts.view?.proposals.length && (
               <p className="py-4 text-center text-[12.5px] text-muted-fg">
                 {assist.state === "off" ? "AI assist is turned off. The call works as usual."
                   : assist.state === "unavailable" ? "AI assist is not available right now. The call works as usual."
                   : "Listening for something to help with…"}
               </p>
             )}
-            {sugs.map((s, i) => (
+            {tips.map((s, i) => (
               <div key={s.id} className={cn("rounded-xl border p-3 animate-slide-up", i === 0 ? "border-primary/30 bg-primary/[0.04]" : "border-border")}>
                 <div className="flex items-center gap-2 text-[12.5px] font-semibold">
                   {s.kind === "next_action" ? <Lightbulb className="h-4 w-4 text-warning" /> : s.kind === "knowledge" ? <BookOpen className="h-4 w-4 text-info" /> : <Sparkles className="h-4 w-4 text-primary" />}
@@ -478,10 +490,11 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                 </div>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-muted-fg">{s.text}</p>
                 {wrapping && (
-                  <button className="mt-2 text-[12px] font-medium text-primary hover:underline" onClick={() => setNotes((n) => `${n}${n ? "\n" : ""}${s.title}.`)}>Add to notes</button>
+                  <button className="mt-2 text-[12px] font-medium text-primary hover:underline" onClick={() => wrapUp.current ? wrapUp.current.append(`${s.title}.`) : setNotes((n) => `${n}${n ? "\n" : ""}${s.title}.`)}>Add to notes</button>
                 )}
               </div>
             ))}
+            {!publicPilot && <CopilotActionsPanel view={acts.view} run={acts.run} />}
             {!publicPilot&&<p className="pt-1 text-[11px] text-muted-fg">Suggestions are generated by AI. Check before acting.</p>}
           </CardBody>
         </Card>

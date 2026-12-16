@@ -16,9 +16,11 @@ type Settings struct {
 	RetentionDays int      `json:"retention_days"`
 	// OnPremOnly keeps audio and text away from cloud speech providers
 	// (the AI gateway enforces the same for models with its own setting).
-	OnPremOnly        bool               `json:"on_prem_only"`
-	ModelSuggestions  bool               `json:"model_suggestions"`
-	Dispositions      []Disposition      `json:"dispositions"`
+	OnPremOnly       bool          `json:"on_prem_only"`
+	ModelSuggestions bool          `json:"model_suggestions"`
+	Dispositions     []Disposition `json:"dispositions"`
+	// Reasons are the company's contact reasons: the wrap-up proposes one (P2-12).
+	Reasons           []Disposition      `json:"reasons"`
 	EscalationPhrases []string           `json:"escalation_phrases"`
 	CompliancePrompts []CompliancePrompt `json:"compliance_prompts"`
 	// QARequiresReview keeps AI evaluations provisional until a person
@@ -76,6 +78,15 @@ func DefaultSettings() Settings {
 			{Code: "sale", Label: "Sale", Keywords: []string{"upgrade", "new plan", "subscribe", "order placed", "ترقية", "اشتراك"}},
 			{Code: "other", Label: "Other"},
 		},
+		Reasons: []Disposition{
+			{Code: "billing", Label: "Billing and payments", Keywords: []string{"bill", "invoice", "charge", "charged", "payment", "refund", "فاتورة", "دفع", "استرجاع", "مبلغ"}},
+			{Code: "delivery", Label: "Order and delivery", Keywords: []string{"order", "delivery", "delivered", "parcel", "shipment", "tracking", "طلب", "توصيل", "شحنة"}},
+			{Code: "account_access", Label: "Account access", Keywords: []string{"password", "log in", "login", "locked", "sign in", "account", "كلمة السر", "الحساب", "مقفل"}},
+			{Code: "technical", Label: "Technical problem", Keywords: []string{"not working", "broken", "error", "internet", "slow", "outage", "connection", "ما يشتغل", "عطل", "الانترنت", "بطيء"}},
+			{Code: "cancellation", Label: "Cancellation", Keywords: []string{"cancel", "cancellation", "terminate", "close my account", "الغاء", "إلغاء"}},
+			{Code: "sales", Label: "New service or upgrade", Keywords: []string{"upgrade", "new plan", "subscribe", "offer", "buy", "ترقية", "اشتراك", "عرض"}},
+			{Code: "other", Label: "Other"},
+		},
 		EscalationPhrases: []string{"cancel my contract", "cancel the contract", "cancel my account", "cancel my subscription",
 			"speak to a manager", "speak to your manager", "speak to a supervisor", "make a complaint", "file a complaint",
 			"lawyer", "legal action", "court", "regulator", "social media", "switch provider", "leave you",
@@ -120,6 +131,9 @@ func (s *Settings) Fill() {
 	if s.Dispositions == nil {
 		s.Dispositions = d.Dispositions
 	}
+	if s.Reasons == nil {
+		s.Reasons = d.Reasons
+	}
 	if s.EscalationPhrases == nil {
 		s.EscalationPhrases = d.EscalationPhrases
 	}
@@ -163,6 +177,16 @@ func (s *Settings) Validate() error {
 			errs = append(errs, fmt.Sprintf("dispositions[%d].code: unique, 1-60 characters", i))
 		}
 		seen[d.Code] = true
+	}
+	if len(s.Reasons) > 100 {
+		errs = append(errs, "reasons: at most 100")
+	}
+	seenR := map[string]bool{}
+	for i, d := range s.Reasons {
+		if d.Code == "" || len(d.Code) > 60 || seenR[d.Code] {
+			errs = append(errs, fmt.Sprintf("reasons[%d].code: unique, 1-60 characters", i))
+		}
+		seenR[d.Code] = true
 	}
 	if len(s.EscalationPhrases) > 200 {
 		errs = append(errs, "escalation_phrases: at most 200")

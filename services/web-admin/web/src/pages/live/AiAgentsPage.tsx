@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Archive, BookOpen, Bot, FileClock, PhoneCall, Plus, Radio, RotateCcw, Rocket, Save } from "lucide-react";
 import { useAiAgentsLive } from "@/lib/aiAgents";
 import {
-  AGENT_ID, idFromName, starterDefinition, statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
+  statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
   type AgentDefinition, type RegistryAgent, topicsFromText,
 } from "@/lib/aiAgentRegistry";
 import { ApiError, errorText, isMissing } from "@/lib/api";
@@ -19,6 +19,8 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DataTable, KpiTile, StatusPill, type Column } from "@/components/ds";
 import { TestCallDialog } from "@/components/TestCallDialog";
+import { AgentBuilder } from "@/components/ai/AgentBuilder";
+import { EvalPanel } from "@/components/ai/EvalPanel";
 
 const LANG: Record<string, string> = { ar: "Arabic", en: "English" };
 const language = (code: string) => LANG[code.split("-")[0]!.toLowerCase()] ?? code;
@@ -154,51 +156,9 @@ export function AiAgentsPage() {
       </div>
       {open && <AgentDialog tid={tid} aid={open} canEdit={canEdit} onClose={() => setOpen(null)} onTest={(aid, name) => { setOpen(null); setTesting({ aid, name }); }} />}
       {testing && <TestCallDialog tid={tid} aid={testing.aid} name={testing.name} onClose={() => setTesting(null)} />}
-      {creating && <NewAgentDialog tid={tid} onClose={() => setCreating(false)} onCreated={(aid) => { setCreating(false); setOpen(aid); }} />}
+      {creating && <AgentBuilder tid={tid} onClose={() => setCreating(false)} onOpen={(aid) => { setCreating(false); setOpen(aid); }}
+        onTest={(aid, name) => { setCreating(false); setTesting({ aid, name }); }} />}
     </div>
-  );
-}
-
-function NewAgentDialog({ tid, onClose, onCreated }: { tid: string; onClose: () => void; onCreated: (aid: string) => void }) {
-  const { create } = useRegistryActions(tid);
-  const queues = useQueues(tid);
-  const [name, setName] = useState("");
-  const [id, setId] = useState("");
-  const [idTouched, setIdTouched] = useState(false);
-  const [lang, setLang] = useState("en");
-  const [queue, setQueue] = useState("");
-  const agentId = idTouched ? id : idFromName(name);
-  const err = create.error instanceof ApiError ? create.error : null;
-  const idError = agentId && !AGENT_ID.test(agentId) ? "2-40 lower-case letters, digits, - and _, starting with a letter" : err?.fieldError("agent_id");
-  const submit = () => create.mutate(
-    { agent_id: agentId, definition: starterDefinition(name, lang, queue || undefined), note: "Created" },
-    { onSuccess: () => onCreated(agentId) },
-  );
-  return (
-    <Dialog open onOpenChange={(v) => !v && onClose()} title="New AI agent"
-      description="It starts as a draft. Callers reach it only after you publish it."
-      footer={<>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={submit} loading={create.isPending} disabled={!name.trim() || !agentId || !!idError}>Create draft</Button>
-      </>}>
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <Field label="Name" htmlFor="na-name" error={err?.fieldError("definition.name")}>
-          <Input id="na-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Order help" autoFocus maxLength={80} />
-        </Field>
-        <Field label="Agent id" htmlFor="na-id" hint="Used in IVR flows and reports. It cannot be changed later." error={idError}>
-          <Input id="na-id" value={agentId} onChange={(e) => { setIdTouched(true); setId(e.target.value); }} spellCheck={false} aria-invalid={!!idError} />
-        </Field>
-        <Field label="Language" htmlFor="na-lang">
-          <Select id="na-lang" value={lang} onValueChange={setLang} options={[{ value: "en", label: "English" }, { value: "ar", label: "Arabic" }]} />
-        </Field>
-        <Field label="Hands over to" htmlFor="na-queue" hint="The queue of people who take the call when the AI agent cannot help. Needed before publishing.">
-          {queues.isError
-            ? <Input id="na-queue" value={queue} onChange={(e) => setQueue(e.target.value)} placeholder="Queue name, e.g. support" />
-            : <Select id="na-queue" value={queue} onValueChange={setQueue} options={queueOptions(queues.data?.items)} placeholder="Choose a queue" />}
-        </Field>
-        {err && !err.errors.length && <p role="alert" className="text-[13px] text-danger">{errorText(err)}</p>}
-      </form>
-    </Dialog>
   );
 }
 
@@ -320,6 +280,9 @@ function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid:
               </div>
             )}
           </section>
+          {a.status !== "archived" && (
+            <EvalPanel tid={tid} aid={aid} version={a.draft_version ?? a.published_version} canEdit={canEdit} dirty={dirty || json !== null} />
+          )}
           <section aria-labelledby="ag-versions">
             <h3 id="ag-versions" className="mb-2 text-[14px] font-semibold">Versions</h3>
             {versions.isError && <p className="text-[13px] text-danger">{errorText(versions.error)}</p>}

@@ -298,8 +298,47 @@ paths:
   /tenants/{tid}/ai-agents/{aid}/publish:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
     post:
-      summary: "Publish the draft, or roll back with {version}. Needs a handover queue of the company (422 handover_queue_required or unknown_queue; 409 nothing_to_publish). Copies the definition to NATS key-value zc_ai_agents, which the voice agent watches {agent_id, status, published_version, synced}."
+      summary: "Publish the draft, or roll back with {version}. Needs a handover queue of the company (422 handover_queue_required or unknown_queue; 409 nothing_to_publish) and a passing evaluation when the agent has enabled evaluation cases (P2-18: 409 eval_required queues a run, 409 eval_running, 422 eval_regression when task success drops more than 5 points below the published version; skipped when the voice agent is not installed). Copies the definition to NATS key-value zc_ai_agents, which the voice agent watches {agent_id, status, published_version, synced}."
       responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/eval-cases:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "Evaluation cases of an AI agent (P2-18) {items:[{id, name, language, turns:[string], expect:{answered?, contained?, tools?, no_tools?, says?, not_says?}, caller_verified, enabled}], suite_hash, max}. Supervisors and admins."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
+    post:
+      summary: "Add a scripted caller conversation (1-12 caller turns, at most 50 cases). Queues a change run of the next version to publish. Tenant admins."
+      responses: { "201": { description: Created }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/eval-cases/starter:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: "For an agent with no cases: per language a question case, a case per tool (up to 5) and per handover topic (up to 2). Returns {items, suite_hash}. Tenant admins."
+      responses: { "201": { description: Created } }
+  /tenants/{tid}/ai-agents/{aid}/eval-cases/{cid}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }, { name: cid, in: path, required: true, schema: { type: string } }]
+    put:
+      summary: "Replace a case. Tenant admins."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+    delete:
+      summary: "Remove a case. Tenant admins."
+      responses: { "204": { description: Removed }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/eval-runs:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "Last 30 evaluation runs {items:[{id, version, trigger: change|publish|manual|nightly|baseline, status: queued|running|done|error, suite_hash, cases_total, cases_passed, contained, task_success_pct, containment_pct, cost_per_conversation_usd, total_cost_usd, baseline_version, baseline_success_pct, regression, error, created_at, started_at, finished_at}], suite_hash, cases, draft_version, published_version, available, regression_points}. Supervisors and admins."
+      responses: { "200": { description: OK } }
+    post:
+      summary: "Run the cases against {version?} (default: the draft, else the published version) through voice agent test calls with mock tools. 422 no_eval_cases, 503 voice_agent_unavailable. Tenant admins."
+      responses: { "202": { description: "Queued {run_id, version, status}" }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-agents/{aid}/eval-runs/{rid}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }, { name: rid, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "One run with results per case (checks, transcript, tools, outcome, cost)."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/ai-evals/report:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Latest evaluation per AI agent (the nightly report's content, also published as zc.<tid>.ai.eval.report when AI_EVAL_NIGHTLY_HOUR is set). Supervisors and admins."
+      responses: { "200": { description: OK } }
   /tenants/{tid}/ai-agents/{aid}/archive:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: aid, in: path, required: true, schema: { type: string } }]
     post:

@@ -12,8 +12,9 @@
 #             edited %, ready within 5 s %, by contact reason
 #   isolation another company sees neither call
 #   tests/phase2m_test.sh        all checks
-# Tenant acme, agent = the first ACD agent with a web user (its extension is put on the calls). The test calls
-# (call ids p2m-*) are deleted at the end. Needs AI_GATEWAY_ENABLE_MOCK_PROVIDER=1. Run as the stack's owner.
+# Tenant acme, agent = the first ACD agent with a web user (its extension is put on the calls; acme's agent is
+# linked to an acme web user for the test when it has none, and unlinked at the end). The test calls (call ids
+# p2m-*) are deleted at the end. Needs AI_GATEWAY_ENABLE_MOCK_PROVIDER=1. Run as the stack's owner.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,14 +47,23 @@ now_ms() { date +%s%3N; }
 RUN=$(date +%s)
 SUP=00000000-0000-4000-8000-00000000002b
 
-# The agent: an ACD agent with a web user, and the extension it answers on.
-read -r AGENT_USER EXT <<<"$(admin_sql "SELECT a.user_id, s.username FROM acd_agents a JOIN sip_subscribers s ON s.id = a.sip_subscriber_id
-  WHERE a.tenant_id = '$TA' AND a.user_id IS NOT NULL ORDER BY s.username LIMIT 1" | tr '|' ' ')"
-info "tenant acme=$TA agent extension=${EXT:-none}"
-[ -n "${EXT:-}" ] || { echo "no ACD agent with a web user on acme"; exit 1; }
+# The agent: an ACD agent with a web user, and the extension it answers on. When acme's agent has no web user,
+# it is linked to one of acme's web users for the test and unlinked again at the end.
+LINKED=""
+agent_row() { admin_sql "SELECT a.user_id, s.username FROM acd_agents a JOIN sip_subscribers s ON s.id = a.sip_subscriber_id
+  WHERE a.tenant_id = '$TA' AND a.user_id IS NOT NULL ORDER BY s.username LIMIT 1" | tr '|' ' '; }
+read -r AGENT_USER EXT <<<"$(agent_row)"
+if [ -z "${EXT:-}" ]; then
+  LINKED=$(admin_sql "UPDATE acd_agents SET user_id = (SELECT id FROM web_users WHERE tenant_id = '$TA' ORDER BY created_at LIMIT 1)
+    WHERE id = (SELECT id FROM acd_agents WHERE tenant_id = '$TA' AND user_id IS NULL ORDER BY id LIMIT 1) RETURNING id")
+  read -r AGENT_USER EXT <<<"$(agent_row)"
+fi
+info "tenant acme=$TA agent extension=${EXT:-none}${LINKED:+ (linked to a web user for the test)}"
+[ -n "${EXT:-}" ] || { echo "no ACD agent on acme"; exit 1; }
 
 cleanup() {
   admin_sql "DELETE FROM insight_conversations WHERE tenant_id = '$TA' AND call_id LIKE 'p2m-%'" >/dev/null
+  [ -n "$LINKED" ] && admin_sql "UPDATE acd_agents SET user_id = NULL WHERE id = '$LINKED'" >/dev/null
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT

@@ -100,8 +100,9 @@ func titleCase(k string) string {
 }
 
 // ApplyTopics folds found topics through the managed list: merged topics count under their target,
-// hidden topics are left out (their keys returned), renamed topics show their new name.
-func ApplyTopics(raw []RawTopicCount, managed []ManagedTopic, conversations int) ([]TopicRow, []string) {
+// hidden topics are left out (their keys returned), renamed topics show their new name. compare is false
+// when the company has no data for the whole previous period: no change is shown and no trend is judged.
+func ApplyTopics(raw []RawTopicCount, managed []ManagedTopic, conversations int, compare bool) ([]TopicRow, []string) {
 	m := map[string]ManagedTopic{}
 	for _, t := range managed {
 		m[t.Key] = t
@@ -159,7 +160,13 @@ func ApplyTopics(raw []RawTopicCount, managed []ManagedTopic, conversations int)
 			s := math.Round(1000*float64(row.Count)/float64(conversations)) / 10
 			row.SharePct = &s
 		}
-		row.Signal, row.ChangePct = PeriodSignal(row.Count, row.Previous, row.Kind)
+		if compare {
+			row.Signal, row.ChangePct = PeriodSignal(row.Count, row.Previous, row.Kind)
+		} else if row.Kind == "opportunity" && row.Count > 0 {
+			row.Signal = "opportunity"
+		} else {
+			row.Signal = "steady"
+		}
 		sort.Strings(row.MergedFrom)
 		out = append(out, *row)
 	}
@@ -181,11 +188,12 @@ func ApplyTopics(raw []RawTopicCount, managed []ManagedTopic, conversations int)
 const foldSQL = `left(lower(btrim(regexp_replace(x, '\s+', ' ', 'g'))), 60)`
 
 // TopicCounts counts found topics per folded key in [from, to) and in the equally long period before,
-// and the conversations with insights in [from, to).
-func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time) ([]RawTopicCount, int, error) {
+// the conversations with insights in [from, to), and the company's first conversation (nil: none).
+func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time) ([]RawTopicCount, int, *time.Time, error) {
 	prevFrom := from.Add(-to.Sub(from))
 	out := []RawTopicCount{}
 	var convs int
+	var first *time.Time
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH t AS (
@@ -206,10 +214,13 @@ func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time)
 		if err != nil {
 			return err
 		}
+		if err := tx.QueryRow(ctx, `SELECT min(started_at) FROM insight_conversations`).Scan(&first); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `SELECT count(*) FROM insight_conversations c JOIN insight_call_insights i ON i.conversation_id = c.id
 			 WHERE c.started_at >= $1 AND c.started_at < $2`, from, to).Scan(&convs)
 	})
-	return out, convs, mapErr(err)
+	return out, convs, first, mapErr(err)
 }
 
 // ManagedTopics lists the company's topic changes.

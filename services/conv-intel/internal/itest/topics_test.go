@@ -56,6 +56,7 @@ func TestTopicsAndSignals(t *testing.T) {
 	seed(a.id, "app login problem", 2, 10*day, 0)
 	seed(a.id, "invoice copy", 10, 4*day, 0.6)
 	seed(a.id, "invoice copy", 20, 11*day, 0.6)
+	seed(a.id, "older history", 3, 20*day, 0) // the company has data from before the previous period
 	seed(a.id, "plan upgrade", 12, 2*day, 0.8)
 	seed(a.id, "test call", 40, 2*day, 0)
 	seed(b.id, "beta only topic", 30, 2*day, 0)
@@ -77,6 +78,9 @@ func TestTopicsAndSignals(t *testing.T) {
 		code, rows, body := topics(supA)
 		if code != 200 {
 			t.Fatalf("topics %d %v", code, body)
+		}
+		if body["previous_complete"] != true {
+			t.Errorf("previous_complete = %v, want true", body["previous_complete"])
 		}
 		if body["conversations"].(float64) != 30+10+25+10+12+40 {
 			t.Errorf("conversations = %v", body["conversations"])
@@ -102,6 +106,15 @@ func TestTopicsAndSignals(t *testing.T) {
 		}
 		if code, _ := e.do("GET", "/api/v1/tenants/"+a.id+"/insights/topics"+q, supB, nil); code != 403 {
 			t.Errorf("other company's supervisor: %d", code)
+		}
+		// beta's data starts inside the current period: no trend against an empty previous period.
+		code, body = e.do("GET", "/api/v1/tenants/"+b.id+"/insights/topics"+q, supB, nil)
+		items, _ := body["items"].([]any)
+		if code != 200 || body["previous_complete"] != false || len(items) != 1 {
+			t.Fatalf("beta topics %d %v", code, body)
+		}
+		if r := items[0].(map[string]any); r["signal"] != "steady" || r["change_pct"] != nil {
+			t.Errorf("beta topic without history = %v, want steady with no change", r)
 		}
 	})
 

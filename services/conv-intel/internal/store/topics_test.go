@@ -59,7 +59,7 @@ func TestApplyTopics(t *testing.T) {
 		{Key: "plan upgrade", Kind: "opportunity"},
 		{Key: "test call", Kind: "normal", Hidden: true},
 	}
-	rows, hidden := ApplyTopics(raw, managed, 400)
+	rows, hidden := ApplyTopics(raw, managed, 400, true)
 	if !reflect.DeepEqual(hidden, []string{"test call"}) {
 		t.Fatalf("hidden = %v", hidden)
 	}
@@ -79,8 +79,15 @@ func TestApplyTopics(t *testing.T) {
 	}
 	// A topic merged into one that was never found on its own takes the merged label.
 	rows, _ = ApplyTopics([]RawTopicCount{{Key: "late delivery", Label: "Late Delivery", Count: 12}},
-		[]ManagedTopic{{Key: "late delivery", MergedInto: s("delivery delay")}}, 0)
+		[]ManagedTopic{{Key: "late delivery", MergedInto: s("delivery delay")}}, 0, true)
 	if rows[0].Key != "delivery delay" || rows[0].Label != "Late Delivery" || rows[0].SharePct != nil {
 		t.Errorf("target only by merge: %+v", rows[0])
+	}
+	// No data for the previous period: nothing is judged new or rising.
+	rows, _ = ApplyTopics(raw, managed, 400, false)
+	for _, r := range rows {
+		if r.ChangePct != nil || (r.Signal != "steady" && r.Signal != "opportunity") {
+			t.Errorf("without a previous period: %+v", r)
+		}
 	}
 }

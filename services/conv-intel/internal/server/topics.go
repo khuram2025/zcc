@@ -20,7 +20,7 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tid := r.PathValue("tenant_id")
-	raw, convs, err := s.Store.TopicCounts(r.Context(), tid, from, to)
+	raw, convs, first, err := s.Store.TopicCounts(r.Context(), tid, from, to)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -30,7 +30,11 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	rows, hidden := store.ApplyTopics(raw, managed, convs)
+	// The previous period counts only when the company has data for (nearly) all of it: a company whose first
+	// conversation is inside the previous period would show every topic as new.
+	prevFrom := from.Add(-to.Sub(from))
+	compare := first != nil && !first.After(prevFrom.Add(24*time.Hour))
+	rows, hidden := store.ApplyTopics(raw, managed, convs, compare)
 	// A surge the hourly check raised during the period marks the topic as a new spike.
 	sigs, err := s.Store.Signals(r.Context(), tid, from, to)
 	if err != nil {
@@ -52,7 +56,7 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"from": from, "to": to, "previous_from": from.Add(-to.Sub(from)),
+	writeJSON(w, 200, map[string]any{"from": from, "to": to, "previous_from": prevFrom, "previous_complete": compare,
 		"conversations": convs, "items": rows, "hidden": hidden})
 }
 

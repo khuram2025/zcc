@@ -72,7 +72,7 @@ check_schema() {
   local r; r=$(admin_sql "SELECT string_agg(relname || ':' || relrowsecurity || relforcerowsecurity, ',' ORDER BY relname) FROM pg_class
     WHERE relname IN ('insight_topics', 'insight_topic_signals')")
   info "$r"
-  [ "$r" = "insight_topic_signals:tt,insight_topics:tt" ] && pass schema "076 applied: insight_topics and insight_topic_signals with forced RLS" || fail schema "$r"
+  [[ "$r" =~ ^insight_topic_signals:t(rue)?t(rue)?,insight_topics:t(rue)?t(rue)?$ ]] && pass schema "076 applied: insight_topics and insight_topic_signals with forced RLS" || fail schema "$r"
 }
 
 check_topics() {

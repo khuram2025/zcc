@@ -405,6 +405,26 @@ async def test_caller_hangup_is_abandoned():
         await c.close()
 
 
+async def test_hangup_while_the_greeting_is_paused_still_ends_the_session():
+    # Outbound campaign calls: the customer says "hello" over the greeting (the speaker pauses for a possible
+    # barge-in) and hangs up; no more audio arrives, so the pause never resolves. The session must still end and
+    # report voice.ended (with the disclosure flag), not wait on the opening forever (ZCC phase4b).
+    c = make_call(agent=make_agent(disclosure={"en": "This call is with an automated assistant."},
+                                   greeting={"en": "Hello, this is Zen Support calling about your order. " * 3}))
+    try:
+        c.start()
+        for _ in range(500):
+            if c.session.state == "listening" and c.session.speaker.active and c.session.speaker.interruptible:
+                break
+            await asyncio.sleep(0.01)
+        assert c.session.speaker.pause()
+        c.caller.hangup()
+        r = await c.result(timeout=5)
+        assert (r.outcome, r.flow_outcome) == ("abandoned", "hangup")
+        assert c.events.of("ended")[0]["data"]["disclosed"] is True
+    finally:
+        await c.close()
+
 async def test_emergency_words_leave_the_ai_at_once():
     c = make_call()
     try:

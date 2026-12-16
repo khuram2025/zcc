@@ -364,11 +364,10 @@ class VoiceSession:
                                         else "inbound"})
         reader = self._spawn(self._read_transport())
         watchdog = self._spawn(self._watchdog())
+        # The opening runs beside the end wait: a caller who hangs up while the greeting is paused for a possible
+        # barge-in leaves that greeting unfinished, and the session must still end (cleanup cancels the opening).
+        self._spawn(self._run_s2s() if self.mode == "speech_to_speech" else self._run_cascade())
         try:
-            if self.mode == "speech_to_speech":
-                await self._run_s2s()
-            else:
-                await self._run_cascade()
             await self._finished.wait()
         finally:
             reader.cancel()

@@ -15,6 +15,16 @@ UTC_OFFSET_H = 4
 CURRENCY = "AED"
 MAIN_NUMBER = "+97145550100"
 
+# Office hours: the staffed hours of the three shifts (08:00-22:00 every day), shorter on National Day.
+# Reports use it for "answered outside office hours" (migration 110); the IVR can share it.
+BUSINESS_HOURS_ID = "4e4f5254-4857-4e44-8000-0000000000b1"  # fixed, so the seed's random draws do not move
+BUSINESS_HOURS = {
+    "name": "Business hours",
+    "weekly": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "open": "08:00", "close": "22:00"}],
+    "holidays": [{"name": "UAE National Day", "date": "2025-12-02", "end_date": "2025-12-03", "recurring": "yearly",
+                  "hours": [{"open": "10:00", "close": "18:00"}]}],
+}
+
 # name, languages, shift ("am" 08:00, "mid" 09:00, "pm" 13:30; 8.5 hours each), queues (by key)
 AGENTS = [
     ("Aisha Rahman", ["en", "ar"], "am", ["support", "arabic", "vip", "orders"]),

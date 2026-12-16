@@ -92,4 +92,19 @@ then bad "identity: stack file breaks ADR 0025 (see above)"; id_failed=1; fi
 # P7-01: the acceptance journey map names only checks and browser tests that exist.
 if out=$(bash tests/journeys_test.sh --lint 2>&1); then ok "$out"; else echo "$out"; bad "journeys: tests/journeys/journeys.json is out of step with the tests"; fi
 
+# P7-08: every console page the sales demo script opens exists in the console's routes.
+if out=$(python3 - <<'PY'
+import re, sys
+script = open("docs/demo/sales-demo-script.md").read()
+app = open("services/web-admin/web/src/App.tsx").read()
+routes = set(re.findall(r'path="([^"]+)"', app))
+paths = sorted(set(re.findall(r"`/northwind/([a-z0-9/-]+)`", script)))
+missing = [p for p in paths if p not in routes]
+if missing or not paths:
+    print("demo script: no such console page: " + ", ".join(missing or ["(no pages found)"]))
+    sys.exit(1)
+print(f"demo script: {len(paths)} console pages, all exist")
+PY
+); then ok "$out"; else echo "$out"; bad "demo script: docs/demo/sales-demo-script.md names a page the console does not have"; fi
+
 exit $failed

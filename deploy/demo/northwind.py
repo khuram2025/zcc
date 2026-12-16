@@ -248,7 +248,12 @@ class Seed:
         s = self.sql
         s.append(f"INSERT INTO tenants (id, slug, name, sip_domain, demo, created_at) VALUES ({q(TID)}, {q(D.SLUG)}, "
                  f"{q(D.NAME)}, {q(D.SIP_DOMAIN)}, true, {q((self.now - timedelta(days=self.days + 30)).isoformat())});")
-        s.append(f"INSERT INTO rpt_settings (tenant_id, time_zone) VALUES ({q(TID)}, {q(D.TIME_ZONE)});")
+        bh = D.BUSINESS_HOURS
+        s.append(f"INSERT INTO ivr_schedules (id, tenant_id, name, timezone, weekly, holidays, created_by, updated_by) VALUES "
+                 f"({q(D.BUSINESS_HOURS_ID)}, {q(TID)}, {q(bh['name'])}, {q(D.TIME_ZONE)}, {q(json.dumps(bh['weekly']))}, "
+                 f"{q(json.dumps(bh['holidays']))}, 'demo', 'demo');")
+        s.append(f"INSERT INTO rpt_settings (tenant_id, time_zone, office_hours_schedule_id) VALUES ({q(TID)}, {q(D.TIME_ZONE)}, "
+                 f"{q(D.BUSINESS_HOURS_ID)});")
 
         self.skills = {k: r.uuid() for k in D.SKILLS}
         for k, desc in D.SKILLS.items():

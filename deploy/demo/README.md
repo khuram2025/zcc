@@ -12,6 +12,8 @@ make demo-remove   # delete the company and everything it owns
 make test-demo     # tests/demo_test.sh: reset time, data, sign-in, live traffic, order system
 ```
 
+The presenter's walk-through is [docs/demo/sales-demo-script.md](../../docs/demo/sales-demo-script.md).
+
 On ZCC run them as a member of the docker group, for example `sg docker -c 'make demo'`.
 
 ## What it contains
@@ -23,6 +25,7 @@ On ZCC run them as a member of the docker group, for example `sg docker -c 'make
 | Queues | Customer support, Sales, Billing, Arabic priority line, Order tracking, VIP desk (8001-8006) with skills `english`, `arabic`, `sales`, `billing`, `vip` |
 | AI agents | Noor (reception and order tracking), Sami (billing), Huda (visits), Rayan (outbound payment reminders), in `deploy/compose/voice-agent/agents.json` under the company id |
 | Customers | about 6,000 (42% Arabic speakers) with phone and e-mail identities, about 13,000 orders |
+| Office hours | "Business hours" schedule (Routing > Business hours): every day 08:00-22:00 Dubai time, 10:00-18:00 on UAE National Day (2-3 December); reports use it for calls answered outside office hours |
 | Knowledge base | 20 English and 8 Arabic articles (returns, delivery, warranty, installments, ...) |
 | History | 182 days up to the minute of the seed: about 210,000 inbound calls plus Rayan's outbound calls, queue legs, offers, agent states, AI sessions (containment rising from about 56% to 71%), QA evaluations, and summaries and call insights for the last 60 days (with three topic stories for Call intelligence: delivery delays rising over two weeks, an account access spike in the last three days, invoice copy calls falling after self-service invoices; Trade-in and Bulk quote marked as opportunities); every one of those conversations scored with the Northwind service standard scorecard within minutes, about 3% reviewed by a team lead (QA outside that window stays a 7% sample); about 38,000 chat, WhatsApp and e-mail conversations |
 | Live traffic | with `LIVE_SIMULATOR=demo` (the compose default) the wallboard and agent desktop of a demo company run simulated calls in its own queues; other companies follow the real phone system |
@@ -41,4 +44,4 @@ therefore agree across every report. The same `--seed` gives the same company; o
 The load is one transaction of COPY statements, so a failed reset leaves the previous data in place.
 
 Not seeded yet: recordings (there are no audio files; recorded calls point at paths that do not
-exist), campaigns and dialer lists (P4), SIP registration of the extensions on the phone system.
+exist), campaigns and dialer lists (P4; Rayan's outbound calls are in the history only), SIP registration of the extensions on the phone system.

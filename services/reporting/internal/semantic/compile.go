@@ -181,6 +181,25 @@ func (c *Catalog) sourceQuery(b *builder, p *Plan, src string, rng Range, tz, fr
 		}
 		where = append(where, "("+cond+")")
 	}
+	if p.Scope != nil && s.Scope != nil {
+		for _, n := range s.Scope.Needs {
+			needs[n] = true
+		}
+		expr := s.Scope.Expr
+		for _, v := range []struct {
+			key  string
+			vals []string
+		}{{"{q}", p.Scope.Queues}, {"{e}", p.Scope.Extensions}, {"{a}", p.Scope.Agents}} {
+			if strings.Contains(expr, v.key) {
+				vals := v.vals
+				if vals == nil {
+					vals = []string{}
+				}
+				expr = strings.ReplaceAll(expr, v.key, b.lazy("scope"+v.key, vals, "text[]")())
+			}
+		}
+		where = append(where, "("+expr+")")
+	}
 
 	var q strings.Builder
 	q.WriteString("SELECT ")

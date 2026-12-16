@@ -11,6 +11,12 @@ info:
     tenant). Roles: supervisor, tenant_admin, platform_admin or a service token;
     `PUT /settings` needs tenant_admin.
 
+    Supervisors limited to their own queues (the company's "who supervisors
+    see" rule, ADR 0035 s10) get every figure cut down to their queues and
+    their agents' extensions; metrics that cannot be cut down (conversations,
+    AI agents) answer 422, schedules and a forecast without `queue` answer 403,
+    entities list only theirs, and runs are their own only.
+
     A report query ("spec") names metrics and dimensions from `GET /catalog`;
     the service compiles it. Periods use the tenant's time zone unless
     `time_zone` is given. Results are chart-ready: `chart.labels` (the first

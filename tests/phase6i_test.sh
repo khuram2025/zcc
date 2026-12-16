@@ -8,7 +8,9 @@
 #   calls      a limited supervisor sees only calls through their queue or answered by its agents (list and totals);
 #              a supervisor with no queue sees none; an administrator who is also a supervisor sees all
 #   live       the live snapshot holds only their queue and its agents
-#   refused    reports (through the reporting service), coaching and Ask refuse them; out-of-scope recordings 403
+#   reports    reports through the reporting service count only their queue and its agents' calls; conversation
+#              figures, schedules and the whole-company forecast refuse them
+#   refused    coaching and Ask refuse them; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
 #   tests/phase6i_test.sh            all checks (they build on each other: run them together)
@@ -23,7 +25,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rule calls live refused report back)
+ALL=(defaults rule calls live reports refused report back)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -64,6 +66,10 @@ calls() {  # jar -> "count total" of team call history
   [ "$l" = 200 ] && [ "$s" = 200 ] && echo "$n $t" || echo "status $l/$s"
 }
 reports() { http "$1" GET "/svc/reporting/tenants/$T/reporting/catalog"; }
+calls_report() {  # jar -> number of calls in a report over the last six months, or the status
+  local c; c=$(http "$1" POST "/svc/reporting/tenants/$T/reporting/query" '{"metrics": ["calls"], "period": {"preset": "last_6_months"}}')
+  [ "$c" = 200 ] && jq -r '[.rows[]?.calls] | add // 0' "$WORK/out" || echo "status $c"
+}
 
 cleanup() {
   q "DELETE FROM web_users WHERE tenant_id = '$T'" >/dev/null
@@ -172,16 +178,28 @@ check_live() {
     pass live "the live snapshot holds only their queue and its agents" || fail live "status $c agents $ag queues $qs"
 }
 
+check_reports() {
+  local rp sara boss conv fc sch
+  rp=$(reports sara); sara=$(calls_report sara); boss=$(calls_report boss)
+  conv=$(http sara POST "/svc/reporting/tenants/$T/reporting/query" '{"metrics": ["conversations"], "period": {"preset": "last_6_months"}}')
+  fc=$(http sara GET "/svc/reporting/tenants/$T/reporting/forecast/intraday")
+  sch=$(http sara POST "/svc/reporting/tenants/$T/reporting/schedules" '{}')
+  info "limited Sara: report catalogue $rp, calls in a report $sara (administrator $boss), conversation figures $conv, whole-company forecast $fc, new schedule $sch"
+  [ "$rp" = 200 ] && [ "$sara" = 3 ] && [ "$boss" = 4 ] && [ "$conv" = 422 ] && [ "$fc" = 403 ] && [ "$sch" = 403 ] &&
+    pass reports "reports count only a limited supervisor's queue and its agents' calls; conversation figures, schedules and the whole-company forecast refuse" ||
+    fail reports "catalogue $rp sara $sara boss $boss conversations $conv forecast $fc schedule $sch"
+}
+
 check_refused() {
-  local rp co ask rec bossrp
-  rp=$(reports sara); co=$(http sara GET "/tenants/$T/coaching/moments")
+  local co ask rec bossrp
+  co=$(http sara GET "/tenants/$T/coaching/moments")
   ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
   rec=$(http sara GET "/tenants/$T/cdrs/${CDR[support]}/recording"); local own; own=$(http sara GET "/tenants/$T/cdrs/${CDR[sales]}/recording")
   bossrp=$(reports boss)
-  info "limited Sara: reports $rp, coaching $co, ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
-  [ "$rp" = 403 ] && [ "$co" = 403 ] && [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
-    pass refused "reports, coaching and Ask refuse a limited supervisor, and recordings outside their queue are 403" ||
-    fail refused "reports $rp coaching $co ask $ask rec $rec own $own boss $bossrp"
+  info "limited Sara: coaching $co, ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
+  [ "$co" = 403 ] && [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
+    pass refused "coaching and Ask refuse a limited supervisor, and recordings outside their queue are 403" ||
+    fail refused "coaching $co ask $ask rec $rec own $own boss $bossrp"
 }
 
 check_report() {
@@ -205,7 +223,7 @@ check_back() {
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
-    refused) check_refused ;; report) check_report ;; back) check_back ;;
+    reports) check_reports ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

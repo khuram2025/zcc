@@ -3,11 +3,13 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/khuram2025/zenconnect/services/reporting/internal/forecast"
+	"github.com/khuram2025/zenconnect/services/reporting/internal/report"
 	"github.com/khuram2025/zenconnect/services/reporting/internal/store"
 )
 
@@ -30,6 +32,11 @@ func (s *Server) intradayForecast(w http.ResponseWriter, r *http.Request) {
 			invalid(w, "time_zone", "unknown time zone")
 			return
 		}
+	}
+	sc := report.ScopeFrom(r.Context())
+	if sc != nil && q.Get("queue") == "" {
+		problem(w, 403, "not_available", "The forecast for the whole company is not available to supervisors limited to their own queues", "Ask for one of your queues (queue=...).")
+		return
 	}
 	var out forecast.Result
 	var queue *forecastQueue
@@ -67,6 +74,9 @@ func (s *Server) intradayForecast(w http.ResponseWriter, r *http.Request) {
 			}
 			if err != nil {
 				return err
+			}
+			if sc != nil && !slices.Contains(sc.Queues, fq.ID) {
+				return errNoQueue // not one of theirs: as if it did not exist
 			}
 			queue, queueID = &fq, fq.ID
 		}

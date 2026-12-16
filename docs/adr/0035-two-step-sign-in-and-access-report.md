@@ -146,7 +146,7 @@ them; SAML is left for a customer that has only SAML.
 - Cut down in web-admin: the live snapshot and stream (calls, agents, queues and alerts; events about other calls
   are not forwarded; a stream started before a change keeps its scope until reloaded), call details and listening
   in (404 outside the scope), team call history and its totals, and recording playback.
-- Fail closed where a service cannot cut its answers down yet: reporting (analytics and reports), conversation
+- Fail closed where a service cannot cut its answers down yet: conversation
   intelligence (call intelligence and quality reviews), the recordings service and the messaging channels get a
   token without the supervisor role for a limited supervisor, and web-admin refuses coaching and "Ask" for them.
   Restoring those per queue (queue claims in the service tokens) is the next step.
@@ -174,6 +174,22 @@ them; SAML is left for a customer that has only SAML.
   the other.
 - The console menu (layout/AppShell.tsx) decides which pages a role reaches; until it lists the new roles the
   pages answer "not allowed" for them although the API works. The change is a small patch for the menu's owner.
+
+### 10. Reports for supervisors limited to their own queues
+
+- Reporting no longer gets a token without the supervisor role for a limited supervisor. It asks the database
+  itself (`access_supervisor_scope`, as `zen_app`) on each request from a supervisor who is not an
+  administrator, and when the company rule is `own_queues` it adds one predicate to every report source: a row
+  counts when it went through one of their queues or was handled by one of their agents' extensions (the same
+  rule as the wallboard and team call history). Sources and their columns: queue legs, offers, calls, wrap-ups
+  and QA by queue id or extension, agent states by extension, surveys by queue or agent id.
+- Sources that cannot be tied to a queue or agent (conversations, AI agent figures) refuse the query (422,
+  "not available to supervisors limited to their own queues") instead of showing company totals.
+- Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
+  (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
+  report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
+- Still fail closed (next step): conversation intelligence, the recordings service, messaging channels,
+  coaching and Ask.
 
 ## Consequences
 

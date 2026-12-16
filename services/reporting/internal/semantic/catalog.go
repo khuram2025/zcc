@@ -72,6 +72,15 @@ type Source struct {
 	TimeCol     string            // event time column (empty for interval sources)
 	Interval    bool              // facts are intervals that must be split across time buckets
 	Dims        map[string]sourceDim
+	// Scope limits rows to a supervisor's queues (migration 115); nil: the source cannot be limited, so a
+	// limited supervisor cannot use its metrics.
+	Scope *sourceScope
+}
+
+// sourceScope is a condition with {q} (queue ids), {e} (agent extensions) and {a} (agent ids), each text[].
+type sourceScope struct {
+	Expr  string
+	Needs []string
 }
 
 // Catalog is the full set of sources, metrics and dimensions.
@@ -236,6 +245,7 @@ func build() *Catalog {
 	// --- queue: one row per queue visit ---------------------------------------------
 	q := &Source{
 		Name: "queue", Label: "Queue contacts", From: "rpt_queue_legs l", TimeCol: "l.leg_started_at",
+		Scope:       &sourceScope{Expr: `l.queue_id::text = ANY({q}) OR l.extension = ANY({e})`},
 		Description: "One row per visit of a contact to a queue (an overflow to another queue is a new visit).",
 		Joins: map[string]string{
 			"acw": `LEFT JOIN LATERAL (SELECT sum(extract(epoch FROM (coalesce(w.ended_at, now()) - w.started_at))) AS secs
@@ -309,6 +319,7 @@ func build() *Catalog {
 	// --- agent_states: agent state intervals, split across time buckets ----------------
 	s := &Source{
 		Name: "agent_states", Label: "Agent states", From: "rpt_agent_states s", Interval: true,
+		Scope:       &sourceScope{Expr: `s.extension = ANY({e})`},
 		Description: "Agent state intervals (time in each state); intervals are split across time buckets.",
 		Dims: map[string]sourceDim{
 			"agent":       {Expr: "s.agent_id", Filter: agentFilter},
@@ -348,6 +359,7 @@ func build() *Catalog {
 	// --- offers: each time a contact rang at an agent ---------------------------------
 	o := &Source{
 		Name: "offers", Label: "Offers to agents", From: "rpt_offers o", TimeCol: "o.offered_at",
+		Scope:       &sourceScope{Expr: `o.queue_id::text = ANY({q}) OR o.extension = ANY({e})`},
 		Description: "One row per time a contact was offered (rang) to an agent.",
 		Dims: map[string]sourceDim{
 			"queue":               {Expr: "o.queue_id", Filter: queueFilter},
@@ -374,6 +386,7 @@ func build() *Catalog {
 	// --- calls: every call (CDR), enriched with call events --------------------------------
 	k := &Source{
 		Name: "calls", Label: "Calls", From: AggregateCalls, TimeCol: "c.start_stamp",
+		Scope:       &sourceScope{Expr: `r.queue_id::text = ANY({q}) OR r.answered_by_extension = ANY({e})`, Needs: []string{"ev"}},
 		Description: "Every call the phone system handled (one CDR per call), with direction from call events.",
 		Joins: map[string]string{
 			"ev": "LEFT JOIN rpt_calls r ON r.tenant_id = c.tenant_id AND r.call_id = c.call_uuid::text",
@@ -528,6 +541,7 @@ func build() *Catalog {
 	// --- surveys: satisfaction answers on every channel (P1-03, 078 rpt_surveys) ---------------
 	sv := &Source{
 		Name: "surveys", Label: "Satisfaction surveys", From: "rpt_surveys s", TimeCol: "s.sent_at",
+		Scope:       &sourceScope{Expr: `s.queue_id = ANY({q}) OR s.agent_id = ANY({a})`},
 		Description: "One row per survey: asked after a chat, messaging conversation or AI-handled call, or answered in the post-call IVR survey.",
 		Dims: map[string]sourceDim{
 			"channel":      {Expr: "s.channel"},
@@ -560,6 +574,7 @@ func build() *Catalog {
 	// --- wrapups: the wrap-up drafted at hang-up and what the agent did with it (P2-12, 080 rpt_wrapups) ----
 	wu := &Source{
 		Name: "wrapups", Label: "Wrap-ups", From: "rpt_wrapups w", TimeCol: "w.at",
+		Scope:       &sourceScope{Expr: `w.queue_id::text = ANY({q}) OR w.agent_extension = ANY({e})`},
 		Description: "One row per conversation with a wrap-up summary: when the draft was ready, whether the agent confirmed or edited it.",
 		Dims: map[string]sourceDim{
 			"channel":         {Expr: "w.channel"},
@@ -591,6 +606,7 @@ func build() *Catalog {
 	// --- qa: quality evaluations -------------------------------------------------------------
 	e := &Source{
 		Name: "qa", Label: "Quality evaluations", From: "rpt_qa_evaluations e", TimeCol: "e.evaluated_at",
+		Scope:       &sourceScope{Expr: `e.queue_id::text = ANY({q}) OR e.extension = ANY({e})`},
 		Description: "Quality evaluations (AI or human), latest version of each.",
 		Dims: map[string]sourceDim{
 			"queue":     {Expr: "e.queue_id", Filter: queueFilter},

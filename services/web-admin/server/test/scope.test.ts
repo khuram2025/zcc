@@ -29,10 +29,11 @@ describe("supervisor scope helpers", () => {
     expect(r.alerts).toEqual([{ call_uuid: "a" }, { agent_extension: "1002" }]);
   });
   it("drops the supervisor role only for services that cannot filter by queue", () => {
-    expect(rolesForService(["supervisor", "agent"], s, "reporting")).toEqual(["agent"]);
+    expect(rolesForService(["supervisor", "agent"], s, "recordings")).toEqual(["agent"]);
+    expect(rolesForService(["supervisor"], s, "reporting")).toEqual(["supervisor"]); // reporting limits itself
     expect(rolesForService(["supervisor"], s, "conv-intel")).toEqual([]);
     expect(rolesForService(["supervisor"], s, "collab")).toEqual(["supervisor"]);
-    expect(rolesForService(["supervisor"], null, "reporting")).toEqual(["supervisor"]);
+    expect(rolesForService(["supervisor"], null, "conv-intel")).toEqual(["supervisor"]);
   });
 });
 

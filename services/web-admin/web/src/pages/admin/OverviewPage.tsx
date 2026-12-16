@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { BarChart } from "@/components/charts/BarChart";
 import { relative, shortDuration } from "@/lib/format";
+import { useGettingStarted } from "@/lib/getting-started";
 
 export interface Overview {
   tenant: { id: string; name: string; slug: string; sip_domain: string | null; created_at: string };
@@ -24,6 +25,7 @@ export function OverviewPage() {
   const roles = rolesIn(me);
   const { data, isLoading } = useQuery({ queryKey: ["overview", tid], queryFn: () => api<Overview>(`/tenants/${tid}/overview`), refetchInterval: 30_000 });
   const greeting = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
+  const setup = useGettingStarted(tid, roles.has("tenant_admin"));
   const answerRate = data && data.today.calls ? Math.round((data.today.answered / data.today.calls) * 100) : null;
 
   return (
@@ -42,6 +44,18 @@ export function OverviewPage() {
           )
         }
       />
+
+      {roles.has("tenant_admin") && setup.required > 0 && !setup.complete && (
+        <Card className="mb-5" data-testid="setup-card">
+          <CardBody className="flex flex-wrap items-center gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">Getting started: {setup.done} of {setup.required} done</div>
+              <div className="text-[12.5px] text-muted-fg">Next: {setup.steps.flatMap((s) => s.items).find((i) => !i.optional && !i.done)?.title}</div>
+            </div>
+            <Link to={tenantPath(tid, "overview/getting-started")}><Button variant="secondary">Continue setup<ArrowRight className="h-4 w-4" /></Button></Link>
+          </CardBody>
+        </Card>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {isLoading || !data ? (

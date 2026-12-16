@@ -451,6 +451,11 @@ paths:
     post:
       summary: "Run retention now. Body {store?, apply?: boolean (default false), days?: 30-3660 (a preview of an unsaved period for one store; never with apply)}. Without apply it only counts. With apply only stores in mode apply run (409 retention_report_only when the named store is report-only). Each store's run is recorded (privacy_retention_runs) and audited as privacy.retention_report or privacy.retention_applied. The daily run (PRIVACY_RETENTION_HOUR, default 3) does the same per store in its mode, once a day. -> {apply, items:[{id, store, mode, days, cutoff, counts, trigger, started_at, finished_at, error}]}"
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/getting-started:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "First-run checklist (P6-10; tenant admins and auditors), worked out from what the company has set up: {steps:[{key: install|connect|teach|live, title, done, items:[{key, title, done, optional, detail, to (console page relative to the company)}]}], required, required_done, complete}. Optional items never hold a step open. The appliance's certificate, backups and licence come from the ops service's system/status (site administrators), which the console adds to Install."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/live/snapshot:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get: { summary: "Live calls, agents, queues and AI alerts", responses: { "200": { description: OK } } }

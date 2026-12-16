@@ -6,20 +6,31 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 
 ## Contents
 
-1. [Add a person who can sign in and take calls](#add-a-user)
-2. [Connect a phone line from your carrier](#connect-a-phone-line)
-3. [Send calls to a phone number where they should go](#route-a-number)
-4. [Set opening hours and holidays](#set-business-hours)
-5. [Create a queue and add agents](#create-a-queue)
-6. [Build a phone menu (IVR)](#build-an-ivr)
-7. [Record calls and choose what AI does with them](#turn-on-recording)
-8. [Give the AI a model to use](#add-ai-keys)
-9. [Set up an AI agent that answers calls or chats](#set-up-ai-agent)
-10. [Add knowledge for AI agents and the agent copilot](#add-knowledge)
-11. [Connect your CRM or business system](#connect-crm)
-12. [Take web chat, WhatsApp or e-mail](#add-messaging-channel)
-13. [Set how long customer data is kept, and erase a customer on request](#keep-customer-data)
-14. [Secure sign-in: two-step sign-in, single sign-on, and who can do what](#secure-sign-in)
+1. [Follow the getting started checklist](#follow-getting-started)
+2. [Add a person who can sign in and take calls](#add-a-user)
+3. [Connect a phone line from your carrier](#connect-a-phone-line)
+4. [Send calls to a phone number where they should go](#route-a-number)
+5. [Set opening hours and holidays](#set-business-hours)
+6. [Create a queue and add agents](#create-a-queue)
+7. [Build a phone menu (IVR)](#build-an-ivr)
+8. [Record calls and choose what AI does with them](#turn-on-recording)
+9. [Give the AI a model to use](#add-ai-keys)
+10. [Set up an AI agent that answers calls or chats](#set-up-ai-agent)
+11. [Add knowledge for AI agents and the agent copilot](#add-knowledge)
+12. [Connect your CRM or business system](#connect-crm)
+13. [Take web chat, WhatsApp or e-mail](#add-messaging-channel)
+14. [Set how long customer data is kept, and erase a customer on request](#keep-customer-data)
+15. [Secure sign-in: two-step sign-in, single sign-on, and who can do what](#secure-sign-in)
+
+<a id="follow-getting-started"></a>
+## Follow the getting started checklist
+
+1. Open Administration > Overview and press "Continue setup" (the card shows until every required step is done).
+2. Work down the four steps: Install, Connect lines and systems, Teach AI agents, Go live. "Set up" opens the page for each line.
+3. Lines tick themselves once the setting is in place; nothing is ticked by hand. Lines marked Optional never hold a step open.
+4. Certificate, backups and licence show only to the appliance's own administrators; they are read from System status.
+
+**Done when:** The page says "Ready to go live" and the card on the Overview is gone.
 
 <a id="add-a-user"></a>
 ## Add a person who can sign in and take calls
@@ -182,6 +193,7 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 ## Pages
 
 - **Overview** (Administration > Overview): The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention.
+- **Getting started** (Administration > Overview > Continue setup): The four steps from a new appliance to live calls (install, connect lines and systems, teach AI agents, go live), worked out from what is already set up.
 - **Extensions** (Administration > Extensions): Every extension (desk phone, softphone or web phone) with its number, who uses it and its SIP password. Most extensions are made for you when you add a user.
 - **Voice & chat** (Routing > Voice & chat): Your carrier connections (SIP trunks), your phone numbers and where each number's calls go, the dialling rules and emergency calling.
 - **Call rules and costs** (Routing > Call rules and costs): Who may call where (local, mobile, international), call rates and spending limits, and fraud protection for outgoing calls.

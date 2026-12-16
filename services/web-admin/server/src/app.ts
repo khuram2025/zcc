@@ -32,6 +32,7 @@ import { coachingRoutes } from "./routes/coaching.js";
 import { askRoutes } from "./routes/ask.js";
 import { privacyRoutes } from "./routes/privacy.js";
 import { retentionRoutes } from "./routes/retention.js";
+import { gettingStartedRoutes } from "./routes/getting-started.js";
 import { liveRoutes } from "./routes/live.js";
 import { aiAgentRoutes } from "./routes/ai-agents.js";
 import { aiAgentRegistryRoutes } from "./routes/ai-agent-registry.js";
@@ -220,6 +221,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     await coachingRoutes(api, ctx);
     await privacyRoutes(api, ctx);
     await retentionRoutes(api, ctx);
+    await gettingStartedRoutes(api, ctx);
     await askRoutes(api, ctx);
     await apiKeyRoutes(api, { ...ctx, apiKeys });
   }, { prefix: "/api/v1" });

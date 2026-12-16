@@ -41,6 +41,17 @@ export interface Guide {
 export const TASKS: HelpTask[] = [
   // ---------- administrator: the ten most common tasks ----------
   {
+    id: "follow-getting-started",
+    title: "Follow the getting started checklist",
+    steps: [
+      "Open Administration > Overview and press \"Continue setup\" (the card shows until every required step is done).",
+      "Work down the four steps: Install, Connect lines and systems, Teach AI agents, Go live. \"Set up\" opens the page for each line.",
+      "Lines tick themselves once the setting is in place; nothing is ticked by hand. Lines marked Optional never hold a step open.",
+      "Certificate, backups and licence show only to the appliance's own administrators; they are read from System status.",
+    ],
+    check: "The page says \"Ready to go live\" and the card on the Overview is gone.",
+  },
+  {
     id: "add-a-user",
     title: "Add a person who can sign in and take calls",
     steps: [
@@ -319,7 +330,7 @@ export const GUIDES: Guide[] = [
     id: "admin",
     title: "Administrator guide",
     intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging, customer data and sign-in security. Each one is done in the console; nothing needs the command line.",
-    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel", "keep-customer-data", "secure-sign-in"],
+    tasks: ["follow-getting-started", "add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel", "keep-customer-data", "secure-sign-in"],
   },
   {
     id: "supervisor",
@@ -338,6 +349,8 @@ export const GUIDES: Guide[] = [
 export const PAGES: PageHelp[] = [
   { path: "overview", title: "Overview", menu: "Administration > Overview", audience: ["admin", "supervisor"], tasks: [],
     summary: "The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention." },
+  { path: "overview/getting-started", title: "Getting started", menu: "Administration > Overview > Continue setup", audience: ["admin"], tasks: ["follow-getting-started"],
+    summary: "The four steps from a new appliance to live calls (install, connect lines and systems, teach AI agents, go live), worked out from what is already set up." },
   { path: "extensions", title: "Extensions", menu: "Administration > Extensions", audience: ["admin"], tasks: ["add-a-user"],
     summary: "Every extension (desk phone, softphone or web phone) with its number, who uses it and its SIP password. Most extensions are made for you when you add a user.",
     tips: ["\"New extension\" makes one for a shared phone (a reception or meeting room).", "\"Reset password\" gives a phone a new SIP password; the phone must be updated too."] },

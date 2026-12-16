@@ -22,7 +22,7 @@ type Q = {
 
 /** Category filter -> action prefixes. "ai" is everything AI agents and the copilot did in other systems. */
 export const CATEGORIES: Record<string, string[]> = {
-  ai: ["ai.action.", "ai_agent."],
+  ai: ["ai.action.", "ai_agent.", "ai.chat."],
   sign_in: ["auth."],
   users: ["admin.user_", "admin."],
   phone: ["pbx.", "trunk.", "did."],

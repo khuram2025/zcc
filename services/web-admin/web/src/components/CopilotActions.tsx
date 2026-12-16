@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Loader2, Play, ShieldAlert, Wand2, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, Loader2, Play, ShieldAlert, Wand2, X } from "lucide-react";
+import { toast } from "sonner";
 import type { Envelope } from "@server/events/types";
 import { svc, useServiceAvailable } from "@/lib/svc";
+import { useNow } from "@/lib/live";
 import { ApiError, errorText } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +17,9 @@ import { cn } from "@/lib/cn";
  * catalogue (conv-intel reads it from integrations); the agent reviews the fields and presses Run. conv-intel asks
  * the AI gateway whether this agent and the copilot may run it (company permissions, customer agreement, approver
  * roles), runs it with a single-use grant, records and audits it with the agent's name, and the result appears as a
- * chip in the transcript. A failed or refused run says why; nothing is changed.
+ * chip in the transcript. A failed or refused run says why; nothing is changed. An action the company reserves for a
+ * supervisor is sent to one (the approvals card on the wallboard and Integrations); it runs for the agent when they
+ * approve, and the agent sees it waiting with the time left.
  */
 
 interface JsonSchema { type?: string; enum?: Array<string | number>; minLength?: number; maxLength?: number; minimum?: number; maximum?: number; pattern?: string; format?: string; description?: string }
@@ -24,8 +28,15 @@ export interface ActionProposal { id: string; title: string; text: string; sourc
 export interface ActionRun {
   id: string; suggestion_id: string | null; tool: string; status: "succeeded" | "failed" | "refused" | "needs_approval" | "needs_confirmation";
   reason: string | null; summary: string; run_id: string | null; by: string; created_at: string; customer_confirmed: boolean;
+  approval_id?: string | null; approved_by?: string | null;
+  /** Set when the run was sent to a supervisor for approval. */
+  approval?: CopilotApproval;
 }
-interface ActionsView { available: boolean; note?: string; catalogue: CatalogueAction[]; proposals: ActionProposal[]; runs: ActionRun[] }
+export interface CopilotApproval {
+  id: string; tool: string; status: "pending" | "approved" | "refused" | "expired"; expires_at: string; created_at: string;
+  decided_role: string | null; note: string | null; copilot_action_id: string | null;
+}
+interface ActionsView { available: boolean; note?: string; catalogue: CatalogueAction[]; proposals: ActionProposal[]; runs: ActionRun[]; approvals?: CopilotApproval[] }
 
 export const actionLabel = (name: string) => (name.charAt(0).toUpperCase() + name.slice(1)).replace(/_/g, " ");
 
@@ -45,13 +56,16 @@ export function useCopilotActions(tid: string, callId: string | undefined, onEve
     return onEvent((e) => {
       const d = (e.data ?? {}) as Record<string, unknown>;
       if (d.call_id !== callId) return;
-      if (e.type === "zc.insight.action_run" || (e.type === "zc.insight.suggestion_made" && d.kind === "action")) load();
+      if (e.type === "zc.insight.action_run" || e.type.startsWith("zc.insight.approval_") || (e.type === "zc.insight.suggestion_made" && d.kind === "action")) load();
     });
   }, [enabled, up, path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = useCallback(async (tool: string, args: Record<string, unknown>, customerConfirmed: boolean, suggestionId?: string) => {
     const r = await svc<ActionRun>("conv-intel", path, { method: "POST", body: { tool, arguments: args, customer_confirmed: customerConfirmed, suggestion_id: suggestionId } });
-    setView((v) => (v ? { ...v, runs: [...v.runs.filter((x) => x.id !== r.id), r] } : v));
+    setView((v) => (v ? {
+      ...v, runs: [...v.runs.filter((x) => x.id !== r.id), r],
+      approvals: r.approval ? [...(v.approvals ?? []).filter((x) => x.id !== r.approval!.id), r.approval] : v.approvals,
+    } : v));
     return r;
   }, [path]);
   return { view, run, reload: load };
@@ -76,6 +90,7 @@ export function ActionChip({ run }: { run: ActionRun }) {
           <span>{run.summary}</span>
         </div>
         {run.reason && run.status !== "succeeded" && <div className="mt-0.5 text-[12px] text-fg/80">{run.reason}</div>}
+        {run.approved_by && run.status === "succeeded" && <div className="mt-0.5 text-[12px] text-fg/80">Approved by a supervisor</div>}
       </div>
     </div>
   );
@@ -93,8 +108,10 @@ export function CopilotActionsPanel({ view, run, compact }: {
   const done = new Set(view.runs.filter((r) => r.status === "succeeded" && r.suggestion_id).map((r) => r.suggestion_id));
   const open_ = view.proposals.filter((p) => !done.has(p.id));
   const byName = (n: string) => view.catalogue.find((a) => a.name === n) ?? null;
+  const waiting = (view.approvals ?? []).filter((a) => a.status === "pending");
   return (
     <div className={cn("space-y-2", compact && "flex flex-wrap items-center gap-2 space-y-0")} data-testid={compact ? "actions-narrow" : "actions-panel"}>
+      {waiting.map((a) => <WaitingApproval key={a.id} a={a} compact={compact} />)}
       {open_.map((p) => {
         const act = byName(p.action.tool);
         return compact ? (
@@ -111,6 +128,20 @@ export function CopilotActionsPanel({ view, run, compact }: {
         <Button size="sm" variant={compact ? "ghost" : "secondary"} className={cn(!compact && "w-full")} onClick={() => setOpen({ action: null })}><Play className="h-3.5 w-3.5" />Run an action</Button>
       )}
       {open && <RunActionDialog catalogue={view.catalogue} initial={open} run={run} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+/** An action sent to a supervisor, with the time left before it lapses. */
+function WaitingApproval({ a, compact }: { a: CopilotApproval; compact?: boolean }) {
+  const now = useNow();
+  const left = Math.max(0, Math.round((Date.parse(a.expires_at) - now) / 1000));
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  return (
+    <div role="status" data-testid="action-waiting"
+      className={cn("flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px]", compact && "py-1")}>
+      <Clock className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+      <span><b className="font-medium">{actionLabel(a.tool)}</b> is waiting for a supervisor<span className="tabular text-fg/80"> · {left > 0 ? `${clock} left` : "lapsing"}</span></span>
     </div>
   );
 }
@@ -159,6 +190,7 @@ function RunActionDialog({ catalogue, initial, run, onClose }: {
       const r = await run(action.name, args, agreed, initial.proposal && initial.proposal.action.tool === action.name ? initial.proposal.id : undefined);
       setResult(r);
       if (r.status === "succeeded") onClose();
+      else if (r.approval) { toast.success(`${actionLabel(action.name)} sent to a supervisor for approval`); onClose(); }
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
         const list = ((e.problem?.errors as string[] | undefined) ?? []).filter((x) => typeof x === "string");

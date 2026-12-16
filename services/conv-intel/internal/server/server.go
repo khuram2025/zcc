@@ -28,15 +28,17 @@ import (
 
 // Server serves the API.
 type Server struct {
-	Store    *store.Store
-	Engine   *engine.Engine
-	Actions  *actions.Client // copilot actions (P2-11); nil: not set up
-	Pub      events.Publisher
-	Verifier *auth.Verifier
-	Media    *media.Handler
-	STT      *media.STT
-	Log      *slog.Logger
-	Ready    func(context.Context) error
+	Store   *store.Store
+	Engine  *engine.Engine
+	Actions *actions.Client // copilot actions (P2-11); nil: not set up
+	// ApprovalWait is how long an agent's copilot action waits for a supervisor (0: not routed, refused).
+	ApprovalWait time.Duration
+	Pub          events.Publisher
+	Verifier     *auth.Verifier
+	Media        *media.Handler
+	STT          *media.STT
+	Log          *slog.Logger
+	Ready        func(context.Context) error
 	// Knowledge base (ADR 0028): the indexer to wake after an upload, and what "add a web page" may reach.
 	KB          *knowledge.Indexer
 	FetchPolicy knowledge.FetchPolicy
@@ -79,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/wrap-up", s.authed(people, s.wrapUp))
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/actions", s.authed(people, s.listActions))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/actions", s.authed(people, s.runAction))
+	mux.HandleFunc("GET "+t+"/copilot/approvals", s.authed(sup, s.listApprovals))
+	mux.HandleFunc("POST "+t+"/copilot/approvals/{id}/decision", s.authed(sup, s.decideApproval))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/feedback", s.authed(people, s.feedback))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
 

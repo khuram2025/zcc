@@ -37,7 +37,8 @@ export const SERVICES: Record<string, ServiceDef> = {
   "ivr-studio": { aud: "ivr-studio", port: 8092, ui: { dir: "studio", files: ["index.html", "app.js", "studio.css"], apiBaseVar: "ZC_IVR_API_BASE" } },
   "device-provisioning": { aud: "device-provisioning", port: 8094, publicGets: ["phone-models"] },
   integrations: { aud: "integrations", port: 8095, publicGets: ["integrations/connectors"] },
-  channels: { aud: "channels", port: 8100 },
+  // The live inbox (ADR 0030) is an event stream.
+  channels: { aud: "channels", port: 8100, streams: [/^tenants\/[0-9a-f-]{36}\/inbox\/stream$/] },
   "conv-intel": { aud: "conv-intel", port: 8102 },
   reporting: { aud: "reporting", port: 8104 },
   dialer: { aud: "dialer", port: 8105 },

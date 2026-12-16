@@ -65,6 +65,9 @@ type env struct {
 	kb       *knowledge.Indexer
 }
 
+// startApprovalWait is the copilot approval wait of servers that start() makes (0: not routed).
+var startApprovalWait time.Duration
+
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
 	t.Helper()
 	tn := tenant{domain: slug + ".test", users: map[string]string{}}
@@ -247,7 +250,7 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	e.st = st
 	e.kb = &knowledge.Indexer{Store: st, Log: log, Interval: 200 * time.Millisecond}
 	go e.kb.Run(ctx)
-	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log,
+	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log, ApprovalWait: startApprovalWait,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
 		STT:   &media.STT{Speech: eng.Speech, Log: log},
 		KB:    e.kb, FetchPolicy: knowledge.FetchPolicy{AllowPrivate: true}}

@@ -58,6 +58,7 @@ desk_got() { docker exec "$DESK" python -c "import urllib.request;print(urllib.r
 
 # ---------------------------------------------------------------------------------------------- setup
 # The helpdesk: answers each signed ticket.create with {id, url} and keeps what it got (GET /got).
+# Ticket numbers count /tickets posts only, so the 30 s health-check ping cannot shift them.
 SINK='
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -71,7 +72,9 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         got.append({"path": self.path, "id": self.headers.get("Webhook-Id"),
                     "signed": (self.headers.get("Webhook-Signature") or "").startswith("v1,"), "event": body})
-        out = json.dumps({"id": "T-%d" % (1000 + len(got)), "url": "https://helpdesk.example/t/%d" % (1000 + len(got))})
+        # Number tickets only: the integrations health check also posts signed pings to /events.
+        n = 1000 + sum(1 for g in got if g["path"] == "/tickets")
+        out = json.dumps({"id": "T-%d" % n, "url": "https://helpdesk.example/t/%d" % n})
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
         self.wfile.write(out.encode())
 HTTPServer(("0.0.0.0", 8080), H).serve_forever()

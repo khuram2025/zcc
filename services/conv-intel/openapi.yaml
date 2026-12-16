@@ -213,6 +213,52 @@ paths:
                   reasons: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
         "404": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/tenants/{tenant_id}/copilot/approvals:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Copilot actions waiting for a supervisor (supervisor, tenant_admin; ADR 0023 section 9)
+      description: Pending, unexpired requests, oldest first, with their arguments. Overdue requests are expired first.
+      responses:
+        "200":
+          description: Waiting requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CopilotApproval" } }
+                  wait_s: { type: integer }
+  /api/v1/tenants/{tenant_id}/copilot/approvals/{id}/decision:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: Approve or refuse a waiting copilot action (a person holding one of its approver roles, not the requester)
+      description: >-
+        On approval the action runs for the agent with the approver's approval (the run is returned); a refusal is
+        recorded as a refused run with the note. One decision only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The decided request and the resulting run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  approval: { $ref: "#/components/schemas/CopilotApproval" }
+                  run: { oneOf: [{ $ref: "#/components/schemas/CopilotAction" }, { type: "null" }] }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /api/v1/tenants/{tenant_id}/conversations/{call_id}/actions:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
     get:
@@ -245,6 +291,7 @@ paths:
                         default_effect: { type: string }
                   proposals: { type: array, items: { $ref: "#/components/schemas/Suggestion" } }
                   runs: { type: array, items: { $ref: "#/components/schemas/CopilotAction" } }
+                  approvals: { type: array, items: { $ref: "#/components/schemas/CopilotApproval" }, description: This call's requests sent to a supervisor (no arguments) }
         "404": { $ref: "#/components/responses/Problem" }
     post:
       summary: Run a catalogue action under the person's permission (people only; ADR 0023 section 9)
@@ -1131,6 +1178,34 @@ components:
         by_roles: { type: array, items: { type: string } }
         customer_confirmed: { type: boolean }
         duration_ms: { type: integer }
+        approval_id: { type: [string, "null"], description: The approval request this run was made on }
+        approved_by: { type: [string, "null"] }
+        approval: { $ref: "#/components/schemas/CopilotApproval", description: Set on a Run that was sent to a supervisor }
+        created_at: { type: string, format: date-time }
+    CopilotApproval:
+      type: object
+      description: An agent's copilot action waiting for (or decided by) a supervisor (migration 082)
+      properties:
+        id: { type: string }
+        conversation_id: { type: string }
+        call_id: { type: string }
+        agent_extension: { type: [string, "null"] }
+        suggestion_id: { type: [string, "null"] }
+        tool: { type: string }
+        arguments: { type: [object, "null"], description: Only while pending }
+        args_sha256: { type: string }
+        reasons: { type: array, items: { type: string } }
+        approver_roles: { type: array, items: { type: string } }
+        customer_confirmed: { type: boolean }
+        requested_by: { type: string }
+        requested_roles: { type: array, items: { type: string } }
+        status: { type: string, enum: [pending, approved, refused, expired] }
+        decided_by: { type: [string, "null"] }
+        decided_role: { type: [string, "null"] }
+        decided_at: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        copilot_action_id: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     Alert:
       type: object

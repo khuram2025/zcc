@@ -45,10 +45,11 @@ const prop = (id: string, title: string, tool: string, args: Record<string, unkn
 let available = true;
 let proposals: ReturnType<typeof prop>[] = [];
 let runs: Array<Record<string, unknown>> = [];
+let approvals: Array<Record<string, unknown>> = [];
 let posted: Array<Record<string, unknown>> = [];
 let stream: ServerResponse | null = null;
 const reset = () => {
-  available = true; runs = []; posted = [];
+  available = true; runs = []; posted = []; approvals = [];
   proposals = [
     prop("0193a1f2-0000-7000-8000-00000000a001", "Look up order ORD-10042", "get_record", { object: "order", id: "ORD-10042" }),
     prop("0193a1f2-0000-7000-8000-00000000a002", "Open a ticket", "create_ticket", { subject: "Router still broken", priority: "normal" }),
@@ -86,6 +87,13 @@ const decide = (b: Record<string, unknown>) => {
         ? { status: 200, body: { ...base, status: "succeeded", summary: "Ticket T-1001 opened", run_id: "0193d2a8-0000-7000-8000-000000000001" } }
         : { status: 200, body: { ...base, status: "needs_confirmation", summary: "Create ticket: needs the customer's agreement", reason: "Ask the customer to agree, tick Customer agreed and run it again." } };
     default:
+      if (args.case_id === "CS-ROUTE") {
+        const approval = { id: "0193a1f2-0000-7000-8000-00000000b001", tool: "update_case", status: "pending", created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 120_000).toISOString(), decided_role: null, note: null, copilot_action_id: null };
+        approvals.push(approval);
+        return { status: 200, body: { ...base, status: "needs_approval", summary: "Update case: waiting for approval", approval,
+          reason: "Sent to a supervisor for approval; it runs when they approve. Case changes need a supervisor" } };
+      }
       return { status: 200, body: { ...base, status: "needs_approval", summary: "Update case: needs approval", reason: "Only a supervisor can run this. Case changes need a supervisor" } };
   }
 };
@@ -102,7 +110,7 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (path === "/api/v1/services") return json(200, { items: [{ name: "conv-intel", available: true }] });
       if (path === `/api/v1/svc/conv-intel/tenants/${TID}/conversations/${C1}/actions`) {
         if (req.method === "POST") return body((b) => { posted.push(b); const d = decide(b); if (d.status === 200) runs.push(d.body); json(d.status, d.body); });
-        return json(200, available ? { available: true, catalogue: CATALOGUE, proposals, runs }
+        return json(200, available ? { available: true, catalogue: CATALOGUE, proposals, runs, approvals }
           : { available: false, note: "Actions are not set up on this system.", catalogue: [], proposals: [], runs: [] });
       }
       if (path === `/api/v1/tenants/${TID}/live/calls/${C1}`) return json(200, { call: call(), transcript: transcript(), suggestions: [], brief: null });
@@ -204,6 +212,31 @@ try {
     check((await dlg.getByTestId("action-result").innerText()).includes("Only a supervisor can run this"), "approval need shown with its reason");
     await dlg.getByRole("button", { name: "Cancel" }).click();
     check(await page.getByTestId("action-chip").filter({ hasText: "Update case: needs approval" }).getAttribute("data-status") === "needs_approval", "approval chip in the transcript");
+
+    // Routed to a supervisor: the dialog closes, the agent sees it waiting with the time left; on approval it runs.
+    await panel.getByRole("button", { name: "Run an action" }).click();
+    await dlg.locator("#action-pick").click();
+    await page.getByRole("option", { name: "Update case" }).click();
+    await dlg.getByLabel("Case id").fill("CS-ROUTE");
+    await dlg.getByTestId("action-agreed").check();
+    await dlg.getByTestId("action-run").click();
+    await dlg.waitFor({ state: "hidden", timeout: 4000 });
+    const waiting = panel.getByTestId("action-waiting");
+    await waiting.waitFor({ timeout: 4000 });
+    const wt = await waiting.innerText();
+    check(wt.includes("Update case is waiting for a supervisor") && /[12]:\d\d left/.test(wt), "routed request waits with the time left", wt);
+    check(await page.getByTestId("action-chip").filter({ hasText: "Update case: waiting for approval" }).count() === 1, "waiting chip in the transcript");
+    const va = await axe(page);
+    check(va.length === 0, "axe with a request waiting", va);
+    approvals[0] = { ...approvals[0], status: "approved", decided_role: "supervisor", copilot_action_id: "run-approved" };
+    runs.push({ id: "run-approved", suggestion_id: null, tool: "update_case", status: "succeeded", summary: "Case CS-ROUTE updated", reason: null, run_id: "r-9",
+      by: "00000000-0000-4000-8000-000000000002", approved_by: "00000000-0000-4000-8000-0000000000aa", approval_id: approvals[0].id,
+      created_at: new Date().toISOString(), customer_confirmed: true });
+    stream?.write(`data: ${JSON.stringify({ specversion: "1.0", id: "e0", type: "zc.insight.approval_decided", source: "service/conv-intel", time: new Date().toISOString(),
+      tenantid: TID, data: { call_id: C1, copilot_approval_id: approvals[0].id, status: "approved" } })}\n\n`);
+    await page.getByTestId("action-chip").filter({ hasText: "Case CS-ROUTE updated" }).waitFor({ timeout: 4000 });
+    check((await page.getByTestId("action-chip").filter({ hasText: "Case CS-ROUTE updated" }).innerText()).includes("Approved by a supervisor") &&
+      await panel.getByTestId("action-waiting").count() === 0, "approved: the run appears for the agent and the wait ends");
 
     // Service field errors appear under the field.
     await panel.getByRole("button", { name: "Run an action" }).click();

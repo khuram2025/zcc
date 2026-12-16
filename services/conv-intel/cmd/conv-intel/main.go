@@ -38,6 +38,13 @@ func env(k, d string) string {
 	return d
 }
 
+func envInt(k string, d int) int {
+	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v >= 0 {
+		return v
+	}
+	return d
+}
+
 func main() {
 	level := slog.LevelInfo
 	if os.Getenv("LOG_LEVEL") == "debug" {
@@ -239,6 +246,8 @@ func run(log *slog.Logger) error {
 		Media: &media.Handler{Engine: eng, Speech: router, Log: log, MaxStreams: maxStreams},
 		STT:   &media.STT{Speech: router, Log: log},
 		KB:    indexer, FetchPolicy: knowledge.FetchPolicy{AllowHosts: allowHosts},
+		// An agent's copilot action that needs a supervisor waits this long for one (0 turns routing off).
+		ApprovalWait: time.Duration(envInt("COPILOT_APPROVAL_WAIT_S", 120)) * time.Second,
 		Ready: func(ctx context.Context) error {
 			if err := st.Ping(ctx); err != nil {
 				return fmt.Errorf("database: %w", err)
@@ -248,6 +257,9 @@ func run(log *slog.Logger) error {
 			}
 			return nil
 		},
+	}
+	if srv.ApprovalWait > 0 {
+		go srv.ExpireLoop(ctx, 10*time.Second)
 	}
 	addr := env("CONV_INTEL_ADDR", "127.0.0.1:8102")
 	hs := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}

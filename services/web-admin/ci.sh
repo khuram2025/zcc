@@ -78,6 +78,12 @@ npx tsx e2e/wrap-up.e2e.ts
 # Copilot actions (P2-11): proposals in AI assist, Review and run prefilled, Customer agreed for changes, Run an
 # action with field checks, refusals with their reason, result chips in the transcript, live proposals, axe.
 npx tsx e2e/copilot-actions.e2e.ts
+npx tsx e2e/coaching.e2e.ts
+
+# Inbox with AI agents (P4-03/04/05/07): header numbers, tabs and chips, AI pill, tool chips, what the AI used and
+# did with audit links, step-in typing pauses within 1 s, take over, live stream row within 1 s, draft edit and
+# send, axe. Stubbed channels.
+npx tsx e2e/inbox.e2e.ts
 
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.

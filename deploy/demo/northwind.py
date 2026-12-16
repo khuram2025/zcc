@@ -102,6 +102,12 @@ def q(v) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+def member(queue_id: str, agent_id: str) -> str:
+    """Queue membership; position (migration 046) is the next place in the queue's agent order."""
+    return (f"INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id, position) VALUES ({q(TID)}, {q(queue_id)}, {q(agent_id)}, "
+            f"(SELECT coalesce(max(position), 0) + 1 FROM acd_queue_members WHERE queue_id = {q(queue_id)}));")
+
+
 def copy_val(v) -> str:
     """COPY text-format field."""
     if v is None:
@@ -282,10 +288,10 @@ class Seed:
                 self.agents.append(agent)
                 for qk in queues:
                     self.queues[qk]["members"].append(agent)
-                    s.append(f"INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id) VALUES ({q(TID)}, {q(self.queues[qk]['id'])}, {q(aid)});")
+                    s.append(member(self.queues[qk]['id'], aid))
             else:
                 for qk in ("vip", "support"):
-                    s.append(f"INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id) VALUES ({q(TID)}, {q(self.queues[qk]['id'])}, {q(aid)});")
+                    s.append(member(self.queues[qk]['id'], aid))
             for sk, lvl in agent_skills.items():
                 s.append(f"INSERT INTO acd_agent_skills (tenant_id, agent_id, skill_id, level) VALUES ({q(TID)}, {q(aid)}, {q(self.skills[sk])}, {lvl});")
             sip_id += 1

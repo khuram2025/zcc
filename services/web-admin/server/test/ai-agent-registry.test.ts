@@ -91,6 +91,17 @@ suite("AI agent registry (P2-01)", () => {
     expect(kv().size).toBe(0);
   });
 
+  it("keeps the agent's topics that always go to a person, within the gateway's limits", async () => {
+    const admin = await as("admin@acme.test");
+    const ok = await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ handoff: { queue: "support", topics: ["legal advice", "استشارة قانونية"] } }) });
+    expect(ok.status).toBe(200);
+    const detail = await admin.get(`/tenants/${acme}/ai-agents/noor`);
+    expect(detail.body.draft.definition.handoff.topics).toEqual(["legal advice", "استشارة قانونية"]);
+    for (const topics of [["x"], ["y".repeat(81)], Array.from({ length: 51 }, (_, i) => `topic ${i}`)]) {
+      expect((await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ handoff: { queue: "support", topics } }) })).status).toBe(422);
+    }
+  });
+
   it("publishes to the bucket, starts a new draft on edit, and rolls back to an older version", async () => {
     const admin = await as("admin@acme.test");
     expect((await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def() })).body).toMatchObject({ draft_version: 1 });

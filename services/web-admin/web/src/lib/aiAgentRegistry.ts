@@ -29,7 +29,7 @@ export interface AgentDefinition {
   instructions?: string;
   languages: string[];
   default_language: string;
-  handoff?: { queue?: string; [k: string]: unknown };
+  handoff?: { queue?: string; topics?: string[]; [k: string]: unknown };
   tools?: Array<{ name: string; description: string; [k: string]: unknown }>;
   [k: string]: unknown;
 }
@@ -139,4 +139,14 @@ export function idFromName(name: string): string {
   const s = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
   const id = /^[a-z]/.test(s) ? s : `agent-${s}`.slice(0, 40).replace(/-+$/, "");
   return id === "live" || id === "new" ? `${id}-agent` : id;
+}
+
+/** One topic per line, trimmed, without blanks or repeats (the editor's text box to the definition). */
+export function topicsFromText(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out;
 }

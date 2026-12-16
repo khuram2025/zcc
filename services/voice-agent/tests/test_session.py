@@ -565,3 +565,23 @@ async def test_shutdown_drain_hands_the_caller_to_a_human():
         assert c.calls.commands[-1]["target"]["type"] == "queue"
     finally:
         await c.close()
+
+
+async def test_agent_topic_hands_over_without_a_model_answer():
+    # P2-05: the agent's own "always a person" topics go to the gateway with each turn; a blocked topic
+    # comes back empty and the agent hands over at once with reason "policy".
+    from voice_agent.agents import Handoff
+    brain = ScriptedBrain([(r".", Reply("Here is my legal opinion."))])
+    agent = make_agent(handoff=Handoff(queue="support", topics=["lawsuit", "دعوى قضائية"]))
+    c = make_call(agent=agent, brain=brain)
+    try:
+        await greeted(c)
+        await c.caller.say("I want to file a lawsuit against the shop")
+        r = await c.result()
+        assert (r.outcome, r.handoff_reason, r.handoff_queue) == ("handoff", "policy", "support")
+        assert brain.requests[-1]["deny_topics"] == ["lawsuit", "دعوى قضائية"]
+        assert not any("legal opinion" in s for s in c.spoken())
+        brief = c.events.of("handoff_requested")[0]["data"]
+        assert brief["reason"] == "policy"
+    finally:
+        await c.close()

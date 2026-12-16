@@ -4,7 +4,7 @@ import { Archive, Bot, FileClock, PhoneCall, Plus, Radio, RotateCcw, Rocket, Sav
 import { useAiAgentsLive } from "@/lib/aiAgents";
 import {
   AGENT_ID, idFromName, starterDefinition, statusOf, useAgentVersions, useRegistryActions, useRegistryAgent, useRegistryAgents,
-  type AgentDefinition, type RegistryAgent,
+  type AgentDefinition, type RegistryAgent, topicsFromText,
 } from "@/lib/aiAgentRegistry";
 import { ApiError, errorText, isMissing } from "@/lib/api";
 import { relative } from "@/lib/format";
@@ -207,21 +207,29 @@ function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid:
   const [json, setJson] = useState<string | null>(null);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  // The "always a person" topics box keeps its own text while typing; blank lines go when it is read.
+  const [topicsText, setTopicsText] = useState<string | null>(null);
+  const withTopics = (d: AgentDefinition): AgentDefinition => {
+    if (topicsText === null) return d;
+    const { topics: _old, ...handoff } = d.handoff ?? {};
+    const topics = topicsFromText(topicsText);
+    return { ...d, handoff: topics.length ? { ...handoff, topics } : handoff };
+  };
 
   // Start editing from the draft, or from the published version when there is no draft.
-  useEffect(() => { if (source) setDef(source.definition); }, [source?.version, a?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (source) { setDef(source.definition); setTopicsText(null); } }, [source?.version, a?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = a ? statusOf(a) : null;
-  const dirty = !!def && !!source && JSON.stringify(def) !== JSON.stringify(source.definition);
+  const dirty = !!def && !!source && JSON.stringify(withTopics(def)) !== JSON.stringify(source.definition);
   const actionError = [saveDraft.error, publish.error].find((e) => e instanceof ApiError) as ApiError | undefined;
   const queueError = actionError?.fieldError("handoff.queue");
 
   const set = (patch: Partial<AgentDefinition>) => setDef((d) => (d ? { ...d, ...patch } : d));
   const current = (): AgentDefinition | null => {
-    if (json === null) return def;
+    if (json === null) return def && withTopics(def);
     try { const v = JSON.parse(json) as AgentDefinition; setJsonError(null); return v; } catch (e) { setJsonError(`Not valid JSON: ${(e as Error).message}`); return null; }
   };
-  const save = () => { const d = current(); if (d) saveDraft.mutate({ aid, definition: d }, { onSuccess: () => { setJson(null); setDef(d); } }); };
+  const save = () => { const d = current(); if (d) saveDraft.mutate({ aid, definition: d }, { onSuccess: () => { setJson(null); setTopicsText(null); setDef(d); } }); };
   const canPublishDraft = !!a && a.draft_version !== null && !dirty && json === null;
 
   return (
@@ -257,7 +265,7 @@ function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid:
                 </Button>
               )}
               {canEdit && (
-                <Button size="sm" variant="ghost" onClick={() => { if (json === null) { setJson(JSON.stringify(def, null, 2)); } else { const d = current(); if (d) { setDef(d); setJson(null); } } }}>
+                <Button size="sm" variant="ghost" onClick={() => { if (json === null) { setJson(JSON.stringify(withTopics(def), null, 2)); setTopicsText(null); } else { const d = current(); if (d) { setDef(d); setJson(null); } } }}>
                   {json === null ? "Edit as JSON" : "Back to the form"}
                 </Button>
               )}
@@ -281,6 +289,15 @@ function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid:
                 <div className="sm:col-span-2">
                   <Field label="Instructions" htmlFor="ag-ins" hint="What the AI agent is for, what it may do and when to hand over. Callers never hear this text.">
                     <Textarea id="ag-ins" value={def.instructions ?? ""} onChange={(e) => set({ instructions: e.target.value })} rows={6} disabled={!canEdit} maxLength={8000} />
+                  </Field>
+                </div>
+                <div className="sm:col-span-2">
+                  <Field label="Topics that always go to a person" htmlFor="ag-topics"
+                    error={actionError?.fieldError("definition.handoff.topics") ?? actionError?.fieldError("handoff.topics")}
+                    hint="One per line, in any of the agent's languages, for example legal advice or استشارة قانونية. When a caller raises one, the AI agent does not answer and hands over at once. The company's own list applies as well.">
+                    <Textarea id="ag-topics" rows={3} disabled={!canEdit}
+                      value={topicsText ?? (def.handoff?.topics ?? []).join("\n")}
+                      onChange={(e) => setTopicsText(e.target.value)} />
                   </Field>
                 </div>
                 <p className="text-[13px] text-muted-fg sm:col-span-2">

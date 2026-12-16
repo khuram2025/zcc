@@ -75,6 +75,9 @@ class Handoff:
     })
     on_caller_request: bool = True
     fallback: dict[str, Any] | None = None  # transfer target if the queue transfer fails
+    # Topics that always go to a person (P2-05): the gateway blocks them before any model call and the
+    # agent hands over at once. They add to the company's own list.
+    topics: list[str] = field(default_factory=list)
 
 
 @dataclass

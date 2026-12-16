@@ -784,7 +784,8 @@ class VoiceSession:
         try:
             async for ev in self.d.brain.respond(
                     self.info.tenant_id, self.info.call_id, system=self._system_prompt(), messages=self.history,
-                    tools=self._tool_wires(), context=self._context(), route=self.profile.route):
+                    tools=self._tool_wires(), context=self._context(), route=self.profile.route,
+                    deny_topics=self.agent.handoff.topics or None):
                 if ev.kind == "delta":
                     self._turn_t.setdefault("model", time.monotonic())
                     parts.append(ev.text)
@@ -797,6 +798,11 @@ class VoiceSession:
                 else:
                     calls = ev.tool_calls
                     provider_state = ev.provider_state
+                    if ev.stop_reason == "blocked":
+                        # A topic that always goes to a person (the company's or this agent's): hand over now.
+                        self._trace("topic_blocked", topic=ev.blocked_topic)
+                        self._pending_handoff = ("policy", f"The caller raised a topic that always goes to a person: "
+                                                           f"{ev.blocked_topic or 'not named'}.")
         finally:
             if fast_task:
                 fast_task.cancel()

@@ -46,7 +46,10 @@ Run the service: copy `.env.example` to `.env`, then `voice-agent` (or the Docke
 - **Handoff.** Caller asks for a person, emergency words, policy, low confidence, turn
   limits, model or speech failure: the caller hears one sentence, then the call goes to the
   ACD queue with language skills, intent and priority, plus a brief for the human agent.
-  The fallback target (for example voicemail) is used if the transfer fails.
+  The fallback target (for example voicemail) is used if the transfer fails. Topics that
+  always go to a person (`handoff.topics` on the agent, plus the company's list in
+  ai-gateway) are blocked by the gateway before any model call, and the agent hands over
+  at once with reason `policy` (P2-05).
 - **Supervisors.** Watch live sessions, whisper guidance, approve tools, take over, end.
 - **Never silence.** Model outage goes to a keypad menu or a human; an empty reply asks the
   caller to repeat; a slow tool gets a holding phrase.

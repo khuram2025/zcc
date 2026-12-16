@@ -71,6 +71,9 @@ const Handoff = z.object({
   say: Texts.optional(),
   on_caller_request: z.boolean().optional(),
   fallback: z.object({ type: z.enum(["voicemail", "extension", "queue"]), value: z.string().regex(/^[0-9a-z_]{1,40}$/) }).strict().optional(),
+  // Topics that always go to a person (P2-05): ai-gateway blocks them before any model call and the
+  // voice agent hands over. Same limits as the gateway's deny_topics.
+  topics: z.array(z.string().trim().min(2).max(80)).max(50).optional(),
 }).strict();
 
 const Outcome = z.union([z.null(), z.object({ type: z.enum(["hangup", "transfer"]), value: z.string().max(40).optional() }).strict()]);

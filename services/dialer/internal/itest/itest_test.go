@@ -358,8 +358,18 @@ func TestEndToEnd(t *testing.T) {
 		"queue_id": "00000000-0000-4000-8000-0000000000b2", "queue_number": "8051", "caller_id_number": "+441130000000",
 		"default_country": "GB", "dnc_lists": []string{"tps"}}, 201)
 	pid := pc["id"].(string)
-	e.do("POST", "/campaigns/"+pid+"/lists", admin, "", map[string]any{"name": "vips", "records": []map[string]any{
-		{"phone": "+447700900100", "fields": map[string]any{"name": "Dana", "tier": "gold"}}}}, 201)
+	// The launch preview counts do-not-call numbers; the import leaves them out (P4-10).
+	cnt := e.do("POST", "/dnc/count", sup, "", map[string]any{"phones": []string{"07700900003", "+447700900100", "+447700900100", "nope"},
+		"lists": []string{"tps"}, "default_country": "GB"}, 200)
+	if cnt["checked"].(float64) != 2 || cnt["invalid"].(float64) != 1 || cnt["do_not_call"].(float64) != 1 {
+		t.Fatalf("dnc count %v", cnt)
+	}
+	e.do("POST", "/dnc/count", sup, "", map[string]any{"phones": []string{}, "lists": []string{"Bad List"}}, 422)
+	vi := e.do("POST", "/campaigns/"+pid+"/lists", admin, "", map[string]any{"name": "vips", "source": "integration", "records": []map[string]any{
+		{"phone": "+447700900100", "fields": map[string]any{"name": "Dana", "tier": "gold"}}, {"phone": "07700 900003"}}}, 201)
+	if vi["added"].(float64) != 1 || vi["do_not_call"].(float64) != 1 || vi["list"].(map[string]any)["rejected"].(float64) != 1 {
+		t.Fatalf("import with a do-not-call number %v", vi)
+	}
 	e.do("POST", "/campaigns/"+pid+"/start", sup, "", nil, 200)
 	nx := e.do("POST", "/campaigns/"+pid+"/preview/next", ag, "", map[string]any{}, 200)
 	paid := nx["attempt"].(map[string]any)["id"].(string)

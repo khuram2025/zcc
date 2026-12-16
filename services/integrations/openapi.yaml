@@ -242,6 +242,84 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/PresenceEntry" } }
                   next_cursor: { type: "null" }
 
+  /api/v1/tenants/{tenant_id}/integrations/audiences:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Customer lists that connected systems offer as campaign audiences (supervisor, tenant_admin)
+      description: |
+        Every enabled connection whose connector has the `audiences` capability, with its lists.
+        A system that cannot be reached is listed with `status` and `error` and no lists.
+      responses:
+        "200":
+          description: Systems and their lists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        connection_id: { type: string, format: uuid }
+                        connector: { type: string }
+                        name: { type: string }
+                        status: { enum: [ok, unreachable, auth_failed, error] }
+                        error: { type: string }
+                        audiences:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: string }
+                              name: { type: string }
+                              description: { type: string }
+                              size: { type: integer, description: "Members, when the system knows without reading them" }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/integrations/audiences/{connection_id}/{audience_id}/members:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: connection_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: audience_id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Members of one list (supervisor, tenant_admin), for the campaign launch preview and import
+      description: |
+        Members with a phone number, up to `limit`. Members without a number are counted in `no_phone`.
+        The dialer removes do-not-call numbers when the list is imported (dialer POST campaigns/{id}/lists).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50000, default: 50000 } }
+      responses:
+        "200":
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connection_id: { type: string }
+                  connector: { type: string }
+                  system: { type: string }
+                  audience_id: { type: string }
+                  name: { type: string }
+                  total: { type: integer }
+                  no_phone: { type: integer }
+                  truncated: { type: boolean }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        phone: { type: string }
+                        name: { type: string }
+                        external_ref: { type: string }
+                        fields: { type: object, additionalProperties: { type: string } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { description: "The business system failed (code auth, unreachable, upstream ...)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+
   /api/v1/tenants/{tenant_id}/integrations/call_logs:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:

@@ -50,7 +50,23 @@ const figures = (records: number, called: number, base: number, conv: number, ai
 });
 type Camp = Record<string, unknown> & { id: string; name: string; status: string; mode: string };
 let campaigns: Camp[] = [];
-const posts: { campaigns: Array<Record<string, unknown>>; lists: Array<Record<string, unknown>>; starts: Array<Record<string, unknown>> } = { campaigns: [], lists: [], starts: [] };
+const posts: { campaigns: Array<Record<string, unknown>>; lists: Array<Record<string, unknown>>; starts: Array<Record<string, unknown>>; dncCounts: number } = { campaigns: [], lists: [], starts: [], dncCounts: 0 };
+// ---- in-memory integrations (P4-10): customer lists from connected systems; one number is on the do-not-call list ----
+const DNC = new Set(["+99900000102", "+99900000202"]);
+const SYSTEMS = [
+  { connection_id: "conn-1", connector: "sandbox", name: "Billing sandbox", status: "ok", audiences: [
+    { id: "overdue_invoices", name: "Invoices overdue 30 days", size: 4 }, { id: "open_cases", name: "Customers with an open case", size: 0 }] },
+  { connection_id: "conn-2", connector: "salesforce", name: "Salesforce", status: "unreachable", error: "timeout", audiences: [] },
+];
+const MEMBERS = {
+  system: "Billing sandbox", name: "Invoices overdue 30 days", total: 5, no_phone: 1, truncated: false,
+  items: [
+    { phone: "+99900000201", name: "Layla Haddad", external_ref: "INV-24000", fields: { Invoice: "INV-24000", "Amount due": "USD 45.00", "Days overdue": "31" } },
+    { phone: "+99900000202", name: "Omar Farouk", external_ref: "INV-24001", fields: { Invoice: "INV-24001", "Amount due": "USD 98.00", "Days overdue": "68" } },
+    { phone: "+99900000203", name: "Grace Chen", external_ref: "INV-24002", fields: { Invoice: "INV-24002", "Amount due": "USD 151.00", "Days overdue": "45" } },
+    { phone: "+99900000204", name: "Daniel Okafor", external_ref: "INV-24003", fields: { Invoice: "INV-24003", "Amount due": "USD 204.00", "Days overdue": "82" } },
+  ],
+};
 function reset() {
   const start = new Date(Date.now() + 3 * 3_600_000).toISOString();
   campaigns = [
@@ -65,7 +81,7 @@ function reset() {
     { id: "c-4", name: "survey_november", mode: "progressive", status: "completed", queue_number: "8002", default_country: "SA",
       figures: figures(500, 500, 5, 60, { connected: 0, contained: 0 }), connect_rate_pct: 28, source_label: "CSV file", scheduled: false, calling_window: null, lines: 0, live: null },
   ];
-  posts.campaigns.length = 0; posts.lists.length = 0; posts.starts.length = 0;
+  posts.campaigns.length = 0; posts.lists.length = 0; posts.starts.length = 0; posts.dncCounts = 0;
 }
 const overview = () => ({
   time_zone: "Asia/Riyadh",
@@ -95,7 +111,15 @@ function serve(session: () => unknown): Promise<{ url: string; close: () => void
     if (path.startsWith("/api/")) {
       const d = `/api/v1/svc/dialer/tenants/${TID}`;
       if (path === "/api/v1/auth/session") return json(200, session());
-      if (path === "/api/v1/services") return json(200, { items: [{ name: "dialer", available: true }, { name: "acd", available: true }] });
+      if (path === "/api/v1/services") return json(200, { items: [{ name: "dialer", available: true }, { name: "acd", available: true }, { name: "integrations", available: true }] });
+      const ig = `/api/v1/svc/integrations/tenants/${TID}/integrations`;
+      if (path === `${ig}/audiences`) return json(200, { items: SYSTEMS });
+      if (path === `${ig}/audiences/conn-1/overdue_invoices/members`) return json(200, { connection_id: "conn-1", connector: "sandbox", audience_id: "overdue_invoices", ...MEMBERS });
+      if (path === `${d}/dnc/count` && req.method === "POST") {
+        const b = await body(req) as { phones: string[] };
+        posts.dncCounts++;
+        return json(200, { checked: b.phones.length, invalid: 0, do_not_call: b.phones.filter((p) => DNC.has(p)).length, lists: ["internal"] });
+      }
       if (path === `/api/v1/tenants/${TID}/ai-agents`) return json(200, { items: AGENTS });
       if (path === `/api/v1/svc/acd/tenants/${TID}/queues`) return json(200, { items: QUEUES });
       if (path === `${d}/campaigns/overview`) return json(200, overview());
@@ -115,7 +139,8 @@ function serve(session: () => unknown): Promise<{ url: string; close: () => void
         posts.lists.push({ id: lists[1], ...b });
         const c = campaigns.find((x) => x.id === lists[1])!;
         c.figures = figures(b.records.length, 0, 0, 0, { connected: 0, contained: 0 });
-        return json(201, { added: b.records.length, duplicates: 0, rejected: [] });
+        const dnc = (b.records as Array<{ phone: string }>).filter((r) => DNC.has(r.phone)).length;
+        return json(201, { added: b.records.length - dnc, duplicates: 0, do_not_call: dnc, rejected: [] });
       }
       const start = new RegExp(`^${d}/campaigns/([^/]+)/start$`).exec(path);
       if (start && req.method === "POST") {
@@ -213,6 +238,12 @@ try {
       buffer: Buffer.from("phone,name,consent_ai_voice\n+99900000101,Customer A,yes\n+99900000102,Customer B,yes\n+99900000103,Customer C,yes\n") });
     await page.locator("#wz-src").fill("Oracle billing");
     await wiz.getByText("3 customers").first().waitFor();
+    // Launch preview (P4-10): count after do-not-call numbers, and a sample.
+    const pv = page.getByTestId("audience-preview");
+    await pv.getByText("2 customers to call").waitFor();
+    const pvText = await pv.innerText();
+    check(pvText.includes("1 on do-not-call lists (left out)") && (await pv.locator("tbody tr").count()) === 3 && pvText.includes("Customer B"),
+      "CSV preview: do-not-call count and the first customers", pvText.replace(/\s+/g, " "));
     check((await page.locator("#wz-name").inputValue()) === "late_payers", "name made from the file name", await page.locator("#wz-name").inputValue());
     // 2 · Who calls: AI agent (only published ones offered)
     await wiz.getByRole("button", { name: /2 · Who calls/ }).click();
@@ -225,6 +256,7 @@ try {
     await wiz.getByRole("button", { name: /3 · Schedule/ }).click();
     await page.locator("#wz-cid").fill("+99900009000");
     const boxes = await wiz.innerText();
+    check(boxes.includes("1 on do-not-call lists, left out"), "audience box says how many do-not-call numbers are left out", boxes.replace(/\s+/g, " "));
     check(boxes.includes("3 customers") && boxes.includes("Collections assistant · AI agent") && boxes.includes("Best time per customer") && boxes.includes("results saved to CRM"), "the three boxes summarise the choices", boxes.replace(/\s+/g, " "));
     await wiz.getByRole("button", { name: "Launch" }).click();
     await wiz.getByRole("alert").waitFor();
@@ -238,6 +270,27 @@ try {
     check(posts.starts.length === 2 && posts.starts[1]!.acknowledge_warnings === true, "started after acknowledging the warning", posts.starts);
     check((await rowText(page, "Late payers")).includes("Running"), "launched campaign shows as running", await rowText(page, "Late payers"));
     check(!(await wiz.getByRole("alert").count()), "warning cleared after launch");
+
+    // A list from a connected system (P4-10): pick it, see the preview, launch.
+    await wiz.getByRole("button", { name: /1 · Audience/ }).click();
+    await page.locator("#wz-list").click();
+    const lists = await page.getByRole("option").allInnerTexts();
+    check(lists.includes("Billing sandbox · Invoices overdue 30 days (4)") && lists.length === 2, "lists of connected systems are offered", lists);
+    check((await wiz.innerText()).includes("Not answering: Salesforce"), "a system that does not answer is named");
+    await page.getByRole("option", { name: /Invoices overdue 30 days/ }).click();
+    await pv.getByText("3 customers to call").waitFor();
+    const sysText = await pv.innerText();
+    check(sysText.includes("Billing sandbox: Invoices overdue 30 days") && sysText.includes("1 on do-not-call lists (left out)") && sysText.includes("1 without a phone number in Billing sandbox")
+      && (await pv.locator("tbody tr").count()) === 4 && sysText.includes("Layla Haddad") && /amount due/i.test(sysText), "system list preview: count, do-not-call, no phone, sample with fields", sysText.replace(/\s+/g, " "));
+    check((await page.locator("#wz-name").inputValue()) === "invoices_overdue_30_days" && (await page.locator("#wz-src").inputValue()) === "Billing sandbox", "name and source from the list");
+    await wiz.getByRole("button", { name: /3 · Schedule/ }).click();
+    await wiz.getByRole("button", { name: "Launch" }).click();
+    await wiz.getByRole("button", { name: "Launch anyway" }).click();
+    await page.getByText(/do-not-call number left out/).first().waitFor({ timeout: 5000 }).catch(() => {});
+    const l2 = posts.lists[1] as { source?: string; name?: string; records?: Array<{ phone: string; external_ref?: string; fields?: Record<string, string> }> } | undefined;
+    check(l2?.source === "integration" && l2.name === "Billing sandbox: Invoices overdue 30 days" && l2.records?.length === 4 && l2.records[0]!.external_ref === "INV-24000"
+      && l2.records[0]!.fields?.Name === "Layla Haddad" && l2.records[0]!.fields?.Invoice === "INV-24000", "imported the system list with its fields", l2);
+    check(await page.getByText("1 do-not-call number left out").count() > 0, "launch says how many do-not-call numbers were left out");
 
     // Do-not-call list tab from the header.
     await page.getByRole("button", { name: "Do-not-call list" }).click();
@@ -279,6 +332,14 @@ try {
       const page = await ctx.newPage();
       await page.goto(url + "/campaigns");
       await page.getByTestId("campaign-tiles").waitFor();
+      await page.getByTestId("launch-wizard").getByRole("button", { name: /1 · Audience/ }).click();
+      await page.locator("#wz-list").click();
+      await page.getByRole("option", { name: /Invoices overdue 30 days/ }).click();
+      await page.getByTestId("audience-preview").getByText("3 customers to call").waitFor();
+      const v1 = await axe(page);
+      check(v1.length === 0, `axe ${theme} ${width}px audience step with a list preview: no violations`, v1);
+      const over1 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      check(over1 <= 0, `${theme} ${width}px audience step: no sideways scroll`, over1);
       await page.getByTestId("launch-wizard").getByRole("button", { name: /2 · Who calls/ }).click();
       await page.waitForTimeout(300);
       const v = await axe(page);

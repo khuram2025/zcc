@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,6 +81,22 @@ func (f *fakeSF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"attributes":{"type":"Contact","url":"/x"},"Id":"003000000000001AAA","Name":"Sara Ali","Email":"sara@acme.example",
 			 "Phone":"0501234567","OwnerId":"005000000000001AAA","AccountId":"001000000000001AAA","Account":{"attributes":{"type":"Account"},"Name":"Acme Corp"}},
 			{"attributes":{"type":"Lead","url":"/x"},"Id":"00Q000000000001AAA","Name":"Omar K","Company":"Globex","MobilePhone":"+966501234567"}]}`)
+	case r.URL.Path == "/services/data/v62.0/sobjects/Contact/listviews":
+		_, _ = io.WriteString(w, `{"listviews":[{"id":"00B000000000001AAA","label":"Overdue renewals","soqlCompatible":true},
+			{"id":"00B000000000002AAA","label":"Recently viewed","soqlCompatible":false}]}`)
+	case r.URL.Path == "/services/data/v62.0/sobjects/Lead/listviews":
+		_, _ = io.WriteString(w, `{"listviews":[{"id":"00B000000000003AAA","label":"Open leads","soqlCompatible":true}]}`)
+	case r.URL.Path == "/services/data/v62.0/sobjects/Contact/listviews/00B000000000001AAA/describe":
+		_, _ = io.WriteString(w, `{"query":"SELECT Name, Email, Id FROM Contact WHERE Renewal_Overdue__c = true ORDER BY Name ASC NULLS FIRST, Id ASC NULLS FIRST LIMIT 500"}`)
+	case r.URL.Path == "/services/data/v62.0/query/" && strings.Contains(r.URL.Query().Get("q"), "FROM Contact WHERE Renewal_Overdue__c"):
+		f.lastSOQL = r.URL.Query().Get("q")
+		_, _ = io.WriteString(w, `{"totalSize":4,"done":false,"nextRecordsUrl":"/services/data/v62.0/query/01gD0000002HU6KIAW-2000","records":[
+			{"attributes":{"type":"Contact"},"Id":"003000000000011AAA","Name":"Sara Ali","Phone":"+966 50 123 4567","Account":{"Name":"Acme Corp"}},
+			{"attributes":{"type":"Contact"},"Id":"003000000000012AAA","Name":"No Number","Phone":null,"MobilePhone":null}]}`)
+	case r.URL.Path == "/services/data/v62.0/query/01gD0000002HU6KIAW-2000":
+		_, _ = io.WriteString(w, `{"totalSize":4,"done":true,"records":[
+			{"attributes":{"type":"Contact"},"Id":"003000000000013AAA","Name":"Omar K","MobilePhone":"0501112222"},
+			{"attributes":{"type":"Contact"},"Id":"003000000000014AAA","Name":"Mei Chen","Phone":"+1 212 555 0100"}]}`)
 	case r.URL.Path == "/services/data/v62.0/query/" && strings.Contains(r.URL.Query().Get("q"), "FROM Account WHERE Id"):
 		f.lastSOQL = r.URL.Query().Get("q")
 		_, _ = io.WriteString(w, `{"totalSize":1,"done":true,"records":[{"attributes":{"type":"Account"},"Id":"001000000000001AAA",
@@ -302,5 +319,41 @@ func TestLookupProfile(t *testing.T) {
 	got, err = c.LookupContacts(ctx, p)
 	if err != nil || len(got) != 3 || got[0].Profile != nil || f.lastSOQL != "" {
 		t.Errorf("bad field: %+v %v %q", got, err, f.lastSOQL)
+	}
+}
+
+func TestListViewAudiences(t *testing.T) {
+	f, ts := newFake(t)
+	c := build(t, ts, nil, map[string]string{"client_secret": "csecret"})
+	ctx := context.Background()
+	if !Manifest.Has(connector.CapAudiences) {
+		t.Fatal("manifest lacks audiences")
+	}
+	list, err := c.Audiences(ctx)
+	if err != nil || len(list) != 2 || list[0].ID != "Contact:00B000000000001AAA" || list[0].Name != "Overdue renewals (Contacts)" ||
+		list[1].ID != "Lead:00B000000000003AAA" {
+		t.Fatalf("audiences %+v %v", list, err)
+	}
+	// The list view's filter and order are kept, its LIMIT dropped, and both pages read.
+	ms, total, noPhone, err := c.AudienceMembers(ctx, list[0].ID, 100)
+	if err != nil || total != 4 || noPhone != 1 || len(ms) != 3 {
+		t.Fatalf("members %+v total %d no phone %d %v", ms, total, noPhone, err)
+	}
+	if !strings.HasPrefix(f.lastSOQL, "SELECT Id, Name, Phone, MobilePhone, Account.Name FROM Contact WHERE Renewal_Overdue__c = true ORDER BY") ||
+		strings.Contains(f.lastSOQL, "LIMIT") {
+		t.Fatalf("soql %q", f.lastSOQL)
+	}
+	if ms[0].Phone != "+966 50 123 4567" || ms[0].Fields["Account"] != "Acme Corp" || ms[0].ExternalRef != "003000000000011AAA" ||
+		ms[1].Phone != "0501112222" || ms[2].Name != "Mei Chen" {
+		t.Fatalf("members %+v", ms)
+	}
+	// A limit stops reading early.
+	if ms, _, _, _ = c.AudienceMembers(ctx, list[0].ID, 1); len(ms) != 1 {
+		t.Fatalf("limit: %d", len(ms))
+	}
+	for _, bad := range []string{"Account:00B000000000001AAA", "Contact:00B000000000009AAA", "Contact:x' OR Id != '"} {
+		if _, _, _, err := c.AudienceMembers(ctx, bad, 10); !errors.Is(err, connector.ErrRecordNotFound) {
+			t.Fatalf("%s: %v", bad, err)
+		}
 	}
 }

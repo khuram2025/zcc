@@ -107,3 +107,50 @@ func TestLookupProfile(t *testing.T) {
 		t.Errorf("screen_pop off: %v", got)
 	}
 }
+
+func TestAudiences(t *testing.T) {
+	ctx := context.Background()
+	c, err := New(connector.Config{ConnectionID: "t-aud", Values: map[string]any{"seed": true, "audience_size": 120}}, connector.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := c.(connector.AudienceSource)
+	if !Manifest.Has(connector.CapAudiences) {
+		t.Fatal("manifest lacks audiences")
+	}
+	list, err := src.Audiences(ctx)
+	if err != nil || len(list) != 4 || list[0].ID != "overdue_invoices" || *list[0].Size != 120 {
+		t.Fatalf("audiences %+v %v", list, err)
+	}
+	ms, total, noPhone, err := src.AudienceMembers(ctx, "overdue_invoices", 50)
+	if err != nil || total != 120 || noPhone != 0 || len(ms) != 50 {
+		t.Fatalf("members %d of %d (%d without phone) %v", len(ms), total, noPhone, err)
+	}
+	all, _, _, _ := src.AudienceMembers(ctx, "overdue_invoices", connector.MaxAudience)
+	seen := map[string]bool{}
+	for _, m := range all {
+		if seen[m.Phone] || m.Name == "" || m.Fields["Days overdue"] == "" {
+			t.Fatalf("member %+v", m)
+		}
+		seen[m.Phone] = true
+	}
+	// The same list twice gives the same people.
+	again, _, _, _ := src.AudienceMembers(ctx, "overdue_invoices", 50)
+	if again[7].Phone != ms[7].Phone || again[7].Name != ms[7].Name {
+		t.Fatal("not deterministic")
+	}
+	for _, a := range list[1:] {
+		rs, n, _, err := src.AudienceMembers(ctx, a.ID, 1000)
+		if err != nil || n != *a.Size || len(rs) != n {
+			t.Fatalf("%s: %d of %d %v", a.ID, len(rs), n, err)
+		}
+	}
+	if _, _, _, err := src.AudienceMembers(ctx, "nope", 10); !errors.Is(err, connector.ErrRecordNotFound) {
+		t.Fatalf("unknown list: %v", err)
+	}
+	// The size is clamped to the sandbox's limit.
+	big, _ := New(connector.Config{ConnectionID: "t-aud2", Values: map[string]any{"audience_size": 999999}}, connector.Deps{})
+	if l, _ := big.(connector.AudienceSource).Audiences(ctx); *l[0].Size > maxSynthetic {
+		t.Fatalf("size %d", *l[0].Size)
+	}
+}

@@ -374,6 +374,41 @@ limit) and per campaign:
 - lines;
 - source label.
 
+### 13. Audiences from business systems (build plan P4-10)
+
+A campaign's customers can come from a list in a connected system as well as
+from a CSV file or a Call intelligence topic.
+
+- **Lists.** A connector with the `audiences` capability implements
+  `connector.AudienceSource`. integrations serves `GET integrations/audiences`
+  (every enabled connection with its lists, or its status when it does not
+  answer) and `GET integrations/audiences/{connection}/{list}/members?limit=`
+  (at most 50,000, members without a phone counted in `no_phone`). Both are for
+  supervisors and company admins and count as person reads in the activity
+  figures. The circuit breaker of the connection applies.
+- **Connectors.** The sandbox offers four synthetic lists: invoices overdue
+  30 days (size set by `audience_size`, fictional 555-01xx numbers), late
+  orders, open cases and upcoming bookings. Salesforce offers the Contact and
+  Lead list views that are SOQL-compatible: the view's describe gives its
+  filter and order, the select list is replaced by Id, Name, Phone,
+  MobilePhone and Account.Name or Company, and every page is read. Salesforce
+  is tested against a fake only. HubSpot lists, Dynamics views and Oracle
+  queries are not built yet.
+- **Do-not-call.** When a list is imported (`POST campaigns/{id}/lists`, any
+  source), numbers on the internal list or one of the campaign's `dnc_lists`
+  (not expired) are left out and returned as `do_not_call`; they also count in
+  the list's `rejected`. The dial-time check stays for numbers added to a list
+  later. `POST dnc/count` gives the same count for the launch preview.
+- **Launch.** The wizard offers "Or a list from a connected system", shows
+  the customers to call after do-not-call numbers, the numbers without a phone
+  and the first five customers with their details, and imports the list with
+  source `integration`. The launch message says how many numbers were left
+  out.
+- **WhatsApp.** The dialer only calls. The rule that WhatsApp audiences
+  include only customers with recorded consent applies when WhatsApp
+  campaigns are built: a list member's consent must then come from the
+  channels consent record, not from the business system.
+
 ## Consequences
 
 - The legal limits are data, so a new country is a reviewed pack, not code.

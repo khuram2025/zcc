@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/dnc", s.authed(read, s.listDNC))
 	mux.HandleFunc("POST "+t+"/dnc", s.authed(agent, s.addDNC))
 	mux.HandleFunc("GET "+t+"/dnc/check", s.authed(agent, s.checkDNC))
+	mux.HandleFunc("POST "+t+"/dnc/count", s.authed(read, s.countDNC))
 	mux.HandleFunc("DELETE "+t+"/dnc/{list}/{phone}", s.authed(admin, s.deleteDNC))
 
 	mux.HandleFunc("GET "+t+"/packs", s.authed(read, s.listPacks))
@@ -773,7 +774,13 @@ func (s *Server) importList(w http.ResponseWriter, r *http.Request) {
 		recs = append(recs, store.NewRecord{Phone: num, Timezone: x.Timezone, Consent: x.Consent, Fields: x.Fields,
 			ExternalRef: x.ExternalRef, Priority: x.Priority})
 	}
-	l, dupes, err := s.Store.ImportRecords(ctx, tid, id, name, source, recs, len(rejects), s.now())
+	// Do-not-call numbers never enter the list (P4-10); the dial-time check stays for numbers added later.
+	recs, dnc, err := s.dropDNC(ctx, tid, c, recs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	l, dupes, err := s.Store.ImportRecords(ctx, tid, id, name, source, recs, len(rejects)+dnc, s.now())
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -781,7 +788,78 @@ func (s *Server) importList(w http.ResponseWriter, r *http.Request) {
 	if len(rejects) > 100 {
 		rejects = rejects[:100]
 	}
-	writeJSON(w, 201, map[string]any{"list": l, "added": l.Added, "duplicates": dupes, "rejected": orEmpty(rejects)})
+	writeJSON(w, 201, map[string]any{"list": l, "added": l.Added, "duplicates": dupes, "do_not_call": dnc, "rejected": orEmpty(rejects)})
+}
+
+// dropDNC removes numbers on the internal list or the campaign's own do-not-call lists and returns how many.
+func (s *Server) dropDNC(ctx context.Context, tid string, c *campaign.Campaign, recs []store.NewRecord) ([]store.NewRecord, int, error) {
+	phones := make([]string, len(recs))
+	for i, r := range recs {
+		phones[i] = r.Phone
+	}
+	hit, err := s.Store.DNCMatches(ctx, tid, phones, append([]string{campaign.InternalDNC}, c.DNCLists...), s.now())
+	if err != nil || len(hit) == 0 {
+		return recs, 0, err
+	}
+	kept := recs[:0]
+	n := 0
+	for _, r := range recs {
+		if hit[r.Phone] {
+			n++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, n, nil
+}
+
+const maxDNCCount = 50000
+
+// countDNC answers how many of a set of numbers are on do-not-call lists, for the launch preview.
+func (s *Server) countDNC(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Phones         []string `json:"phones"`
+		Lists          []string `json:"lists"`
+		DefaultCountry string   `json:"default_country"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		problem(w, 422, "invalid", "Invalid JSON", err.Error())
+		return
+	}
+	if len(body.Phones) > maxDNCCount {
+		problem(w, 413, "too_large", fmt.Sprintf("At most %d numbers", maxDNCCount), "")
+		return
+	}
+	lists := []string{campaign.InternalDNC}
+	for _, l := range body.Lists {
+		if !validList(l) {
+			problem(w, 422, "invalid", "Invalid list name", "")
+			return
+		}
+		lists = append(lists, l)
+	}
+	seen := map[string]bool{}
+	var nums []string
+	invalid := 0
+	for _, p := range body.Phones {
+		num, err := phone.Normalize(p, body.DefaultCountry)
+		if err != nil {
+			invalid++
+			continue
+		}
+		if !seen[num] {
+			seen[num] = true
+			nums = append(nums, num)
+		}
+	}
+	hit, err := s.Store.DNCMatches(r.Context(), r.PathValue("tenant_id"), nums, lists, s.now())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"checked": len(nums), "invalid": invalid, "do_not_call": len(hit), "lists": lists})
 }
 
 // parseCSV reads a header row: phone (required), timezone, priority,

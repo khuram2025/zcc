@@ -145,7 +145,9 @@ paths:
         are read, and every other column goes into `fields` (shown to the
         agent). Numbers are normalised to E.164 with the campaign's
         `default_country`. A number already in the campaign is a duplicate,
-        not an error.
+        not an error. Numbers on the internal do-not-call list or on one of
+        the campaign's `dnc_lists` (not expired) are left out and counted in
+        `do_not_call` (and in the list's `rejected`).
       parameters: [{name: name, in: query, description: list name (CSV only), schema: {type: string}}]
       requestBody:
         required: true
@@ -266,6 +268,25 @@ paths:
       parameters: [{name: phone, in: query, required: true, schema: {type: string}}]
       responses:
         "200": {description: result, content: {application/json: {schema: {type: object, properties: {phone: {type: string}, dnc: {type: boolean}, lists: {type: array, items: {type: string}}}}}}}
+        "422": {$ref: "#/components/responses/Problem"}
+  /api/v1/tenants/{tenant_id}/dnc/count:
+    parameters: [{$ref: "#/components/parameters/tenant"}]
+    post:
+      summary: How many numbers are on do-not-call lists (supervisor, tenant_admin), for the launch preview
+      description: The internal list is always checked; `lists` adds more. Numbers are normalised with `default_country` and counted once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phones: {type: array, maxItems: 50000, items: {type: string}}
+                lists: {type: array, items: {type: string}}
+                default_country: {type: string}
+      responses:
+        "200": {description: counts, content: {application/json: {schema: {type: object, properties: {checked: {type: integer}, invalid: {type: integer}, do_not_call: {type: integer}, lists: {type: array, items: {type: string}}}}}}}
+        "413": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
   /api/v1/tenants/{tenant_id}/dnc/{list}/{phone}:
     parameters:
@@ -520,6 +541,7 @@ components:
         list: {$ref: "#/components/schemas/List"}
         added: {type: integer}
         duplicates: {type: integer}
+        do_not_call: {type: integer, description: numbers left out because they are on a do-not-call list}
         rejected: {type: array, items: {type: object, properties: {row: {type: integer}, reason: {type: string}}}}
     Record:
       type: object

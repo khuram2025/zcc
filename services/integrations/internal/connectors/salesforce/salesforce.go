@@ -33,12 +33,13 @@ const id = "salesforce"
 
 // Manifest describes the connector.
 var Manifest = connector.Manifest{
-	ID:          id,
-	Name:        "Salesforce",
-	Category:    "crm",
-	Description: "Screen-pop of Contacts, Leads and Accounts by caller number, and every call logged as a completed Task on the matched record.",
+	ID:       id,
+	Name:     "Salesforce",
+	Category: "crm",
+	Description: "Screen-pop of Contacts, Leads and Accounts by caller number, every call logged as a completed Task on the matched record, " +
+		"and Contact and Lead list views as campaign audiences.",
 	Capabilities: []connector.Capability{
-		connector.CapContactLookup, connector.CapCallLogging, connector.CapClickToDial,
+		connector.CapContactLookup, connector.CapCallLogging, connector.CapClickToDial, connector.CapAudiences,
 	},
 	Fields: []connector.Field{
 		{Name: "instance_url", Label: "My Domain URL", Type: connector.FieldURL, Required: true, HTTPSOnly: true,

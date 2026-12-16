@@ -26,11 +26,13 @@ var Manifest = connector.Manifest{
 	Category: "test",
 	Description: "Made-up orders, bookings and support cases for trying AI actions: look up an order, book an appointment, " +
 		"update a case, undo it, log campaign call results. Nothing leaves ZenConnect.",
-	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite, connector.CapContactLookup},
+	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite, connector.CapContactLookup, connector.CapAudiences},
 	Fields: []connector.Field{
 		{Name: "seed", Label: "Start with sample records", Type: connector.FieldBool, Default: true},
 		{Name: "screen_pop", Label: "Show its customers on the customer card", Type: connector.FieldBool, Default: true,
 			Help: "When a customer with sample orders, bookings or cases calls, the card shows their segment, value, open cases and recent orders."},
+		{Name: "audience_size", Label: "Customers in the overdue invoices list", Type: connector.FieldInt, Default: 250,
+			Help: "Size of the made-up \"Invoices overdue 30 days\" list offered to campaigns (0 to 3,000). Its numbers are fictional (555-01xx)."},
 		{Name: "simulate_outage", Label: "Simulate an outage", Type: connector.FieldBool, Default: false,
 			Help: "Answer every call as if the system could not be reached (for trying retries, the circuit breaker and the write queue). Records are kept."},
 	},
@@ -121,9 +123,10 @@ func view(object, id string, r *rec) connector.Record {
 }
 
 type conn struct {
-	d         *db
-	down      bool
-	screenPop bool
+	d            *db
+	down         bool
+	screenPop    bool
+	audienceSize int
 }
 
 func (c *conn) outage() error {
@@ -142,7 +145,11 @@ func New(cfg connector.Config, _ connector.Deps) (connector.Connector, error) {
 	if v, ok := cfg.Values["screen_pop"].(bool); ok {
 		pop = v
 	}
-	return &conn{d: forConnection(cfg.ConnectionID, seed), down: cfg.Bool("simulate_outage"), screenPop: pop}, nil
+	size := 250
+	if _, ok := cfg.Values["audience_size"]; ok {
+		size = min(max(cfg.Int("audience_size"), 0), maxSynthetic)
+	}
+	return &conn{d: forConnection(cfg.ConnectionID, seed), down: cfg.Bool("simulate_outage"), screenPop: pop, audienceSize: size}, nil
 }
 
 func (c *conn) Check(context.Context) (string, error) {

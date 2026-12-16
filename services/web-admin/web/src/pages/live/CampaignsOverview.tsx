@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, BadgeCheck, Bot, Megaphone, PhoneCall, PhoneOutgoing, Rocket, ShieldCheck, Upload, Users, WandSparkles } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Bot, Database, Megaphone, PhoneCall, PhoneOutgoing, Rocket, ShieldCheck, Upload, Users, WandSparkles } from "lucide-react";
 import { ApiError, errorText } from "@/lib/api";
 import { csvToRecords, parseCsv } from "@/lib/csv";
 import { cn } from "@/lib/cn";
 import { useRegistryAgents } from "@/lib/aiAgentRegistry";
+import { useServiceAvailable } from "@/lib/svc";
 import { svc } from "./CampaignPilot";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -228,8 +229,20 @@ const Kv = ({ k, v }: { k: string; v: ReactNode }) => <div className="flex items
 // ---------------------------------------------------------------- launch in three steps
 
 type Step = 1 | 2 | 3;
+// Customer lists that connected business systems offer (integrations GET audiences, build plan P4-10).
+interface AudienceSystem {
+  connection_id: string; connector: string; name: string; status: string; error?: string;
+  audiences: Array<{ id: string; name: string; description?: string; size?: number | null }>;
+}
+interface AudienceMembers {
+  system: string; name: string; total: number; no_phone: number; truncated: boolean;
+  items: Array<{ phone: string; name?: string; external_ref?: string; fields?: Record<string, string> }>;
+}
+/** What the launch preview knows about the chosen customers. */
+interface Origin { kind: "csv" | "topic" | "system"; system?: string; noPhone?: number; truncated?: boolean }
+
 interface Draft {
-  name: string; source: string; records: ReturnType<typeof csvToRecords>["records"]; file: string;
+  name: string; source: string; records: ReturnType<typeof csvToRecords>["records"]; file: string; origin?: Origin;
   who: "ai" | "people"; agent: string; queue: string; mode: string; language: string; brief: string;
   when: "now" | "at"; at: string; bestTime: boolean; attempts: string; crm: boolean; country: string; callerId: string;
 }
@@ -241,6 +254,7 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
   const [step, setStep] = useState<Step | null>(prefill ? 1 : null);
   const [warnings, setWarnings] = useState<Array<{ code: string; message: string }> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
+  const leftOut = useRef(0); // do-not-call numbers the import left out
   const [d, setD] = useState<Draft>({
     name: slug(prefill?.name ?? ""), source: (prefill?.source ?? "").slice(0, 60), records: [], file: "", who: "ai", agent: "", queue: "", mode: "progressive", language: "", brief: (prefill?.brief ?? "").slice(0, 1000),
     when: "now", at: "", bestTime: true, attempts: "3", crm: true, country: "SA", callerId: "",
@@ -262,9 +276,45 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
       phone: m.phone, external_ref: m.customer_id,
       fields: { ...(m.name ? { Name: m.name } : {}), Topic: a.label, "Calls about it": String(m.conversations) },
     }));
-    setD((s) => s.file ? s : { ...s, records, file: `Call intelligence: ${a.label}`, source: s.source || `Call intelligence: ${a.label}`.slice(0, 60) });
+    setD((s) => s.file ? s : { ...s, records, file: `Call intelligence: ${a.label}`, source: s.source || `Call intelligence: ${a.label}`.slice(0, 60), origin: { kind: "topic" } });
   }, [topicAudience.data]);
   const fromTopic = !!ref && d.file.startsWith("Call intelligence: ") && d.records.length === (topicAudience.data?.items.length ?? -1);
+  // From a connected business system (P4-10): e.g. invoices overdue 30 days, a Salesforce list view.
+  const integrations = useServiceAvailable("integrations");
+  const systems = useQuery({
+    queryKey: ["integrations", tid, "audiences"],
+    queryFn: () => svc<{ items: AudienceSystem[] }>("integrations", `tenants/${tid}/integrations/audiences`),
+    enabled: integrations && step === 1, staleTime: 60_000, retry: false,
+  });
+  const listOpts = (systems.data?.items ?? []).flatMap((sys) => sys.audiences.map((a) => ({
+    value: `${sys.connection_id}|${a.id}`, label: `${sys.name} · ${a.name}${a.size != null ? ` (${a.size.toLocaleString()})` : ""}`,
+  })));
+  const downSystems = (systems.data?.items ?? []).filter((sys) => sys.status !== "ok");
+  const [pick, setPick] = useState("");
+  const loadList = useMutation({
+    mutationFn: (v: string) => {
+      const i = v.indexOf("|");
+      return svc<AudienceMembers>("integrations", `tenants/${tid}/integrations/audiences/${encodeURIComponent(v.slice(0, i))}/${encodeURIComponent(v.slice(i + 1))}/members?limit=50000`);
+    },
+    onSuccess: (m) => {
+      const records = m.items.map((x) => ({
+        phone: x.phone, ...(x.external_ref ? { external_ref: x.external_ref.slice(0, 200) } : {}),
+        fields: { ...(x.name ? { Name: x.name } : {}), ...(x.fields ?? {}) },
+      }));
+      setD((s) => ({ ...s, records, file: `${m.system}: ${m.name}`.slice(0, 120), name: s.name || slug(m.name), source: m.system.slice(0, 60),
+        origin: { kind: "system", system: m.system, noPhone: m.no_phone, truncated: m.truncated } }));
+    },
+    onError: (e) => { setPick(""); toast.error(`The list could not be read: ${errorText(e)}`); },
+  });
+  // Launch preview: how many of the chosen numbers are on do-not-call lists (dialer POST dnc/count). The import
+  // leaves the same numbers out.
+  const phones = useMemo(() => d.records.map((r) => r.phone), [d.records]);
+  const dnc = useQuery({
+    queryKey: ["dialer", tid, "dnc-count", d.country, phones],
+    queryFn: () => svc<{ checked: number; invalid: number; do_not_call: number }>("dialer", `tenants/${tid}/dnc/count`, { method: "POST", body: { phones, default_country: d.country || undefined } }),
+    enabled: phones.length > 0, staleTime: 30_000, retry: false,
+  });
+  const callable = dnc.data ? Math.max(d.records.length - dnc.data.do_not_call - dnc.data.invalid, 0) : null;
   const published = (agents.data?.items ?? []).filter((a) => a.status === "published");
   const queueOpts = (queues.data?.items ?? []).filter((q) => q.number && (!q.channels || q.channels.includes("voice")))
     .map((q) => ({ value: q.id, label: `${q.display_name || q.name} (${q.number})` }));
@@ -278,7 +328,8 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
     const { records, error } = csvToRecords(parseCsv(await f.text()));
     if (error) { toast.error(error); return; }
     if (records.length > 50_000) { toast.error("Split the file: at most 50,000 rows per campaign launch."); return; }
-    setD((s) => ({ ...s, records, file: f.name, name: s.name || slug(f.name.replace(/\.csv$/i, "")), source: s.source || "CSV file" }));
+    setPick("");
+    setD((s) => ({ ...s, records, file: f.name, name: s.name || slug(f.name.replace(/\.csv$/i, "")), source: s.source || "CSV file", origin: { kind: "csv" } }));
   };
 
   const missing = !d.name ? "Name the campaign (step 1)." : !d.records.length ? "Choose the customers (step 1)." : d.who === "ai" && !d.agent ? "Choose the AI agent (step 2)."
@@ -301,15 +352,19 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
         const c = await svc<{ id: string }>("dialer", `tenants/${tid}/campaigns`, { method: "POST", body });
         id = c.id;
         setCreated(id);
-        await svc("dialer", `tenants/${tid}/campaigns/${id}/lists`, { method: "POST", body: { name: d.file.replace(/\.csv$/i, "") || d.name, records: d.records } });
+        const imp = await svc<{ do_not_call?: number }>("dialer", `tenants/${tid}/campaigns/${id}/lists`, { method: "POST",
+          body: { name: d.file.replace(/\.csv$/i, "") || d.name, records: d.records, ...(d.origin?.kind === "system" ? { source: "integration" } : {}) } });
+        leftOut.current = imp?.do_not_call ?? 0;
       }
       await svc("dialer", `tenants/${tid}/campaigns/${id}/start`, { method: "POST", body: ack ? { acknowledge_warnings: true } : {} });
       return id;
     },
     onSuccess: (id) => {
-      toast.success(d.when === "at" ? `${title(d.name)} is scheduled` : `${title(d.name)} is calling`);
-      setWarnings(null); setCreated(null); setStep(null);
-      setD((s) => ({ ...s, name: "", records: [], file: "", brief: "", at: "", when: "now" }));
+      const n = leftOut.current;
+      const out = n ? ` · ${n.toLocaleString()} do-not-call ${n === 1 ? "number" : "numbers"} left out` : "";
+      toast.success(d.when === "at" ? `${title(d.name)} is scheduled${out}` : `${title(d.name)} is calling${out}`);
+      setWarnings(null); setCreated(null); setStep(null); setPick(""); leftOut.current = 0;
+      setD((s) => ({ ...s, name: "", records: [], file: "", origin: undefined, brief: "", at: "", when: "now" }));
       void qc.invalidateQueries({ queryKey: ["dialer", tid] });
       onLaunched(id);
     },
@@ -339,7 +394,7 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
       </div>
       <div className="grid gap-2.5 md:grid-cols-3">
         {box(1, "Audience", d.records.length ? `${d.records.length.toLocaleString()} customers` : "Choose customers",
-          d.records.length ? `${d.source || d.file} · do-not-call numbers are skipped` : "A CSV with a phone column")}
+          d.records.length ? `${d.source || d.file} · ${dnc.data ? `${dnc.data.do_not_call.toLocaleString()} on do-not-call lists, left out` : "do-not-call numbers are left out"}` : "A CSV or a list from a connected system")}
         {box(2, "Who calls", d.who === "ai" ? (agent ? `${agent.name} · AI agent` : "An AI agent") : queue ? `${queue.display_name || queue.name} · people` : "People in a queue",
           d.who === "ai" ? `${agent?.languages?.join(" and ") ?? "Its languages"} · hands over to people on request` : `${title(d.mode)} dialling`)}
         {box(3, "Schedule", startText === "Now" ? "Start now" : startText,
@@ -355,8 +410,20 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
               <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
                 <input ref={file} type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} aria-label="Customers CSV file" />
                 <Button variant="secondary" onClick={() => file.current?.click()}><Upload className="h-4 w-4" />{d.file ? "Choose another CSV" : "Choose CSV"}</Button>
-                <span className="text-[12.5px] text-muted-fg">{d.file ? `${d.file}: ${d.records.length.toLocaleString()} customers` : "Needs a phone column; consent_ai_voice, timezone and external_ref are read; other columns are shown to the agent."}</span>
+                <span className="text-[12.5px] text-muted-fg">{d.origin?.kind === "csv" ? `${d.file}: ${d.records.length.toLocaleString()} customers` : "Needs a phone column; consent_ai_voice, timezone and external_ref are read; other columns are shown to the agent."}</span>
               </div>
+              {integrations && (
+                <div className="sm:col-span-2">
+                  <Field label="Or a list from a connected system" htmlFor="wz-list"
+                    hint={systems.isLoading ? "Loading the lists…" : systems.isError ? `The lists could not be loaded: ${errorText(systems.error)}`
+                      : !listOpts.length ? "No connected system offers customer lists. Connect one in Integrations."
+                      : downSystems.length ? `Not answering: ${downSystems.map((x) => x.name).join(", ")}.` : "Customers with a phone number; their details are shown to whoever calls."}>
+                    <Select id="wz-list" value={pick} disabled={!listOpts.length || loadList.isPending} options={listOpts}
+                      placeholder={loadList.isPending ? "Reading the list…" : "Choose a list"} onValueChange={(v) => { setPick(v); loadList.mutate(v); }} />
+                  </Field>
+                </div>
+              )}
+              {d.records.length > 0 && <AudiencePreview d={d} dnc={dnc.data} dncError={dnc.isError} callable={callable} />}
               {ref && (
                 <p className="text-[12.5px] sm:col-span-2" role="status" data-testid="topic-audience">
                   {topicAudience.isLoading ? "Loading the customers from Call intelligence…"
@@ -366,7 +433,7 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
                         {ref.expected != null && ref.expected !== topicAudience.data.customers ? ` (the answer counted ${ref.expected.toLocaleString()}; new conversations came in since)` : ""}
                         {topicAudience.data.truncated ? `. Only the newest ${topicAudience.data.items.length.toLocaleString()} are added.` : "."}
                       </>
-                    : topicAudience.data && !fromTopic ? "Your CSV replaced the customers from Call intelligence." : null}
+                    : topicAudience.data && !fromTopic ? "The customers you chose replaced the customers from Call intelligence." : null}
                 </p>
               )}
             </div>
@@ -424,6 +491,35 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
 
 export interface CallingPack { country: string; name: string; status: string; calling_hours?: Record<string, Array<{ start: string; end: string }>>; max_abandon_rate_pct?: number }
 /** Calling hours of the countries the campaigns call (the compliance packs). */
+/** The launch preview (P4-10): how many customers, how many are on do-not-call lists, and the first five. */
+function AudiencePreview({ d, dnc, dncError, callable }: { d: Draft; dnc?: { checked: number; invalid: number; do_not_call: number }; dncError: boolean; callable: number | null }) {
+  const sample = d.records.slice(0, 5);
+  const cols = [...new Set(sample.flatMap((r) => Object.keys(r.fields ?? {})).filter((k) => k !== "Name"))].slice(0, 2);
+  const notes = [
+    dnc ? `${dnc.do_not_call.toLocaleString()} on do-not-call lists (left out)` : dncError ? "Do-not-call numbers are left out when the list is added" : "Checking do-not-call lists…",
+    dnc && dnc.invalid ? `${dnc.invalid.toLocaleString()} not phone numbers (skipped)` : "",
+    d.origin?.noPhone ? `${d.origin.noPhone.toLocaleString()} without a phone number in ${d.origin.system ?? "the system"} (skipped)` : "",
+    d.origin?.truncated ? "Only the first 50,000 are added" : "",
+  ].filter(Boolean);
+  return (
+    <div className="space-y-2 sm:col-span-2" data-testid="audience-preview">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]" role="status">
+        <span className="inline-flex items-center gap-1.5 font-semibold">{d.origin?.kind === "system" && <Database className="h-3.5 w-3.5 text-primary" aria-hidden />}
+          {callable != null ? `${callable.toLocaleString()} customers to call` : `${d.records.length.toLocaleString()} customers`}</span>
+        <span className="text-muted-fg">{`${d.file} · ${notes.join(" · ")}`}</span>
+      </div>
+      <Table aria-label="First customers in the list">
+        <thead><tr><Th>Name</Th><Th>Phone</Th>{cols.map((c) => <Th key={c}>{c}</Th>)}</tr></thead>
+        <tbody>
+          {sample.map((r, i) => (
+            <tr key={i}><Td>{r.fields?.Name ?? r.fields?.name ?? "—"}</Td><Td className="font-mono tabular-nums">{r.phone}</Td>{cols.map((c) => <Td key={c}>{r.fields?.[c] ?? ""}</Td>)}</tr>
+          ))}
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+
 export function useCallingHours(tid: string, countries: string[]) {
   const uniq = useMemo(() => [...new Set(countries.filter(Boolean))].sort(), [countries]);
   return useQuery({

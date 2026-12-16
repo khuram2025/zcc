@@ -776,6 +776,32 @@ func (s *Store) IsDNC(ctx context.Context, tid, phone string, lists []string, no
 	return hit, err
 }
 
+// DNCMatches returns which of phones (E.164) are on any of lists and not expired (build plan P4-10: do-not-call
+// numbers are removed when a list is added, and counted for the launch preview).
+func (s *Store) DNCMatches(ctx context.Context, tid string, phones, lists []string, now time.Time) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(phones) == 0 {
+		return out, nil
+	}
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT phone_e164 FROM dialer_dnc WHERE tenant_id=$1 AND phone_e164 = ANY($2)
+		  AND list = ANY($3) AND (expires_at IS NULL OR expires_at > $4)`, tid, phones, lists, now)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				return err
+			}
+			out[p] = true
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // AddDNC implements campaign.Store (upsert).
 func (s *Store) AddDNC(ctx context.Context, tid string, e campaign.DNCEntry) error {
 	_, err := s.AddDNCBatch(ctx, tid, []campaign.DNCEntry{e})

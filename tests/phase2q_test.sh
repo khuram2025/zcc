@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZenConnect Phase 2o: copilot actions that need a supervisor (build plan P2-11 with P3-04, ADR 0023 section 9,
+# ZenConnect Phase 2q: copilot actions that need a supervisor (build plan P2-11 with P3-04, ADR 0023 section 9,
 # migration 082). The company requires a supervisor's approval when an agent changes a case. The agent runs
 # update_case from the agent desktop: conv-intel files a request instead of refusing it; a supervisor approves
 # (it runs for the agent on the real AI gateway and the sandbox connector) or refuses; a request nobody answers
@@ -15,8 +15,8 @@
 #   audit     requested x3, approved, refused, expired audit rows with the right actors, no arguments; the request
 #             rows keep no arguments once decided
 #   isolation another company sees no request and cannot decide one (404)
-#   tests/phase2o_test.sh                all checks (in order)
-#   tests/phase2o_test.sh request approve refuse audit     without the two-minute expiry
+#   tests/phase2q_test.sh                all checks (in order)
+#   tests/phase2q_test.sh request approve refuse audit     without the two-minute expiry
 # Tenant acme. Cleanup: the case change (undone), the company permission rows for update_case, the sandbox
 # connection, the conversation (its requests go with it), a temporary agent link. Run as the stack's owner.
 set -uo pipefail
@@ -25,7 +25,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 COMPOSE_DIR="$ROOT/deploy/compose"
 DC=(docker compose -f "$COMPOSE_DIR/docker-compose.yml")
 CI=http://127.0.0.1:8102/api/v1
-WORK=$(mktemp -d /tmp/zen_p2o.XXXXXX)
+WORK=$(mktemp -d /tmp/zen_p2q.XXXXXX)
 set -a; . "$COMPOSE_DIR/.env"; set +a
 
 ALL=(request approve refuse expire audit isolation)
@@ -69,7 +69,7 @@ SUP=$(tok "$TA" supervisor "$SUP_ID")
 APPR="$CI/tenants/$TA/copilot/approvals"
 INT_READ=$(tok "$TA" agent service:voice-agent integrations)
 GW_ADMIN=$(tok "$TA" tenant_admin zc-test-admin ai-gateway)
-CALL="p2o-$(date +%s)-$RANDOM"
+CALL="p2q-$(date +%s)-$RANDOM"
 ACT="$CI/tenants/$TA/conversations/$CALL/actions"
 
 CONN=""; CASE_RUN=""
@@ -82,10 +82,10 @@ cleanup() {
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT
-CONN=$(call POST "$INT/connections" "$INT_ADMIN" "{\"connector\":\"sandbox\",\"name\":\"p2o sandbox $$\",\"config\":{}}" | jq -r '.id // empty')
+CONN=$(call POST "$INT/connections" "$INT_ADMIN" "{\"connector\":\"sandbox\",\"name\":\"p2q sandbox $$\",\"config\":{}}" | jq -r '.id // empty')
 [ -n "$CONN" ] || { echo "sandbox connection not created: $(code) $(cat "$WORK/body")"; exit 1; }
 R=$(call PUT "$GW/ai/permissions/update_case" "$GW_ADMIN" \
-  '{"rules":[{"actor":"role:agent","effect":"approve","approver_roles":["supervisor"],"note":"p2o: case changes by agents need a supervisor"}]}')
+  '{"rules":[{"actor":"role:agent","effect":"approve","approver_roles":["supervisor"],"note":"p2q: case changes by agents need a supervisor"}]}')
 [ "$(code)" = 200 ] || { echo "permission row not saved: $(code) $R"; exit 1; }
 info "tenant acme=$TA agent extension=$EXT${LINKED:+ (linked to a web user for the test)} sandbox $CONN call $CALL"
 AUDIT0=$(admin_sql "SELECT coalesce(max(id), 0) FROM audit_log")
@@ -103,7 +103,7 @@ run() { call POST "$ACT" "${2:-$AGENT}" "$1"; }
 
 
 CASE=CS-7001
-NOTE="p2o copilot note $$"
+NOTE="p2q copilot note $$"
 ask() {  # status -> the agent's run (needs_approval, filed)
   run "{\"tool\":\"update_case\",\"arguments\":{\"case_id\":\"$CASE\",\"status\":\"$1\",\"note\":\"$NOTE\"},\"customer_confirmed\":true}"
 }
@@ -217,12 +217,12 @@ check_isolation() {
   call POST "$CI/tenants/$TG/copilot/approvals/$a/decision" "$(tok "$TG" supervisor 00000000-0000-4000-8000-00000000003c)" '{"approved":true}' >/dev/null; d=$(code)
   local st; st=$(admin_sql "SELECT status FROM insight_copilot_approvals WHERE id = '$a'")
   info "globex lists $g ($(jq -c '[.items[]?.call_id]' "$WORK/g.json")), decides acme's request: $d; request still $st"
-  decide "$a" '{"approved":false,"note":"p2o cleanup"}' >/dev/null
+  decide "$a" '{"approved":false,"note":"p2q cleanup"}' >/dev/null
   if [ "$g" = 200 ] && ! grep -q "$CALL" "$WORK/g.json" && [ "$d" = 404 ] && [ "$st" = pending ]; then
     pass isolation "another company does not see the request and cannot decide it (404)"
   else fail isolation "list $g decide $d status $st"; fi
 }
 
 for c in "${CHECKS[@]}"; do "check_$c"; done
-echo; echo "Phase 2o summary:"; printf '  %s\n' "${SUMMARY[@]}"
+echo; echo "Phase 2q summary:"; printf '  %s\n' "${SUMMARY[@]}"
 exit $FAILED

@@ -12,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 
+/** True when the server has no such endpoint (feature not installed on this system). */
+export const isMissing = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 501);
+
 let onUnauthorized: (() => void) | null = null;
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 

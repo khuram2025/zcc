@@ -4,7 +4,7 @@ import {useMe} from "@/lib/session";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AudioLines, ArrowRight, Play, Sparkles } from "lucide-react";
-import { api, post, errorText } from "@/lib/api";
+import { api, post, errorText, isMissing } from "@/lib/api";
 import { useTenantId } from "@/lib/session";
 
 type Lang="en"|"ar";
@@ -38,6 +38,7 @@ function SampleLab(){
  const sound=useRef<HTMLAudioElement>(null);
  const q=useQuery({queryKey:["pilot-ai",tid],queryFn:()=>api<State>(path+"state"),retry:false,refetchInterval:q=>q.state.data?.busy?2500:30000});
  const d=q.data;
+ if(isMissing(q.error))return <div className={panel}><h2 className="font-semibold">Call intelligence</h2><p className="mt-2 text-sm text-muted-fg">Call intelligence samples are not available on this system yet.</p></div>;
  if(q.isError)return <div className={panel} role="alert">{errorText(q.error)} <button className={btn} onClick={()=>q.refetch()}>Retry</button></div>;
  if(!d)return <p className="p-5">Loading audio samples…</p>;
  const s=d.samples[lang],run=d.runs[lang],a=run?.insights;

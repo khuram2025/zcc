@@ -4,7 +4,7 @@ import {AiCallReview,type AiState} from "./AiCallReview";
 import { useQuery } from "@tanstack/react-query";
 import { AudioLines, Clock3, FileText, Play, Search } from "lucide-react";
 import { useState } from "react";
-import { api, errorText } from "@/lib/api";
+import { api, errorText, isMissing } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -33,6 +33,7 @@ export function RecordingReview({tid,id,now,seek}:{tid:string;id:string;now:numb
  const q=useQuery({queryKey:["recording-review",tid,id],queryFn:()=>api<Result>("/tenants/"+tid+"/recording-review/"+id),
    retry:false,gcTime:0,refetchInterval:q=>["waiting","running"].includes(q.state.data?.status??"")?12000:false});
  const d=q.data;
+ if(isMissing(q.error))return null;
  if(q.error)return <p className="p-3 text-sm text-danger" role="alert">{errorText(q.error)} <button className="underline" onClick={()=>q.refetch()}>Retry</button></p>;
  if(!d)return <p className="p-3 text-sm">Checking for a local transcript…</p>;
  if(d.status==="unavailable")return <p className="rounded-lg border border-border p-4 text-sm text-muted-fg">{messages.unavailable} <button className="underline" onClick={()=>q.refetch()}>Check again</button></p>;

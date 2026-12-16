@@ -4,7 +4,7 @@ import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Link} from "react-router-dom";
 import {Activity,ArrowUpRight,CalendarClock,Download,Headphones,PhoneIncoming,PhoneMissed,RefreshCw,Timer,Users} from "lucide-react";
-import {api,errorText} from "@/lib/api";
+import {api,errorText,isMissing} from "@/lib/api";
 import {tenantPath,useMe} from "@/lib/session";
 import {baseline,csvCell,guidance,summary,type Digest,type Signal} from "@/lib/operations";
 import {shortDuration} from "@/lib/format";
@@ -23,7 +23,8 @@ const scopeLabel:Record<string,string>={[pilotScope+"-ar"]:"Pilot · Arabic",[pi
 export function Operations({tid,speech=false}:{tid:string;speech?:boolean}){
  const me=useMe().data?.user;
  const q=useQuery({queryKey:["operations",tid,me?.id],queryFn:()=>api<Digest>("/tenants/"+tid+"/recording-review/digest"),
-  enabled:!!me,staleTime:30000,refetchInterval:300000,retry:1,gcTime:0});
+  enabled:!!me,staleTime:30000,refetchInterval:300000,retry:(n,e)=>!isMissing(e)&&n<1,gcTime:0});
+ if(isMissing(q.error))return <Card className="p-5 text-sm text-muted-fg">The daily operations digest is not available on this system yet.</Card>;
  if(q.isError)return <Card className="p-5" role="alert">{errorText(q.error)} <Button variant="secondary" onClick={()=>void q.refetch()}>Retry</Button></Card>;
  if(!q.data||!me)return <Skeleton className="h-56"/>;
  const d=q.data;

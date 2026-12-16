@@ -9,6 +9,15 @@ export interface SessionData {
   device_name?: string;
   /** Idle lifetime in seconds for this session; the store's default when absent. */
   ttl?: number;
+  /**
+   * Password checked, second step still to do (ADR 0035): "verify" a code, or "setup" one first. Such a
+   * session signs nobody in; only the /auth/login/mfa routes read it.
+   */
+  mfa_pending?: "verify" | "setup";
+  /** Wrong codes so far in this sign-in (the token is replaced after each one). */
+  mfa_fails?: number;
+  /** What the second step will create: a browser session (cookie) or a native client's token. */
+  mfa_client?: string;
 }
 
 export interface SessionStore {

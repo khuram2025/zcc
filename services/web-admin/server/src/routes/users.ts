@@ -56,7 +56,8 @@ async function checkExtension(c: Tx, id: string | null | undefined) {
 
 const COLS = `u.id, u.email, u.display_name, u.roles, u.disabled, u.last_login_at, u.created_at,
               u.sip_subscriber_id::text, s.username AS extension,
-              u.first_name, u.last_name, u.mobile, u.language, u.time_zone`;
+              u.first_name, u.last_name, u.mobile, u.language, u.time_zone,
+              EXISTS (SELECT 1 FROM auth_mfa m WHERE m.user_id = u.id AND m.confirmed_at IS NOT NULL) AS mfa_enabled`;
 
 export async function userRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>("/tenants/:tid/users", async (req) => {

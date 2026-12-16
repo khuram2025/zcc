@@ -12,6 +12,8 @@ import type { Bus } from "./events/bus.js";
 import type { Principal } from "./auth/principal.js";
 import { Problem, fromPg } from "./lib/problem.js";
 import { authRoutes, SESSION_COOKIE } from "./routes/auth.js";
+import { mfaRoutes } from "./routes/mfa.js";
+import { accessRoutes } from "./routes/access.js";
 import { platformRoutes } from "./routes/platform.js";
 import { tenantRoutes } from "./routes/tenant.js";
 import { auditRoutes } from "./routes/audit.js";
@@ -129,7 +131,8 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     const token = bearer ?? req.cookies[SESSION_COOKIE];
     if (!token) return;
     const s = await ctx.sessions.get(token);
-    if (!s) return;
+    // A sign-in still waiting for its second step (ADR 0035) is nobody yet.
+    if (!s || s.mfa_pending) return;
     const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [s.user_id]));
     const u = r.rows[0];
     if (!u || u.disabled) {
@@ -173,6 +176,8 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
 
   await app.register(async (api) => {
     await authRoutes(api, ctx);
+    await mfaRoutes(api, ctx);
+    await accessRoutes(api, ctx);
     await siteRoutes(api, ctx);
     await platformRoutes(api, ctx);
     await tenantRoutes(api, ctx);

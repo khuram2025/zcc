@@ -63,6 +63,7 @@ components:
         extension: { type: [string, "null"] }
         disabled: { type: boolean }
         last_login_at: { type: [string, "null"], format: date-time }
+        mfa_enabled: { type: boolean, description: Two-step sign-in is on (migration 111). }
         initial_password: { type: string, description: Only when the server generated the password. }
   responses:
     Problem: { description: Error, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
@@ -77,8 +78,46 @@ paths:
         always the web password. An extension signs in the enabled web user linked to it. Every failure is
         the same 401 invalid_credentials (no hint which part was wrong). `tenant` with `email` must match
         the account's own tenant.
+        People with two-step sign-in (P6-05, ADR 0035, migration 111), or who must set it up, get no
+        session yet: the answer is {ok: false, mfa: verify|setup, mfa_token, expires_in: 300} and
+        /auth/login/mfa (or /auth/login/mfa/setup) finishes the sign-in.
       requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/LoginRequest" } } } }
-      responses: { "200": { description: Session cookie set }, "401": { $ref: "#/components/responses/Problem" } }
+      responses: { "200": { description: "Session cookie set ({ok: true}), or the second step is needed ({ok: false, mfa, mfa_token})" }, "401": { $ref: "#/components/responses/Problem" } }
+  /auth/login/mfa:
+    post:
+      security: []
+      summary: "Second step of signing in (30/min per IP). Body {mfa_token, code (6 digits) | recovery_code}. Sets the session cookie -> {ok: true, recovery_codes_left? (after a recovery code)}. Each 30-second code works once. A wrong code is 401 invalid_code with a new {mfa_token, attempts_left}; after 5 wrong codes 401 mfa_locked (start again with the password); an unknown or used token 401 mfa_expired. Wrong codes are audited as auth.mfa_failed."
+      responses: { "200": { description: Signed in }, "401": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /auth/login/mfa/setup:
+    post:
+      security: []
+      summary: "Set up two-step sign-in while signing in, when the company requires it and the person has none (token from /auth/login with mfa setup). Body {mfa_token} -> {secret (base32), otpauth_uri}"
+      responses: { "200": { description: OK }, "401": { $ref: "#/components/responses/Problem" } }
+  /auth/login/mfa/setup/confirm:
+    post:
+      security: []
+      summary: "Body {mfa_token, code}. Turns it on, sets the session cookie -> {ok: true, recovery_codes: 10 one-time codes, shown once}. Wrong code as /auth/login/mfa."
+      responses: { "200": { description: Signed in }, "401": { $ref: "#/components/responses/Problem" } }
+  /auth/mfa:
+    get:
+      summary: "The signed-in person's two-step sign-in: {enrolled, required, setup_started, recovery_codes_left}"
+      responses: { "200": { description: OK } }
+  /auth/mfa/setup:
+    post:
+      summary: "Start setting it up (10/min). Body {password} -> {secret, otpauth_uri}. 409 auth_mfa_already_set_up when it is on."
+      responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /auth/mfa/confirm:
+    post:
+      summary: "Body {code} (the first code from the app). Turns it on, audited auth.mfa_enabled -> {recovery_codes}"
+      responses: { "200": { description: OK }, "422": { $ref: "#/components/responses/Problem" } }
+  /auth/mfa/recovery-codes:
+    post:
+      summary: "Body {code}. Ten new recovery codes; the old ones stop working -> {recovery_codes}"
+      responses: { "200": { description: OK }, "422": { $ref: "#/components/responses/Problem" } }
+  /auth/mfa/disable:
+    post:
+      summary: "Body {password, code | recovery_code}. Turns it off (audited auth.mfa_disabled). 409 mfa_required while the company or appliance requires it."
+      responses: { "204": { description: Off }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /auth/token:
     post:
       security: []
@@ -98,6 +137,8 @@ paths:
                   properties:
                     client: { type: string, enum: [chrome-extension, android, desktop] }
                     device_name: { type: string, maxLength: 120 }
+                    code: { type: string, description: "The 6-digit code, for people with two-step sign-in (401 mfa_required without it; 403 mfa_setup_required when it is required but not set up)" }
+                    recovery_code: { type: string }
       responses:
         "200":
           description: Signed in (Cache-Control no-store)
@@ -274,6 +315,29 @@ paths:
     get:
       summary: "Erasure requests and dry runs, newest first (tenant admins, last 100): {items:[{id, kind: erase|dry_run, subject_hash, status, counts, kept, reference, requested_by, created_at, completed_at}]}"
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/security:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Sign-in rules (tenant admins; P6-05): {mfa_required_for_admins, updated_at, platform_admins_required (MFA_REQUIRE_PLATFORM_ADMIN), secrets_encrypted (MFA_ENCRYPTION_KEY set), admins:[{id, email, display_name, disabled, mfa_enabled}]}"
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    put:
+      summary: "Body {mfa_required_for_admins: boolean}. Audited security.mfa_policy_changed. Administrators without it set it up at their next sign-in."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/users/{uid}/mfa/reset:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: "Remove a person's two-step sign-in (lost phone; tenant admins). Audited auth.mfa_reset. 404 when they have none."
+      responses: { "204": { description: Reset }, "403": { $ref: "#/components/responses/Problem" }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/access-report:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Who can do what (tenant admins; P6-05). {generated_at, capabilities:[{key, label, roles}], mfa_required_for_admins, people:[{id, email, display_name, roles, disabled, last_login_at, extension, mfa_enabled, recording_playback, recording_delete, member_of (queues answered), supervisor_of, can (capability keys)}], api_keys:[{name, scopes, created_by, last_used_at, revoked_at, expires_at}], notes}. Audited security.access_report. The capabilities table is checked against the routes in server/test/access.test.ts."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/access-report.csv:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "The same report as CSV, one row per person (then one per API key), a yes/no column per capability."
+      responses: { "200": { description: CSV }, "403": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/privacy/retention:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:

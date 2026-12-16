@@ -1,7 +1,9 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
 import { hashPassword, passwordProblem, verifyPassword } from "../auth/password.js";
 import { isPlatformAdmin, requireUser, type Principal } from "../auth/principal.js";
+import { Mfa } from "../auth/mfa.js";
+import type { SessionData } from "../auth/sessions.js";
 import { Problem, badRequest } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
 
@@ -26,12 +28,26 @@ const Login = z
 export type LoginInput = z.infer<typeof Login>;
 /** Native clients that may ask for a bearer token. */
 export const TOKEN_CLIENTS = ["chrome-extension", "android", "desktop"] as const;
+const Code = z.string().trim().regex(/^\d{3} ?\d{3}$/, "Enter the 6-digit code from your authenticator app");
+const RecoveryCode = z.string().trim().min(10).max(20);
 const TokenLogin = Login.and(
   z.object({
     client: z.enum(TOKEN_CLIENTS),
     device_name: z.string().trim().max(120).optional(),
+    // The second sign-in step for people who have one (ADR 0035): a code from the app or a recovery code.
+    code: Code.optional(),
+    recovery_code: RecoveryCode.optional(),
   }),
 );
+const PendingToken = z.string().regex(/^[A-Za-z0-9_-]{20,200}$/, "Sign in again");
+const MfaLogin = z
+  .object({ mfa_token: PendingToken, code: Code.optional(), recovery_code: RecoveryCode.optional() })
+  .refine((b) => !!b.code !== !!b.recovery_code, { path: ["code"], message: "Enter the 6-digit code or a recovery code" });
+const MfaSetup = z.object({ mfa_token: PendingToken });
+const MfaSetupConfirm = z.object({ mfa_token: PendingToken, code: Code });
+/** How long a sign-in may wait for its second step, and how many wrong codes it gets. */
+export const MFA_PENDING_SECONDS = 300;
+export const MFA_MAX_FAILS = 5;
 const ChangePassword = z.object({ current_password: z.string().min(1), new_password: z.string() });
 
 export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
@@ -75,8 +91,33 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
       const what = b.extension ? "The company, extension or password is not correct" : "The e-mail or password is not correct";
       throw new Problem(401, "invalid_credentials", "Sign-in failed", what);
     }
-    await ctx.db.platform((c) => c.query("SELECT auth_record_login($1)", [u.id]));
     return u.id as string;
+  };
+  const recordLogin = (userId: string) => ctx.db.platform((c) => c.query("SELECT auth_record_login($1)", [userId]));
+  const mfa = new Mfa(ctx.db, ctx.cfg.mfa);
+
+  /** A browser session for someone fully signed in. */
+  const startSession = async (userId: string, reply: FastifyReply) => {
+    await recordLogin(userId);
+    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now() });
+    reply.setCookie(SESSION_COOKIE, token, cookieOpts);
+  };
+
+  /** The waiting sign-in behind an mfa_token, or 401 when it has expired. */
+  const pending = async (token: string, kind: "verify" | "setup"): Promise<SessionData> => {
+    const s = await ctx.sessions.get(token);
+    if (!s || s.mfa_pending !== kind) throw new Problem(401, "mfa_expired", "Sign in again", "The sign-in took too long or was already used. Enter your password again.");
+    return s;
+  };
+
+  /** A wrong code: the old token stops working; after MFA_MAX_FAILS the person starts again with the password. */
+  const wrongCode = async (reply: FastifyReply, token: string, s: SessionData) => {
+    await ctx.sessions.destroy(token);
+    const fails = (s.mfa_fails ?? 0) + 1;
+    if (fails >= MFA_MAX_FAILS) throw new Problem(401, "mfa_locked", "Too many wrong codes", "Sign in again with your password.");
+    const next = await ctx.sessions.create({ ...s, mfa_fails: fails, ttl: MFA_PENDING_SECONDS });
+    const p = new Problem(401, "invalid_code", "The code was not accepted", "Check the code in your authenticator app and try again. Each code works once.");
+    return reply.status(401).type("application/problem+json").send({ ...p.body(), mfa_token: next, attempts_left: MFA_MAX_FAILS - fails });
   };
 
   /** Migration 066: a made-up demo company (deploy/demo). Read through the tenant's own RLS view of its row. */
@@ -128,13 +169,55 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
   };
 
   const loginLimit = { config: { rateLimit: { max: 10, timeWindow: "1 minute", keyGenerator: (r: FastifyRequest) => r.ip } } };
+  // The code step: each waiting sign-in gets MFA_MAX_FAILS codes and needs the password (10 a minute) first.
+  const codeLimit = { config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: (r: FastifyRequest) => r.ip } } };
 
+  // Password first. People with a second step (or who must set one up) get a short-lived mfa_token instead of a
+  // session: {mfa: "verify" | "setup", mfa_token}; the routes below finish the sign-in.
   api.post("/auth/login", loginLimit, async (req, reply) => {
     const body = parse(Login, req.body);
     const userId = await checkLogin(body);
-    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now() });
-    reply.setCookie(SESSION_COOKIE, token, cookieOpts);
+    const st = await mfa.state(userId);
+    if (st.enrolled || st.required) {
+      const kind = st.enrolled ? "verify" : "setup";
+      const t = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), mfa_pending: kind, mfa_fails: 0, ttl: MFA_PENDING_SECONDS });
+      reply.header("Cache-Control", "no-store");
+      return { ok: false, mfa: kind, mfa_token: t, expires_in: MFA_PENDING_SECONDS };
+    }
+    await startSession(userId, reply);
     return { ok: true };
+  });
+
+  // Second step: a code from the authenticator app, or one recovery code.
+  api.post("/auth/login/mfa", codeLimit, async (req, reply) => {
+    const body = parse(MfaLogin, req.body);
+    const s = await pending(body.mfa_token, "verify");
+    const how = await mfa.check(s.user_id, body);
+    if (!how) return wrongCode(reply, body.mfa_token, s);
+    await ctx.sessions.destroy(body.mfa_token);
+    await startSession(s.user_id, reply);
+    const left = how === "recovery" ? (await mfa.state(s.user_id)).recovery_codes_left : undefined;
+    return { ok: true, ...(left !== undefined ? { recovery_codes_left: left } : {}) };
+  });
+
+  // Required but not set up yet (an administrator of a company that requires it): set it up as part of signing in.
+  api.post("/auth/login/mfa/setup", codeLimit, async (req, reply) => {
+    const body = parse(MfaSetup, req.body);
+    const s = await pending(body.mfa_token, "setup");
+    const r = await ctx.db.platform((c) => c.query("SELECT email FROM auth_load_user($1)", [s.user_id]));
+    reply.header("Cache-Control", "no-store");
+    return mfa.begin(s.user_id, r.rows[0]?.email ?? "account");
+  });
+
+  api.post("/auth/login/mfa/setup/confirm", codeLimit, async (req, reply) => {
+    const body = parse(MfaSetupConfirm, req.body);
+    const s = await pending(body.mfa_token, "setup");
+    const codes = await mfa.confirm(s.user_id, body.code);
+    if (!codes) return wrongCode(reply, body.mfa_token, s);
+    await ctx.sessions.destroy(body.mfa_token);
+    await startSession(s.user_id, reply);
+    reply.header("Cache-Control", "no-store");
+    return { ok: true, recovery_codes: codes };
   });
 
   // Sign-in for native clients (Chrome extension, Android, desktop): a bearer token instead of
@@ -143,6 +226,15 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
   api.post("/auth/token", loginLimit, async (req, reply) => {
     const body = parse(TokenLogin, req.body);
     const userId = await checkLogin(body);
+    // Native clients send the second step with the password (they have no pending step of their own).
+    const st = await mfa.state(userId);
+    if (st.enrolled) {
+      if (!body.code && !body.recovery_code) throw new Problem(401, "mfa_required", "Code needed", "Enter the 6-digit code from your authenticator app");
+      if (!(await mfa.check(userId, body))) throw new Problem(401, "invalid_code", "The code was not accepted", "Check the code in your authenticator app and try again");
+    } else if (st.required) {
+      throw new Problem(403, "mfa_setup_required", "Two-step sign-in needed", "Sign in to the web console once to set up two-step sign-in, then sign in here");
+    }
+    await recordLogin(userId);
     const ttl = ctx.cfg.clientTokenTtlSeconds;
     const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), client: body.client, device_name: body.device_name, ttl });
     const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [userId]));

@@ -1,5 +1,6 @@
 // Configuration from environment variables only (ADR 0001 / 0003).
 import type { LiveKitConfig } from "./meetings/livekit.js";
+import { parseKey } from "./lib/totp.js";
 
 export interface Config {
   port: number;
@@ -38,6 +39,12 @@ export interface Config {
   siteCompany: string | null;
   /** The meetings SFU (LiveKit); null = Meet is not installed (the page says so). */
   livekit: LiveKitConfig | null;
+  /**
+   * Second sign-in step (P6-05, ADR 0035). mfa.requirePlatformAdmin: platform admins must use it
+   * (MFA_REQUIRE_PLATFORM_ADMIN=1); companies set their own rule for their administrators.
+   * mfa.encryptionKey: optional AES-256 key for stored secrets (MFA_ENCRYPTION_KEY).
+   */
+  mfa: { requirePlatformAdmin: boolean; encryptionKey: Buffer | null; issuer: string };
 }
 
 function int(v: string | undefined, d: number): number {
@@ -104,6 +111,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           publicUrl: env.LIVEKIT_PUBLIC_URL || null,
         }
       : null,
+    mfa: {
+      requirePlatformAdmin: env.MFA_REQUIRE_PLATFORM_ADMIN === "1" || env.MFA_REQUIRE_PLATFORM_ADMIN === "true",
+      encryptionKey: parseKey(env.MFA_ENCRYPTION_KEY),
+      issuer: (env.MFA_ISSUER || "ZenConnect").slice(0, 60),
+    },
   };
   if (env.ZC_DEPLOYMENT && env.ZC_DEPLOYMENT !== "multi" && env.ZC_DEPLOYMENT !== "appliance") {
     throw new Error('ZC_DEPLOYMENT must be "appliance" or "multi"');

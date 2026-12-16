@@ -44,7 +44,7 @@ opening hours: calls in progress end when the stack restarts.
 
 After an update on a test appliance, run the acceptance journeys: `make test-journeys` (or
 `JOURNEYS="1 9" make test-journeys` for some). It runs the checks behind the 12 journeys of the demo
-acceptance script one test script at a time (about an hour; tests that drive SIP need a `sudo -v` ticket)
+acceptance script one test script at a time (about 15 minutes on the build server; tests that drive SIP need a `sudo -v` ticket)
 and writes `report.md` with each journey's result and what still needs an outside account. Never run it on a
 live company's appliance: the checks make test calls and add test companies (removed afterwards).
 

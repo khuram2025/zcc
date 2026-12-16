@@ -341,10 +341,20 @@ func (m *Meter) Check(ctx context.Context, tenant, conv, agent, feature string, 
 	m.load(ctx, tenant)
 	bs := m.budgets(ctx, tenant)
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	h, err := m.check(tenant, conv, agent, feature, l, bs)
+	m.mu.Unlock()
+	if h != nil {
+		// A budget can be used up before any turn of today crossed it here (spend from before a restart,
+		// or a budget lowered below today's spend): the first refused turn reports the stop.
+		m.hit(ctx, tenant, *h)
+	}
+	return err
+}
+
+func (m *Meter) check(tenant, conv, agent, feature string, l config.Limits, bs []Budget) (*Hit, error) {
 	t := m.tenant(tenant)
 	if l.MonthlyBudgetUSD > 0 && t.monthCost >= l.MonthlyBudgetUSD {
-		return &LimitError{Code: "budget_exceeded", Detail: fmt.Sprintf("monthly AI budget of $%.2f is used up", l.MonthlyBudgetUSD)}
+		return nil, &LimitError{Code: "budget_exceeded", Detail: fmt.Sprintf("monthly AI budget of $%.2f is used up", l.MonthlyBudgetUSD)}
 	}
 	for _, b := range bs {
 		if b.Action != "stop" || (b.Scope == "agent" && b.ScopeID != agent) || (b.Scope == "feature" && b.ScopeID != feature) {
@@ -358,18 +368,23 @@ func (m *Meter) Check(ctx context.Context, tenant, conv, agent, feature string, 
 			case "feature":
 				what = "the " + b.ScopeID + " feature's"
 			}
-			return &LimitError{Code: "daily_budget_exceeded", Budget: &s,
+			var h *Hit
+			if k := b.Scope + "/" + b.ScopeID + "/stopped"; !t.hits[k] {
+				t.hits[k] = true
+				h = &Hit{Day: t.day, Budget: s, Kind: "stopped"}
+			}
+			return h, &LimitError{Code: "daily_budget_exceeded", Budget: &s,
 				Detail: fmt.Sprintf("%s daily AI budget of $%.2f is used up until midnight UTC", what, b.DailyUSD)}
 		}
 	}
 	c := m.conv(tenant, conv)
 	if l.MaxCostPerConversationUSD > 0 && c.cost >= l.MaxCostPerConversationUSD {
-		return &LimitError{Code: "conversation_cost_exceeded", Detail: fmt.Sprintf("conversation reached its cost cap of $%.2f", l.MaxCostPerConversationUSD)}
+		return nil, &LimitError{Code: "conversation_cost_exceeded", Detail: fmt.Sprintf("conversation reached its cost cap of $%.2f", l.MaxCostPerConversationUSD)}
 	}
 	if l.MaxTurnsPerConversation > 0 && c.turns >= l.MaxTurnsPerConversation {
-		return &LimitError{Code: "conversation_turns_exceeded", Detail: fmt.Sprintf("conversation reached its limit of %d AI turns", l.MaxTurnsPerConversation)}
+		return nil, &LimitError{Code: "conversation_turns_exceeded", Detail: fmt.Sprintf("conversation reached its limit of %d AI turns", l.MaxTurnsPerConversation)}
 	}
-	return nil
+	return nil, nil
 }
 
 func (m *Meter) conv(tenant, conv string) *convUsage {

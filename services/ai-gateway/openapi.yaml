@@ -545,7 +545,9 @@ components:
               enabled: { type: boolean }
               off_by: { type: string, enum: [appliance, site, company, budget] }
         can_edit: { type: boolean }
-        budget_stopped: { type: boolean, description: The company's daily AI budget is used up (until resets_at) }
+        budget_stopped:
+          description: Present while the company's daily AI budget is used up (until resets_at)
+          allOf: [{ $ref: "#/components/schemas/AIBudgetState" }]
         resets_at: { type: string, format: date-time }
         appliance_off: { type: array, items: { type: string }, description: AI_GATEWAY_FEATURES_OFF }
         switches_unavailable: { type: boolean }

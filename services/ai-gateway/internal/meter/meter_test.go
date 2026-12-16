@@ -270,3 +270,27 @@ func TestMonthlyCapWithoutStore(t *testing.T) {
 		t.Fatalf("conversation usage %+v", c)
 	}
 }
+
+// A budget that is already used up when the gateway starts (spend stored before a restart) is reported by
+// the first refused turn, once.
+func TestStopReportedByRefusedTurn(t *testing.T) {
+	ctx := context.Background()
+	st := newMem()
+	day := time.Now().UTC().Format("2006-01-02")
+	st.rows["t1"] = map[string]Row{"x": {Day: day, Agent: "noor", Feature: "voice_agent", Route: "r", Provider: "p", Model: "m", Requests: 1, CostUSD: 7}}
+	st.budgets["t1"] = []Budget{{Scope: "agent", ScopeID: "noor", DailyUSD: 5, Action: "stop", WarnPct: 80}}
+	var hits []Hit
+	m := New(prices)
+	m.UseStore(st, func(_ string, h Hit) { hits = append(hits, h) }, nil)
+	for i := 0; i < 3; i++ {
+		if err := m.Check(ctx, "t1", "c1", "noor", "voice_agent", config.Limits{}); err == nil {
+			t.Fatal("noor should be stopped")
+		}
+	}
+	if len(hits) != 1 || hits[0].Kind != "stopped" || hits[0].Budget.SpentUSD != 7 {
+		t.Fatalf("hits %+v, want one stop", hits)
+	}
+	if !st.hits["t1"+day+"agentnoorstopped"] || len(st.hits) != 1 {
+		t.Fatalf("stop not stored: %v", st.hits)
+	}
+}

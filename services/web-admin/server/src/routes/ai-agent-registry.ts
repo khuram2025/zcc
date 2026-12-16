@@ -188,8 +188,9 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
   const base = "/tenants/:tid/ai-agents";
   // P2-18: every saved change is evaluated; a publish needs an evaluation that is not a regression.
   const evals = evalRunner(ctx, { info: (m) => api.log.info(m), warn: (o, m) => api.log.warn(o as object, m) });
+  // Queued before the answer, so the page shows the run at once; playing it happens in the background.
   const evaluate = (tid: string, aid: string, version: number, by: string) =>
-    void evals.enqueue(tid, aid, version, "change", by).catch((e) => api.log.warn({ err: e }, "could not queue an AI evaluation"));
+    evals.enqueue(tid, aid, version, "change", by).then(() => undefined, (e) => api.log.warn({ err: e }, "could not queue an AI evaluation"));
   type P = { Params: { tid: string; aid: string } };
 
   /** Pushes the agent's current published state to the bucket; false when NATS refused it. */
@@ -285,8 +286,8 @@ export async function aiAgentRegistryRoutes(api: FastifyInstance, ctx: Ctx) {
           WHERE tenant_id = $1 AND agent_id = $2`, [tid, aid, version, b.definition.name]);
       await audit(c, tid, principal.id, "ai_agent.save_draft", aid, { version });
       return { agent_id: aid, draft_version: version, published_version: a.published_version };
-    }).then((r) => {
-      evaluate(tid, aid, r.draft_version!, principal.id);
+    }).then(async (r) => {
+      await evaluate(tid, aid, r.draft_version!, principal.id);
       return r;
     });
   });

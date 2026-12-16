@@ -55,9 +55,8 @@ api() {  # method url token [json] -> "status body"
 }
 st() { cut -d' ' -f1 <<<"$1"; }
 bd() { cut -d' ' -f2- <<<"$1"; }
-N=0
-authz() {  # subject agent_id amount -> policy decision json
-  N=$((N + 1))
+authz() {  # subject agent_id amount -> policy decision json (each call its own conversation: authz runs in a subshell)
+  local N; N="$(date +%s%N)-$RANDOM"
   curl -s -X POST -H "Authorization: Bearer $(tok agent "$1")" -H 'Content-Type: application/json' \
     --data-binary "{\"conversation_id\":\"p2d-$$-$N\",\"tool_call\":{\"id\":\"p2d-$N\",\"name\":\"issue_refund\",\"arguments\":{\"amount\":$3}},\"context\":{\"caller_confirmed\":true,\"agent_id\":\"$2\",\"facts\":{\"identity\":{\"verified\":true,\"otp_verified\":true}}}}" \
     "$GW/ai/tool_authorizations" | jq -c '.policy | {decision, reasons}'

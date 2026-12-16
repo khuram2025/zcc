@@ -64,7 +64,7 @@ func TestBuildPlacesSecretsAndEscapesInputs(t *testing.T) {
 
 func TestBodyTemplateKeepsTypes(t *testing.T) {
 	d := Definition{Name: "pay_link", Label: "Pay", Kind: "write", Method: "POST", URL: "https://p.example.com/links",
-		Body: json.RawMessage(`{"amount":"{{input.amount}}","ref":"INV {{input.ref}}","opt":"{{input.note}}","fixed":[1,"a"]}`),
+		Body:        json.RawMessage(`{"amount":"{{input.amount}}","ref":"INV {{input.ref}}","opt":"{{input.note}}","fixed":[1,"a"]}`),
 		InputFields: []InputField{{Name: "amount", Type: TNumber, Required: true}, {Name: "ref", Type: TString}, {Name: "note", Type: TString}}}
 	if fe := Validate(&d); len(fe) > 0 {
 		t.Fatal(fe)

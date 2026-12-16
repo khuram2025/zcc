@@ -206,7 +206,9 @@ func (s *Server) egressClient(ctx context.Context, tid string) (*http.Client, er
 }
 
 // EgressClient is the guarded client for a company (the webhook dispatcher uses it).
-func (s *Server) EgressClient(ctx context.Context, tid string) (*http.Client, error) { return s.egressClient(ctx, tid) }
+func (s *Server) EgressClient(ctx context.Context, tid string) (*http.Client, error) {
+	return s.egressClient(ctx, tid)
+}
 
 func (s *Server) listEgressAllow(w http.ResponseWriter, r *http.Request) {
 	items, err := s.Store.ListEgressAllow(r.Context(), r.PathValue("tenant_id"))

@@ -3,6 +3,9 @@ import { subjectMatches } from "../src/events/bus.js";
 import { makeEvent, parseEnvelope } from "../src/events/envelope.js";
 import { uuidv7 } from "../src/lib/uuid.js";
 import { queueTargets, TenantLive } from "../src/live/projection.js";
+import { LiveHub } from "../src/live/hub.js";
+import { Bus } from "../src/events/bus.js";
+import type { Db } from "../src/lib/db.js";
 import { generatePassword, passwordProblem, sipPasswordProblem } from "../src/auth/password.js";
 import { TokenIssuer } from "../src/auth/jwt.js";
 import { createLocalJWKSet, jwtVerify } from "jose";
@@ -264,6 +267,70 @@ describe("live projection", () => {
     t.apply(ev("zc.agent.state_changed", { extension: "1002", state: "away" }, Date.now()));
     const copy = TenantLive.fromSnapshot(JSON.parse(JSON.stringify(t.snapshot())));
     expect(copy.agents.get("1002")!.state).toBe("away");
+  });
+
+  // P2-06: an AI agent hands a call to a queue with a brief.
+  const C2 = "0193a1f2-7c1e-7b2a-9f00-5c3a2d1e4b99";
+  const Q2 = "0193a1f2-0000-7000-8000-00000000000b";
+  const handoff = (at: number) => ev("zc.voice.handoff_requested", {
+    session_id: "s1", call_id: C2, queue: "billing", target: { type: "queue", value: "billing" },
+    brief: "English-speaking caller, verified, about a duplicate charge.", summary: "Charged twice in November; wants the refund today.",
+    sentiment: "negative", intent: "billing_duplicate_charge", reason: "policy", language: "en", turns: 4,
+    identity: { verified: true, otp_verified: true, method: "otp", account_number: "4471-0099", dob: "1990-01-01" },
+    tried: ["issue_refund"], actions: [{ tool: "issue_refund", label: "Refund the duplicate charge", outcome: "not approved", arguments: { amount: 89 } }],
+    agent: { id: "front-desk", name: "Front desk" }, handed_over_at: new Date(at).toISOString(),
+  }, at);
+
+  it("keeps an AI agent's handover brief with the call and shows it only through call detail (P2-06)", () => {
+    const t = new TenantLive();
+    const t0 = Date.now() - 60_000;
+    t.apply(ev("zc.call.started", { call_id: C2, direction: "inbound", caller_id_number: "+971501234567", started_at: new Date(t0).toISOString() }, t0));
+    t.apply(handoff(t0 + 40_000));
+    // Waiting time counts from the handover: the ACD enqueues the call then, not when it started.
+    t.apply(ev("zc.queue.contact.enqueued", { contact_id: "k2", queue_id: Q2, queue_name: "Billing", call_id: C2, channel: "voice", language: "en", enqueued_at: new Date(t0 + 40_500).toISOString() }, t0 + 40_500));
+    t.apply(ev("zc.queue.contact.offered", { contact_id: "k2", queue_id: Q2, call_id: C2, extension: "1001", attempt: 1 }, t0 + 42_000));
+    const c = t.calls.get(C2)!;
+    expect(c).toMatchObject({ state: "ringing", agent_extension: "1001", ai_handoff_at: t0 + 40_000, queued_at: t0 + 40_500, topic: "billing_duplicate_charge" });
+    const b = t.callDetail(C2)!.brief!;
+    expect(b).toMatchObject({ brief: expect.stringContaining("duplicate charge"), summary: expect.stringContaining("Charged twice"), sentiment: "negative", reason: "policy", agent: { id: "front-desk", name: "Front desk" } });
+    // Only whether and how the caller was verified; other facts and tool arguments stay out.
+    expect(b.identity).toEqual({ verified: true, otp_verified: true, method: "otp" });
+    expect(b.actions).toEqual([{ tool: "issue_refund", label: "Refund the duplicate charge", outcome: "not approved" }]);
+    // The snapshot every viewer gets says only that there is a brief.
+    const snap = JSON.stringify(t.snapshot());
+    expect(snap).not.toContain("Charged twice");
+    expect(snap).toContain('"ai_handoff_at"');
+    // Pruned with the call.
+    t.apply(ev("zc.call.ended", { call_id: C2, ended_at: new Date(t0 + 50_000).toISOString() }, t0 + 50_000));
+    t.prune(t0 + 50_000 + 91_000);
+    expect(t.briefs.size).toBe(0);
+  });
+
+  it("gives a brief that arrived before the call to the call, and drops one with no call after 30 minutes", () => {
+    const t = new TenantLive();
+    const t0 = Date.now();
+    t.apply(handoff(t0));
+    t.apply(ev("zc.call.started", { call_id: C2, direction: "inbound", caller_id_number: "+971501234567" }, t0 + 10));
+    expect(t.calls.get(C2)!.ai_handoff_at).toBe(t0);
+    const u = new TenantLive();
+    u.apply(handoff(t0));
+    u.prune(t0 + 31 * 60_000);
+    expect(u.briefs.size).toBe(0);
+  });
+
+  it("streams only which call has a brief, never the brief itself (P2-06)", async () => {
+    const bus = await Bus.create(null);
+    const hub = new LiveHub(bus, {} as Db, { simulate: false });
+    const seen: any[] = [];
+    hub.listen(T, (e) => seen.push(e));
+    const e = handoff(Date.now());
+    bus.publishLocal(`zc.${T}.voice.handoff_requested`, e);
+    hub.stop();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].type).toBe("zc.voice.handoff_requested");
+    expect(seen[0].data).toEqual({ call_id: C2, session_id: "s1", handed_over_at: (e.data as any).handed_over_at });
+    expect(hub.callDetail(T, C2)?.brief).toBeUndefined(); // no call yet: detail is null
+    expect((hub as any).tenants.get(T).briefs.get(C2).summary).toContain("Charged twice");
   });
 });
 

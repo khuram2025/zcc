@@ -12,11 +12,14 @@ import type { Bus } from "../events/bus.js";
  */
 
 type Line = { s: "customer" | "agent"; t: string; sent?: number; sug?: { kind: string; title: string; text: string }; alert?: { severity: "warning" | "critical"; message: string } };
-interface Script { topic: string; queue: string; lang: "en" | "ar"; lines: Line[] }
+/** The AI agent's handover brief when a simulated call reaches the queue through it (P2-06). */
+interface SimBrief { brief: string; summary: string; intent: string; sentiment: "negative" | "neutral" | "positive"; actions: Array<{ tool: string; label: string; outcome: string }>; reason: string }
+interface Script { topic: string; queue: string; lang: "en" | "ar"; lines: Line[]; ai?: SimBrief }
 
 const SCRIPTS: Script[] = [
   {
     topic: "Duplicate charge", queue: "Billing", lang: "en",
+    ai: { brief: "English-speaking caller, verified, about a duplicate charge.", summary: "Charged twice for the November invoice (two payments of $89.00). Second time this has happened. Wants the refund today. A refund over $50 needs a person, so I handed over.", intent: "billing_duplicate_charge", sentiment: "negative", reason: "policy", actions: [{ tool: "verify_identity", label: "Verified the caller", outcome: "done" }, { tool: "lookup_invoice", label: "Looked up the November invoice", outcome: "done" }, { tool: "issue_refund", label: "Refund $89.00", outcome: "not approved" }] },
     lines: [
       { s: "customer", t: "Hi, I was charged twice for my November invoice.", sent: -0.2 },
       { s: "agent", t: "I'm sorry about that. Let me pull up your account." , sug: { kind: "knowledge", title: "Duplicate charges (KB-112)", text: "Duplicate charges under $500 can be refunded on the call. Confirm the last four digits of the card first." } },
@@ -29,6 +32,7 @@ const SCRIPTS: Script[] = [
   },
   {
     topic: "Internet outage", queue: "Support", lang: "en",
+    ai: { brief: "English-speaking caller, verified, about an internet outage.", summary: "Internet down since this morning; works from home. Address confirmed: Marina Gate tower two, apartment 1804. Matches the open fibre incident in the area. Asked for a person.", intent: "internet_outage", sentiment: "negative", reason: "caller_request", actions: [{ tool: "verify_identity", label: "Verified the caller", outcome: "done" }, { tool: "check_outage", label: "Checked outages for the address", outcome: "done" }] },
     lines: [
       { s: "customer", t: "My internet has been down since this morning and I work from home.", sent: -0.4 },
       { s: "agent", t: "Let me check your line. Can you confirm your service address?", sug: { kind: "context", title: "Known outage: Dubai Marina", text: "Incident INC-2291 affects this area. Field team on site, estimated fix in 45 minutes." } },
@@ -41,6 +45,7 @@ const SCRIPTS: Script[] = [
   },
   {
     topic: "Order status", queue: "Sales", lang: "ar",
+    ai: { brief: "Arabic-speaking caller, verified, about order 4471.", summary: "Order 4471 is three days late. Courier has it; delivery expected tomorrow before 2 PM. Caller wants the delivery fee back.", intent: "order_status", sentiment: "negative", reason: "policy", actions: [{ tool: "verify_identity", label: "Verified the caller", outcome: "done" }, { tool: "track_order", label: "Tracked order 4471", outcome: "done" }, { tool: "issue_refund", label: "Refund delivery fee AED 25", outcome: "caller said no" }] },
     lines: [
       { s: "customer", t: "مرحبا، أريد أن أعرف حالة طلبي رقم 4471.", sent: 0 },
       { s: "agent", t: "أهلاً بك، لحظة من فضلك أتحقق من الطلب.", sug: { kind: "context", title: "Order 4471: out for delivery", text: "Courier picked up yesterday. Expected tomorrow before 2 PM. Two days later than promised." } },
@@ -51,6 +56,7 @@ const SCRIPTS: Script[] = [
   },
   {
     topic: "Plan upgrade", queue: "Sales", lang: "en",
+    ai: { brief: "English-speaking caller, not verified, about adding seats.", summary: "Business customer wants 20 more seats on the business plan and a quote. Sales question, so I passed it to the team.", intent: "plan_upgrade", sentiment: "positive", reason: "other", actions: [] },
     lines: [
       { s: "customer", t: "Hello, I'd like to add twenty more seats to our business plan.", sent: 0.3 },
       { s: "agent", t: "Happy to help. Are you on the Business or the Enterprise plan today?", sug: { kind: "context", title: "Account: Business plan, 50 seats", text: "Renewal in 4 months. At 70 seats, Enterprise is 8% cheaper per seat." } },
@@ -87,6 +93,9 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)]!;
 
 interface SimAgent { ext: string; name: string; state: string; until: number; call: string | null; human: boolean }
+/** Share of simulated calls that an AI agent answered first and handed over with a brief. */
+const AI_HANDOVER_SHARE = 0.35;
+
 interface SimCall { id: string; script: Script; queue: string; state: "queued" | "ringing" | "talking" | "held"; agent: string | null; queuedAt: number; patience: number; ringUntil: number; line: number; nextLineAt: number; alerted: boolean }
 
 class TenantSim {
@@ -204,6 +213,14 @@ class TenantSim {
     const c: SimCall = { id, script, queue: this.queueFor(script), state: "queued", agent: null, queuedAt: this.clock, patience: rnd(25, 120), ringUntil: 0, line: 0, nextLineAt: 0, alerted: false };
     this.calls.set(id, c);
     this.emit("call", "started", { call_uuid: id, direction: "inbound", caller_id_number: number, caller_name: name, queue: c.queue, language: script.lang, topic: script.topic }, id);
+    if (script.ai && Math.random() < AI_HANDOVER_SHARE) {
+      const verified = !/not verified/.test(script.ai.brief);
+      this.emit("voice", "handoff_requested", {
+        call_id: id, session_id: randomUUID(), queue: c.queue, language: script.lang, ...script.ai,
+        identity: verified ? { verified: true, method: "date of birth and postcode" } : { verified: false },
+        agent: { id: "front-desk", name: "Front desk AI" }, handed_over_at: new Date(this.clock).toISOString(),
+      }, id);
+    }
     this.emit("call", "queued", { call_uuid: id, queue: c.queue }, id);
   }
 

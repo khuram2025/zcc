@@ -11,7 +11,8 @@ import { useCallSummary } from "@/lib/call-history";
 import { useMe, useTenantId, rolesIn, tenantPath } from "@/lib/session";
 import { useLive, useNow, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
 import { useAiFeature } from "@/lib/ai-features";
-import { segmentFrom, suggestionFrom } from "@server/live/projection";
+import { segmentFrom, suggestionFrom, type AiBrief } from "@server/live/projection";
+import { AiBriefCard } from "@/components/AiBriefCard";
 import { api, errorText, post } from "@/lib/api";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -229,6 +230,8 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
 }) {
   const [segs, setSegs] = useState<Segment[]>([]);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
+  // The AI agent's handover brief (P2-06), read with the call detail; refetched when one arrives.
+  const [brief, setBrief] = useState<AiBrief | null>(null);
   const assist = useAiFeature(tid, "copilot");
   const [muted, setMuted] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -236,6 +239,15 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const [notes, setNotes] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const uuid = call?.call_uuid;
+
+  const handoffAt = call?.ai_handoff_at ?? null;
+  useEffect(() => {
+    setBrief(null);
+  }, [uuid]);
+  useEffect(() => {
+    if (!uuid || publicPilot || !handoffAt) return;
+    api<{ brief: AiBrief | null }>(`/tenants/${tid}/live/calls/${uuid}`).then((d) => setBrief(d.brief ?? null)).catch(() => {});
+  }, [uuid, tid, handoffAt, call?.agent_extension]);
 
   useEffect(() => {
     if (!uuid) return;
@@ -258,8 +270,9 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const draftSummary = useMemo(() => {
     if (!call) return "";
     const titles = sugs.filter((s) => s.kind === "next_action").map((s) => s.title.toLowerCase());
-    return `${call.caller_name ?? "Caller"} called about ${(call.topic ?? call.queue ?? "an enquiry").toLowerCase()}.${titles.length ? ` Actions: ${titles.join("; ")}.` : ""}`;
-  }, [call, sugs]);
+    const ai = brief?.summary ? ` Before the handover the AI noted: ${brief.summary}` : "";
+    return `${call.caller_name ?? "Caller"} called about ${(call.topic ?? call.queue ?? "an enquiry").toLowerCase().replace(/_/g, " ")}.${ai}${titles.length ? ` Actions: ${titles.join("; ")}.` : ""}`;
+  }, [call, sugs, brief]);
 
   useEffect(() => {
     if (wrapping && !notes) setNotes(draftSummary);
@@ -327,7 +340,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-[17px] font-semibold tracking-tight">{call.caller_name ?? phone(call.caller_id_number)}</h2>
-              <Badge tone="info"><Globe className="h-3 w-3" />{LANG_NAME[call.language] ?? call.language}</Badge>
+              <Badge tone="info" className="dark:text-blue-300"><Globe className="h-3 w-3" />{LANG_NAME[call.language] ?? call.language}</Badge>
               {call.queue && <Badge>{call.queue}</Badge>}
               {!simulated && (call.state === "talking" || call.state === "held") && <RecordingControls tid={tid} callId={call.call_uuid} />}
             </div>
@@ -346,8 +359,9 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
           <div className="flex flex-1 flex-col items-center justify-center gap-6 bg-gradient-to-b from-st-ringing/[0.06] to-transparent p-10 text-center">
             <div>
               <div className="inline-flex items-center gap-2 text-[13px] font-medium text-st-ringing"><PhoneIncoming className="h-4 w-4 animate-pulse" />Incoming call from the {call.queue} queue</div>
-              {call.topic && <p className="mt-2 text-[13.5px] text-muted-fg">AI intent: <span className="font-medium text-fg">{call.topic}</span></p>}
+              {call.topic && !brief && <p className="mt-2 text-[13.5px] text-muted-fg">AI intent: <span className="font-medium text-fg">{call.topic}</span></p>}
             </div>
+            {brief && <AiBriefCard brief={brief} now={now} />}
             {simulated ? (
               <>
                 <div className="flex gap-3">
@@ -384,6 +398,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                 <Button variant="danger" size="sm" className="ml-auto" onClick={() => control("hangup", { call_uuid: call.call_uuid })}><PhoneOff className="h-4 w-4" />End call<Kbd className="ml-0.5 border-white/30 bg-white/15 text-white">E</Kbd></Button>
               </div>
             )}
+            {brief && !wrapping && <div className="px-5 pt-3"><AiBriefCard brief={brief} now={now} compact /></div>}
             <div className="flex items-center justify-between px-5 pb-1 pt-3">
               <span className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">{publicPilot?"Local speech assistance":"Live transcript"}</span>
               <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-fg"><Bot className="h-3.5 w-3.5" />Speech to text · {LANG_NAME[call.language] ?? call.language}</span>
@@ -432,7 +447,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
             <Row icon={<Phone />} label="Number" value={<span className="font-mono">{phone(call.caller_id_number)}</span>} />
             <Row icon={<Globe />} label="Language" value={LANG_NAME[call.language] ?? call.language} />
             <Row icon={<Zap />} label="Intent" value={call.topic ?? "Unknown"} />
-            <Row icon={<Clock />} label="Waited" value={call.answered_at && call.queued_at ? shortDuration((call.answered_at - call.queued_at) / 1000) : "–"} />
+            <Row icon={<Clock />} label={brief ? "Waited after the AI" : "Waited"} value={call.answered_at && call.queued_at ? shortDuration((call.answered_at - call.queued_at) / 1000) : "–"} />
             <div className="flex items-center justify-between border-t border-border pt-3"><span className="text-muted-fg">Sentiment</span><SentimentBar score={call.sentiment} /></div>
             <ContactHistory tid={tid} number={call.caller_id_number??""}/>
           </CardBody>

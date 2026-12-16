@@ -126,6 +126,15 @@ emergency words. It:
    `brief` (two sentences for the agent's screen or whisper), `summary`, `sentiment`,
    `intent`, `identity`, `tried`, `reason`, `language`. The gateway writes the brief when
    it can; otherwise it is built from rules, so a handoff never waits on the model.
+   Since P2-06 it also carries `actions` (each tool the AI tried: `tool`, `label`, `outcome`
+   one of done, simulated, not allowed, caller said no, not approved, failed; names only,
+   never arguments or results), `agent {id, name}`, `turns` and `handed_over_at`.
+   web-admin keeps the brief with the live call and shows it on the agent desktop while the
+   call rings (`GET /tenants/{tid}/live/calls/{call_id}` -> `brief`), so the agent reads it
+   before answering and does not ask a verified caller to identify again. The live stream
+   carries only `{call_id}` for this event; the brief itself follows the call detail's access
+   rule (supervisors, or the agent the call is offered to). Waiting time is the ACD's
+   `enqueued_at`, which is the moment of the handover.
 2. sends `zc.<tid>.call.cmd.transfer` with `target {type:"queue", value}` and
    `enqueue {queue_name, language, required_skills, intent, priority}` for the ACD
    (ADR 0005). `required_skills` comes from the agent's per-language skills.

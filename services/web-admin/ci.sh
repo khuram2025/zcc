@@ -49,6 +49,11 @@ npx tsx e2e/ai-agents.e2e.ts
 # stage timings, approval, end with the recorded transfer, supervisor, axe. Stubbed voice agent.
 npx tsx e2e/test-call.e2e.ts
 
+# AI handover brief on the agent desktop (P2-06): brief while ringing (who, why, verified, mood, summary,
+# what the AI did), wait counted from the handover, brief after answering, late brief via the slim stream
+# event, the stream never carries the brief, axe. Stubbed live stream.
+npx tsx e2e/handover-brief.e2e.ts
+
 # Live wallboard (P1-04, P1-10): tiles, hourly chart, definitions, target banner and flags with live clear, axe.
 npx tsx e2e/wallboard.e2e.ts
 

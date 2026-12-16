@@ -218,6 +218,11 @@ async def test_unanswered_approval_hands_the_caller_to_a_person(monkeypatch):
         assert c.calls.commands[-1]["target"] == {"type": "queue", "value": "support"}
         assert "No supervisor approved issue_refund in time" in c.events.of("handoff_requested")[0]["data"]["brief"] \
             or "issue_refund" in json.dumps(c.events.of("handoff_requested")[0]["data"])
+        # P2-06: the brief says what the AI tried and how it ended, who handed over, and when.
+        brief = c.events.of("handoff_requested")[0]["data"]
+        assert brief["actions"] == [{"tool": "issue_refund", "label": brief["actions"][0]["label"], "outcome": "not approved"}]
+        assert brief["identity"] == {"verified": True} and brief["agent"]["id"] == c.session.agent.id
+        assert brief["handed_over_at"] and brief["turns"] >= 1
     finally:
         await c.close()
 

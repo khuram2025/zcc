@@ -310,7 +310,7 @@ paths:
     get: { summary: "Server-sent events: `snapshot` event, then every zc.<tid>.(call|agent|ai).* CloudEvent", responses: { "200": { description: text/event-stream } } }
   /tenants/{tid}/live/calls/{id}:
     parameters: [{ $ref: "#/components/parameters/tid" }, { $ref: "#/components/parameters/id" }]
-    get: { summary: One live call with transcript and AI suggestions, responses: { "200": { description: OK } } }
+    get: { summary: "One live call: {call, transcript, suggestions, brief}. brief is the AI agent's handover brief (P2-06: agent, brief, summary, sentiment, intent, reason, language, identity {verified, otp_verified?, method?}, actions [{tool, label, outcome}], queue, at) or null. Supervisors and admins, or the agent the call rings or talks on.", responses: { "200": { description: OK } } }
   /tenants/{tid}/live/monitor:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     post: { summary: "Supervisor listen / whisper / barge (publishes zc.<tid>.pbx.cmd.monitor)", responses: { "202": { description: Accepted } } }

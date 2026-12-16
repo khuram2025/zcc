@@ -46,6 +46,8 @@ export interface LiveCall {
   ended_at: number | null;
   sentiment: number | null;
   topic: string | null;
+  /** When an AI agent handed this call over with a brief (P2-06); the brief is in callDetail. */
+  ai_handoff_at?: number | null;
 }
 
 export interface LiveAgent {
@@ -130,6 +132,59 @@ export function queueTargets(q: QueueStat): QueueTargets {
 
 export interface Segment { at: number; speaker: "customer" | "agent" | "ai"; text: string; lang: string }
 export interface Suggestion { id: string; at: number; kind: string; title: string; text: string }
+/** What an AI agent tells the person taking over its call (P2-06, voice.handoff_requested). */
+export interface AiBrief {
+  at: number;
+  agent: { id: string | null; name: string | null };
+  /** One line, said or shown before the call connects. */
+  brief: string;
+  summary: string;
+  sentiment: "negative" | "neutral" | "positive" | null;
+  intent: string | null;
+  reason: string | null;
+  language: string | null;
+  /** Only whether and how the caller was verified, never other facts. */
+  identity: { verified: boolean; otp_verified?: boolean; method?: string };
+  actions: Array<{ tool: string; label: string; outcome: string }>;
+  queue: string | null;
+}
+
+const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+
+/** The brief from a voice.handoff_requested event, keeping only what the agent's screen needs. */
+export function briefFrom(env: Envelope): { callId: string; brief: AiBrief } | null {
+  if (env.type !== "zc.voice.handoff_requested") return null;
+  const d = (env.data ?? {}) as Record<string, any>;
+  const callId = callIdOf(env);
+  if (!callId) return null;
+  const ident = (d.identity && typeof d.identity === "object" ? d.identity : {}) as Record<string, unknown>;
+  const identity: AiBrief["identity"] = { verified: ident.verified === true };
+  if (ident.otp_verified === true) identity.otp_verified = true;
+  const method = str(ident.method, 40);
+  if (method) identity.method = method;
+  const sentiment = d.sentiment === "negative" || d.sentiment === "neutral" || d.sentiment === "positive" ? d.sentiment : null;
+  const actions = (Array.isArray(d.actions) ? d.actions : []).slice(-10).flatMap((a: any) => {
+    const tool = str(a?.tool, 64);
+    return tool ? [{ tool, label: str(a?.label, 80) ?? tool, outcome: str(a?.outcome, 40) ?? "done" }] : [];
+  });
+  return {
+    callId,
+    brief: {
+      at: Date.parse(d.handed_over_at ?? env.time) || Date.parse(env.time) || Date.now(),
+      agent: { id: str(d.agent?.id, 64), name: str(d.agent?.name, 120) },
+      brief: str(d.brief, 300) ?? "",
+      summary: str(d.summary, 1200) ?? "",
+      sentiment,
+      intent: str(d.intent, 80),
+      reason: str(d.reason, 40),
+      language: str(d.language, 16),
+      identity,
+      actions,
+      queue: str(d.queue, 120),
+    },
+  };
+}
+
 export interface Alert { id: string; at: number; severity: "info" | "warning" | "critical"; message: string; call_uuid?: string; agent_extension?: string }
 
 /** The call an event is about: ADR 0004 `call_id`, or the simulator's `call_uuid`. */
@@ -167,6 +222,8 @@ export class TenantLive {
   alerts: Alert[] = [];
   transcripts = new Map<string, Segment[]>();
   suggestions = new Map<string, Suggestion[]>();
+  /** AI handover briefs by call id (P2-06); kept with the call, served only through callDetail. */
+  briefs = new Map<string, AiBrief>();
   /** ACD queue id -> queue name shown on screens. */
   queueNames = new Map<string, string>();
   /** ACD contact id -> call id, to place agents on the right call. */
@@ -241,6 +298,7 @@ export class TenantLive {
       ended_at: null,
       sentiment: null,
       topic: d.topic ?? d.intent ?? null,
+      ai_handoff_at: this.briefs.get(id)?.at ?? null,
     };
   }
 
@@ -574,6 +632,18 @@ export class TenantLive {
         if (this.alerts.length > 30) this.alerts.pop();
         break;
       }
+      // ---- AI agent handover (voice-agent, ADR 0011 §5, P2-06) ----
+      case "zc.voice.handoff_requested": {
+        if (!id) break;
+        const b = briefFrom(env);
+        if (b) this.briefs.set(id, b.brief);
+        const c = this.calls.get(id);
+        if (c) {
+          c.ai_handoff_at = b?.brief.at ?? at;
+          if (b?.brief.intent) c.topic ??= b.brief.intent;
+        }
+        break;
+      }
       case "zc.insight.alert_resolved":
         this.alerts = this.alerts.filter((x) => x.id !== d.alert_id);
         break;
@@ -622,9 +692,12 @@ export class TenantLive {
         this.calls.delete(id);
         this.transcripts.delete(id);
         this.suggestions.delete(id);
+        this.briefs.delete(id);
         if (c.contact_id) this.contacts.delete(c.contact_id);
       }
     }
+    // A brief for a call this projection never saw (e.g. started before a restart): drop it after a while.
+    for (const [id, b] of this.briefs) if (!this.calls.has(id) && now - b.at > 30 * 60_000) this.briefs.delete(id);
   }
 
   snapshot() {
@@ -659,6 +732,6 @@ export class TenantLive {
   callDetail(uuid: string) {
     const call = this.calls.get(uuid);
     if (!call) return null;
-    return { call, transcript: this.transcripts.get(uuid) ?? [], suggestions: this.suggestions.get(uuid) ?? [] };
+    return { call, transcript: this.transcripts.get(uuid) ?? [], suggestions: this.suggestions.get(uuid) ?? [], brief: this.briefs.get(uuid) ?? null };
   }
 }

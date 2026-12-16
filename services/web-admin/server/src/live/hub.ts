@@ -47,6 +47,16 @@ export class LiveHub {
         this.onEvent(parts[1]!, env);
       });
     }
+    // AI handover briefs (P2-06): the projection keeps the brief; the live stream, which every
+    // viewer of the company gets, carries only which call has one (the brief is read via call detail).
+    bus.subscribe("zc.*.voice.handoff_requested", (subject, env) => {
+      const tid = subject.split(".")[1]!;
+      if (this.sim?.has(tid) && !String((env as { source?: string }).source ?? "").startsWith("service/web-admin")) return;
+      this.tenant(tid).apply(env);
+      const d = (env.data ?? {}) as Record<string, unknown>;
+      const slim = { ...env, data: { call_id: d.call_id ?? null, session_id: d.session_id ?? null, handed_over_at: d.handed_over_at ?? env.time } } as Envelope;
+      this.listeners.get(tid)?.forEach((fn) => fn(slim));
+    });
     this.pruneTimer = setInterval(() => this.tenants.forEach((t) => t.prune()), 10_000);
   }
 

@@ -71,6 +71,11 @@ POSITIVE = {fold(w) for w in ("thank you", "thanks", "great", "perfect", "excell
                               "مشكور", "يعطيك العافية")}
 
 
+# Tool errors -> the outcome the human agent reads in the handover brief (P2-06).
+ACTION_OUTCOMES = {"denied": "not allowed", "caller_declined": "caller said no", "not_approved": "not approved",
+                   "tool_failed": "failed"}
+
+
 @dataclass
 class SessionInfo:
     session_id: str
@@ -155,6 +160,8 @@ class VoiceSession:
         self.turns = 0
         self.tools_called = 0
         self.tool_denials = 0
+        # What the AI did with each action it tried (P2-06 handover brief): tool name + outcome only.
+        self.actions: list[dict[str, str]] = []
         self.barge_ins = 0
         self.intent = agent.intent
         self.taken_over_by: str | None = None
@@ -870,9 +877,24 @@ class VoiceSession:
                 result: Any = {"skipped": "the call is ending"}
             else:
                 result = await self._authorize_and_run(call)
+                self._note_action(call.name, result)
             msgs.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                          "content": json.dumps(result, ensure_ascii=False)})
         return msgs
+
+    def _note_action(self, name: str, result: Any) -> None:
+        if name in (END_CALL, TRANSFER, COLLECT_DTMF) or self.agent.tool(name) is None:
+            return
+        err = result.get("error") if isinstance(result, dict) else None
+        if err:
+            outcome = ACTION_OUTCOMES.get(str(err), "failed")
+        elif isinstance(result, dict) and result.get("test_call"):
+            outcome = "simulated"
+        else:
+            outcome = "done"
+        spec = self.agent.tool(name)
+        label = (spec.description.split(".")[0].strip() if spec and spec.description else "") or name
+        self.actions.append({"tool": name, "label": label[:80], "outcome": outcome})
 
     async def _authorize_and_run(self, call: ToolCall) -> Any:
         decision = (call.policy or {}).get("decision", "allow" if call.policy is None else "deny")
@@ -1115,7 +1137,9 @@ class VoiceSession:
                 brief["sentiment"] = self._sentiment()
         except (BrainUnavailable, ValueError, TypeError) as e:
             log.info("brief from rules (AI summary unavailable: %s)", e)
-        brief.update({"identity": ident, "tried": tried, "reason": reason, "language": self.lang})
+        brief.update({"identity": ident, "tried": tried, "actions": list(self.actions[-10:]), "reason": reason,
+                      "language": self.lang, "agent": {"id": self.agent.id, "name": self.agent.name},
+                      "turns": self.turns, "handed_over_at": now_iso()})
         if brief.get("intent"):
             self.intent = brief["intent"]
         return brief

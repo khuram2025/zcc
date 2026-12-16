@@ -20,6 +20,8 @@ export interface SessionData {
   mfa_client?: string;
   /** A single sign-on on its way to the identity provider (ADR 0035 s6): signs nobody in. user_id is "". */
   sso?: { provider: string; nonce: string; verifier: string; redirect_uri: string; next: string };
+  /** The person's session number when this began (migration 113): a higher one in the database signs it out. */
+  epoch?: number;
   /** How the session was signed in, when not by password. */
   via?: "sso";
 }

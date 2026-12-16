@@ -8,6 +8,8 @@
  *   - Sign-in and access page: the company rule switch, the reset confirmation, the access report table and CSV link;
  *   - single sign-on (P6-05 second part): the "Sign in with" button and its link, the reason shown when the
  *     provider's answer was refused, adding a provider (group rules, secret only sent when typed);
+ *   - password and session rules (P6-05 third part): the rules card saves what changed, unlocks a locked person;
+ *     Account shows the company's rules and signs out everywhere else; a locked account's message on sign-in;
  *   - axe (WCAG 2.1 A/AA) light and dark at 320/768/1440 px on the code step, the set-up step and the page.
  *
  *   npm run build && npx tsx e2e/two-step.e2e.ts
@@ -37,7 +39,10 @@ const URI = `otpauth://totp/ZenConnect%3Aadmin%40northwind.demo?secret=${SECRET}
 const CODES = ["k7pq2-mx4tz", "a2b3c-d4e5f", "g6h7j-k8m9n", "p2q3r-s4t5u", "v6w7x-y8z2a", "b3c4d-e5f6g", "h7j8k-m9n2p", "q3r4s-t5u6v", "w7x8y-z2a3b", "c4d5e-f6g7h"];
 
 let signedIn = false;
-let loginKind: "verify" | "setup" | "locked" = "verify";
+let loginKind: "verify" | "setup" | "locked" | "account_locked" = "verify";
+let policy = { min_length: 5, require_mix: false, block_common: false, history_count: 0, lockout_attempts: 0, lockout_minutes: 15, idle_minutes: null as number | null,
+  max_session_hours: null as number | null, updated_at: null, default_idle_minutes: 720, app_token_days: 30, summary: ["At least 5 characters"],
+  locked: [{ id: "00000000-0000-4000-8000-000000000003", email: "lena@northwind.demo", display_name: "Lena Brooks", locked_until: new Date(Date.now() + 600_000).toISOString() }] };
 let mfa = { enrolled: false, required: false, setup_started: false, recovery_codes_left: 0 };
 let required = false;
 const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
@@ -60,6 +65,7 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (p === "/auth/session") return signedIn ? json(200, session) : res.writeHead(204).end();
       if (p === "/auth/me") return signedIn ? json(200, session) : problem(401, "unauthenticated", "Sign in required", "");
       if (p === "/auth/login") {
+        if (loginKind === "account_locked") return problem(423, "account_locked", "Account locked", "Too many wrong passwords. Try again in 10 minutes, or ask an administrator to unlock it.");
         if (loginKind === "locked") return json(200, { ok: false, mfa: "verify", mfa_token: "L".repeat(43), expires_in: 300 });
         return json(200, { ok: false, mfa: loginKind, mfa_token: "a".repeat(43), expires_in: 300 });
       }
@@ -83,6 +89,13 @@ function serve(): Promise<{ url: string; close: () => void }> {
             { id: "00000000-0000-4000-8000-000000000003", email: "lena@northwind.demo", display_name: "Lena Brooks", disabled: false, mfa_enabled: false }] });
       }
       if (p.endsWith("/mfa/reset")) return res.writeHead(204).end();
+      if (p === `/tenants/${TID}/sign-in-policy`) {
+        if (req.method === "PUT") policy = { ...policy, ...body, summary: [`At least ${body.min_length ?? policy.min_length} characters`, "Three of: lower-case letters, capitals, digits and symbols"] };
+        return json(200, policy);
+      }
+      if (p.endsWith("/unlock")) { policy = { ...policy, locked: [] }; return res.writeHead(204).end(); }
+      if (p === "/auth/password-rules") return json(200, { min_length: 12, rules: ["At least 12 characters", "Not one of your last 3 passwords"] });
+      if (p === "/auth/sessions/revoke") return res.writeHead(204).end();
       if (p === "/auth/sso/providers") return json(200, { items: [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID" }] });
       if (p === `/tenants/${TID}/sso/providers` && req.method === "POST") { ssoProviders.push({ ...body, id: "p2", has_secret: !!body.client_secret, people: 0, scopes: "openid email profile" }); return json(201, ssoProviders.at(-1)); }
       if (p === `/tenants/${TID}/sso/providers`) return json(200, { items: ssoProviders, callback_url: "https://console.northwind.demo/api/v1/auth/sso/callback" });
@@ -213,7 +226,7 @@ try {
     await page.goto(url + "/audit");
     await page.getByRole("button", { name: "Sign-in and access" }).click();
     await page.getByRole("heading", { name: "Sign-in and access" }).waitFor();
-    await page.getByRole("switch").click();
+    await page.getByTestId("security-mfa").getByRole("switch").click();
     await page.getByText("1 administrator has not set it up yet").waitFor();
     check(posted.some((x) => x.path.endsWith("/security") && x.body.mfa_required_for_admins === true), "the rule switch saves the company rule");
     await page.getByRole("row", { name: /Omar Haddad/ }).getByRole("button", { name: "Reset" }).click();
@@ -248,7 +261,48 @@ try {
     const sent = posted.filter((x) => x.path.endsWith("/sso/providers")).at(-1)?.body ?? {};
     check(sent.issuer === "https://acme.okta.com" && JSON.stringify(sent.role_map) === JSON.stringify([{ group: "Floor leads", roles: ["agent", "supervisor"] }])
       && !("client_secret" in sent) && sent.create_users === false, "a new provider posts its group rule and no secret when none was typed", sent);
+
+    // Password and session rules on the same page.
+    const rules = page.getByTestId("sign-in-rules");
+    check(norm(await rules.innerText()).includes("Lena Brooks"), "the rules card lists who is locked right now");
+    check(await rules.getByRole("button", { name: "Save rules" }).isDisabled(), "Save waits for a change");
+    await rules.getByLabel("Shortest password").fill("12");
+    await rules.getByRole("switch", { name: /Mix of characters/ }).click();
+    await rules.getByLabel("Lock the account after").fill("5");
+    await rules.getByLabel("Sign out after idle").fill("30");
+    await rules.getByRole("button", { name: "Save rules" }).click();
+    await page.getByText("Sign-in rules saved").waitFor();
+    const put = posted.filter((x) => x.path.endsWith("/sign-in-policy")).at(-1)?.body ?? {};
+    check(put.min_length === 12 && put.require_mix === true && put.block_common === false && put.lockout_attempts === 5 && put.idle_minutes === 30 && put.max_session_hours === null,
+      "Save sends the rules as numbers, an empty field as no limit", put);
+    await rules.getByRole("button", { name: "Unlock" }).click();
+    await rules.getByText("Nobody.").waitFor();
+    check(posted.some((x) => x.path.endsWith("/users/00000000-0000-4000-8000-000000000003/unlock")), "Unlock posts for that person");
+
+    // Account: the company's rules as the hint, and sign out everywhere else.
+    await page.goto(url + "/account");
+    await page.getByText("At least 12 characters. Not one of your last 3 passwords").waitFor();
+    check(true, "Account shows the company's password rules under New password");
+    await page.getByRole("button", { name: "Sign out everywhere else" }).click();
+    await page.getByText("Signed out on every other browser and app").waitFor();
+    check(posted.some((x) => x.path.endsWith("/auth/sessions/revoke")), "Sign out everywhere else posts");
+    v = await axe(page);
+    check(v.length === 0, "axe on Account: no violations", v);
     check(errors.length === 0, "no page errors", errors);
+    await ctx.close();
+  }
+
+  // A locked account says so on the sign-in page.
+  {
+    signedIn = false;
+    loginKind = "account_locked";
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    await page.goto(url + "/login");
+    await passwordStep(page);
+    const alert = norm(await page.getByRole("alert").innerText());
+    check(alert.includes("Too many wrong passwords. Try again in 10 minutes"), "a locked account's sign-in says when to try again", alert);
+    loginKind = "verify";
     await ctx.close();
   }
 

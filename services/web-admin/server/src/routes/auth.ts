@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
-import { hashPassword, passwordProblem, verifyPassword } from "../auth/password.js";
+import { hashPassword, verifyPassword } from "../auth/password.js";
+import { describeRules, passwordProblemFor, REUSED, reusedPassword, rulesFor, sessionFields } from "../auth/policy.js";
 import { isPlatformAdmin, requireUser, type Principal } from "../auth/principal.js";
 import { Mfa } from "../auth/mfa.js";
 import type { SessionData } from "../auth/sessions.js";
@@ -77,6 +78,8 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
         : c.query("SELECT * FROM auth_find_user($1)", [b.email]),
     );
     const u = r.rows[0];
+    // Read for unknown accounts too, so the extra query does not tell them apart.
+    const rules = await rulesFor(ctx.db, u?.id ?? null);
     const ok = await verifyPassword(u?.password_hash ?? null, b.password);
     // E-mail with a company: the account must belong to that company (platform admins belong to none).
     let tenantOk = true;
@@ -87,7 +90,13 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
         tenantOk = !!t.rows[0] && (t.rows[0].slug === b.tenant || String(t.rows[0].sip_domain ?? "").toLowerCase() === b.tenant);
       }
     }
-    if (!u || !ok || u.disabled || !tenantOk) {
+    // Locked after too many wrong passwords (migration 113): only someone who knows the password learns that.
+    if (u && rules.locked_seconds && ok && !u.disabled && tenantOk) {
+      const mins = Math.max(1, Math.ceil(rules.locked_seconds / 60));
+      throw new Problem(423, "account_locked", "Account locked", `Too many wrong passwords. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or ask an administrator to unlock it.`);
+    }
+    if (u && !ok && !rules.locked_seconds && !u.disabled) await ctx.db.platform((c) => c.query("SELECT auth_record_password_failure($1)", [u.id]));
+    if (!u || !ok || u.disabled || !tenantOk || rules.locked_seconds) {
       const what = b.extension ? "The company, extension or password is not correct" : "The e-mail or password is not correct";
       throw new Problem(401, "invalid_credentials", "Sign-in failed", what);
     }
@@ -96,11 +105,29 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
   const recordLogin = (userId: string) => ctx.db.platform((c) => c.query("SELECT auth_record_login($1)", [userId]));
   const mfa = new Mfa(ctx.db, ctx.cfg.mfa);
 
-  /** A browser session for someone fully signed in. */
-  const startSession = async (userId: string, reply: FastifyReply) => {
-    await recordLogin(userId);
-    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now() });
+  /** A browser session for someone fully signed in, idle lifetime from the company's rules (migration 113). */
+  const startSession = async (userId: string, reply: FastifyReply, record = true) => {
+    if (record) await recordLogin(userId);
+    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), ...sessionFields(await rulesFor(ctx.db, userId)) });
     reply.setCookie(SESSION_COOKIE, token, cookieOpts);
+    return token;
+  };
+
+  /**
+   * After "sign out everywhere" or a password change: the device that asked stays signed in with a new session
+   * (a new cookie, or a new token in the answer for native apps); every other session has ended.
+   */
+  const keepThisDevice = async (req: FastifyRequest, reply: FastifyReply, p: Principal) => {
+    const old = req.sessionToken ? await ctx.sessions.get(req.sessionToken) : null;
+    if (req.sessionToken) await ctx.sessions.destroy(req.sessionToken);
+    if (old?.client) {
+      const epoch = (await rulesFor(ctx.db, p.id)).session_epoch;
+      const token = await ctx.sessions.create({ user_id: p.id, created_at: Date.now(), client: old.client, device_name: old.device_name, ttl: old.ttl, epoch });
+      reply.header("Cache-Control", "no-store");
+      return { access_token: token, token_type: "Bearer", expires_in: old.ttl ?? ctx.cfg.clientTokenTtlSeconds };
+    }
+    await startSession(p.id, reply, false);
+    return null;
   };
 
   /** The waiting sign-in behind an mfa_token, or 401 when it has expired. */
@@ -119,6 +146,10 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     const p = new Problem(401, "invalid_code", "The code was not accepted", "Check the code in your authenticator app and try again. Each code works once.");
     return reply.status(401).type("application/problem+json").send({ ...p.body(), mfa_token: next, attempts_left: MFA_MAX_FAILS - fails });
   };
+
+  /** The person's company name, which a password may not contain when common passwords are blocked. */
+  const companyName = async (p: Principal) =>
+    p.tenant_id ? ((await ctx.db.tenant(p.tenant_id, (c) => c.query("SELECT name, slug FROM tenants WHERE id = $1", [p.tenant_id]))).rows[0]?.name ?? null) : null;
 
   /** Migration 066: a made-up demo company (deploy/demo). Read through the tenant's own RLS view of its row. */
   const isDemo = async (tid: string) =>
@@ -236,7 +267,8 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     }
     await recordLogin(userId);
     const ttl = ctx.cfg.clientTokenTtlSeconds;
-    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), client: body.client, device_name: body.device_name, ttl });
+    const epoch = (await rulesFor(ctx.db, userId)).session_epoch;
+    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), client: body.client, device_name: body.device_name, ttl, epoch });
     const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [userId]));
     const u = r.rows[0];
     const p: Principal = { id: u.id, tenant_id: u.tenant_id, email: u.email, display_name: u.display_name, roles: u.roles, sip_subscriber_id: u.sip_subscriber_id };
@@ -274,13 +306,32 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
       if (!(await verifyPassword(r.rows[0]?.password_hash ?? null, body.current_password))) {
         throw badRequest("Current password is not correct", [{ field: "current_password", message: "Not correct" }]);
       }
-      const why = passwordProblem(body.new_password);
+      const rules = await rulesFor(ctx.db, p.id);
+      const why = passwordProblemFor(body.new_password, rules, { email: p.email, display_name: p.display_name, company: await companyName(p) });
       if (why) throw badRequest(why, [{ field: "new_password", message: why }]);
+      if (await reusedPassword(ctx.db, p.id, body.new_password, rules)) throw badRequest(REUSED, [{ field: "new_password", message: REUSED }]);
       const h = await hashPassword(body.new_password);
+      // The trigger of migration 113 ends every session made with the old password; this device keeps going.
       await ctx.db.platform((c) => c.query("SELECT auth_set_own_password($1, $2)", [p.id, h]));
-      return reply.status(204).send();
+      const token = await keepThisDevice(req, reply, p);
+      return token ? reply.send(token) : reply.status(204).send();
     },
   );
+
+  // The rules a new password must meet, in words, for the change-password form.
+  api.get("/auth/password-rules", async (req) => {
+    const p = requireUser(req);
+    const rules = await rulesFor(ctx.db, p.id);
+    return { min_length: rules.min_length, rules: describeRules(rules) };
+  });
+
+  // Sign out on every other browser and phone app; this one stays signed in.
+  api.post("/auth/sessions/revoke", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const p = requireUser(req);
+    await ctx.db.platform((c) => c.query("SELECT auth_revoke_own_sessions($1)", [p.id]));
+    const token = await keepThisDevice(req, reply, p);
+    return token ? reply.send(token) : reply.status(204).send();
+  });
 
   api.get("/auth/jwks.json", async (_req, reply) => {
     reply.header("Cache-Control", "public, max-age=600");

@@ -81,8 +81,10 @@ paths:
         People with two-step sign-in (P6-05, ADR 0035, migration 111), or who must set it up, get no
         session yet: the answer is {ok: false, mfa: verify|setup, mfa_token, expires_in: 300} and
         /auth/login/mfa (or /auth/login/mfa/setup) finishes the sign-in.
+        When the company locks accounts after wrong passwords (migration 113), the right password of a locked
+        account gets 423 account_locked with the minutes left; a wrong one still gets the plain 401.
       requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/LoginRequest" } } } }
-      responses: { "200": { description: "Session cookie set ({ok: true}), or the second step is needed ({ok: false, mfa, mfa_token})" }, "401": { $ref: "#/components/responses/Problem" } }
+      responses: { "200": { description: "Session cookie set ({ok: true}), or the second step is needed ({ok: false, mfa, mfa_token})" }, "401": { $ref: "#/components/responses/Problem" }, "423": { $ref: "#/components/responses/Problem" } }
   /auth/login/mfa:
     post:
       security: []
@@ -186,9 +188,17 @@ paths:
       responses: { "201": { description: "{company, admin}; sets the session cookie" }, "409": { description: "Already set up, or not an appliance" }, "422": { description: Field errors } }
   /auth/password:
     post:
-      summary: "Change own password (new one 5 to 256 characters)"
+      summary: "Change own password. The new one meets the company's rules (GET /auth/password-rules) and is not one of the last history_count; 422 says which rule. Every other session of the person ends; this device keeps going (a new cookie, or for a bearer token 200 {access_token, token_type, expires_in} with a new token)."
       requestBody: { content: { application/json: { schema: { type: object, properties: { current_password: { type: string }, new_password: { type: string } } } } } }
-      responses: { "204": { description: Changed }, "422": { $ref: "#/components/responses/Problem" } }
+      responses: { "200": { description: "Changed (bearer token: the new token)" }, "204": { description: Changed }, "422": { $ref: "#/components/responses/Problem" } }
+  /auth/password-rules:
+    get:
+      summary: "The rules the signed-in person's new password must meet (migration 113): {min_length, rules: [sentences]}."
+      responses: { "200": { description: OK }, "401": { $ref: "#/components/responses/Problem" } }
+  /auth/sessions/revoke:
+    post:
+      summary: "Sign out everywhere else (5/min): every other browser session and app token of the person ends; this one continues (a new cookie, or 200 with a new access_token for a bearer token). Audited auth.signed_out_everywhere."
+      responses: { "200": { description: "Bearer token: the new token" }, "204": { description: Done } }
   /auth/jwks.json: { get: { security: [], summary: Public Ed25519 keys for service JWTs (ADR 0003 §5), responses: { "200": { description: JWKS } } } }
   /platform/tenants:
     get: { summary: List tenants (platform admin), responses: { "200": { description: OK } } }
@@ -339,6 +349,24 @@ paths:
     put:
       summary: "Body {mfa_required_for_admins: boolean}. Audited security.mfa_policy_changed. Administrators without it set it up at their next sign-in."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/sign-in-policy:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Password and session rules (tenant admins; P6-05, migration 113): {min_length (5-64), require_mix (three of lower, upper, digit, symbol), block_common (well-known passwords, runs, the person's name, e-mail or company name), history_count (0-24), lockout_attempts (0 off, or 3-50), lockout_minutes (1-1440), idle_minutes (5-10080 or null = appliance default), max_session_hours (1-720 or null = none; console sessions only), updated_at, default_idle_minutes, app_token_days, summary: [sentences], locked: [{id, email, display_name, locked_until}]}. Defaults are the behaviour before the rules existed."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    put:
+      summary: "Body: any of the rule fields above (absent keeps). Answers like GET. Audited security.sign_in_policy_changed with {field: {from, to}}. Applies to new passwords and new sessions."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/users/{uid}/unlock:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: "Lift a lock left by wrong passwords (tenant admins). Audited admin.user_unlocked."
+      responses: { "204": { description: Unlocked }, "403": { $ref: "#/components/responses/Problem" }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/users/{uid}/sign-out:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: "End every browser session and app token of a person (tenant admins; not oneself: 422). Audited admin.user_signed_out."
+      responses: { "204": { description: Signed out }, "403": { $ref: "#/components/responses/Problem" }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/users/{uid}/mfa/reset:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
     post:

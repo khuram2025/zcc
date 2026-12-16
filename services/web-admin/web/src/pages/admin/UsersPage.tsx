@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, Download, KeyRound, MoreHorizontal, Pencil, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, UserX, Users } from "lucide-react";
+import { Check, Download, KeyRound, LockOpen, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, UserX, Users } from "lucide-react";
 import { api, ApiError, del, errorText, patch, post } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
@@ -82,6 +82,26 @@ export function UsersPage() {
     }
   }
 
+  // Password and session rules (P6-05, migration 113): lift a lock left by wrong passwords; end every session.
+  async function unlock(u: WebUser) {
+    try {
+      await post(`/tenants/${tid}/users/${u.id}/unlock`);
+      toast.success(`${u.display_name} can sign in again`);
+      refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
+  async function signOut(u: WebUser) {
+    try {
+      await post(`/tenants/${tid}/users/${u.id}/sign-out`);
+      toast.success(`${u.display_name} is signed out on every browser and app`);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
   async function toggleDisabled(u: WebUser) {
     try {
       await patch(`/tenants/${tid}/users/${u.id}`, { disabled: !u.disabled });
@@ -153,7 +173,7 @@ export function UsersPage() {
                   <Td><div className="flex flex-wrap gap-1">{u.roles.map((r) => <Badge key={r} tone={ROLE_TONE[r]}>{ROLE_LABEL[r]}</Badge>)}</div></Td>
                   <Td>{u.extension ? <span className="font-mono font-medium">{u.extension}</span> : <span className="text-muted-fg">None</span>}</Td>
                   <Td>
-                    {u.disabled ? <Badge tone="neutral">Disabled</Badge> : <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-success"><span className="h-1.5 w-1.5 rounded-full bg-success" />Active</span>}
+                    {u.disabled ? <Badge tone="neutral">Disabled</Badge> : u.locked_until ? <Badge tone="warning">Locked</Badge> : <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-success"><span className="h-1.5 w-1.5 rounded-full bg-success" />Active</span>}
                   </Td>
                   <Td className="text-muted-fg">{relative(u.last_login_at)}</Td>
                   {canEdit && (
@@ -164,6 +184,8 @@ export function UsersPage() {
                           <MenuItem icon={<Pencil />} onSelect={() => open(u)}>Edit</MenuItem>
                           <MenuItem icon={<KeyRound />} onSelect={() => resetPassword(u)}>Reset password</MenuItem>
                           {u.mfa_enabled && u.id !== me?.user.id && <MenuItem icon={<RotateCcw />} onSelect={() => resetMfa(u)}>Reset two-step sign-in</MenuItem>}
+                          {u.locked_until && <MenuItem icon={<LockOpen />} onSelect={() => unlock(u)}>Unlock</MenuItem>}
+                          {u.id !== me?.user.id && !u.disabled && <MenuItem icon={<LogOut />} onSelect={() => signOut(u)}>Sign out everywhere</MenuItem>}
                           {u.id !== me?.user.id && <MenuItem icon={u.disabled ? <Check /> : <UserX />} onSelect={() => toggleDisabled(u)}>{u.disabled ? "Enable sign-in" : "Disable sign-in"}</MenuItem>}
                           {u.id !== me?.user.id && (
                             <>

@@ -15,6 +15,7 @@ import { authRoutes, SESSION_COOKIE } from "./routes/auth.js";
 import { mfaRoutes } from "./routes/mfa.js";
 import { accessRoutes } from "./routes/access.js";
 import { ssoRoutes } from "./routes/sso.js";
+import { signInPolicyRoutes } from "./routes/sign-in-policy.js";
 import { platformRoutes } from "./routes/platform.js";
 import { tenantRoutes } from "./routes/tenant.js";
 import { auditRoutes } from "./routes/audit.js";
@@ -134,9 +135,13 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     const s = await ctx.sessions.get(token);
     // A sign-in still waiting for its second step (ADR 0035) is nobody yet.
     if (!s || s.mfa_pending || s.sso || !s.user_id) return;
-    const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [s.user_id]));
+    const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_session($1)", [s.user_id]));
     const u = r.rows[0];
-    if (!u || u.disabled) {
+    // Signed out everywhere (or the password changed) since this session began; or a console session past the
+    // company's longest lifetime (migration 113). Phone apps keep their own lifetime.
+    const revoked = u && (s.epoch ?? 0) < u.session_epoch;
+    const tooOld = u?.max_session_hours && !s.client && Date.now() - s.created_at > u.max_session_hours * 3_600_000;
+    if (!u || u.disabled || revoked || tooOld) {
       await ctx.sessions.destroy(token);
       return;
     }
@@ -180,6 +185,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     await mfaRoutes(api, ctx);
     await accessRoutes(api, ctx);
     await ssoRoutes(api, ctx);
+    await signInPolicyRoutes(api, ctx);
     await siteRoutes(api, ctx);
     await platformRoutes(api, ctx);
     await tenantRoutes(api, ctx);

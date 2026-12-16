@@ -26,6 +26,8 @@ export interface WebUser {
   first_name?: string | null; last_name?: string | null; mobile?: string | null; language?: string | null; time_zone?: string | null;
   /** Two-step sign-in is on (migration 111). */
   mfa_enabled?: boolean;
+  /** Locked after too many wrong passwords until then (migration 113), or null. */
+  locked_until?: string | null;
 }
 
 export interface Cdr {

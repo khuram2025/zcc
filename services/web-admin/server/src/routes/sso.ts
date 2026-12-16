@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import type { Ctx } from "../app.js";
 import { hashPassword } from "../auth/password.js";
+import { rulesFor, sessionFields } from "../auth/policy.js";
 import { requireTenant } from "../auth/principal.js";
 import { authorizeUrl, discover, emailOf, finish, forgetProvider, groupsOf, randomToken, rolesFor, type TenantRole } from "../auth/oidc.js";
 import { audit } from "../lib/audit.js";
@@ -111,7 +112,7 @@ export async function ssoRoutes(api: FastifyInstance, ctx: Ctx) {
     const r = (await ctx.db.platform((c) => c.query("SELECT user_id, outcome FROM auth_sso_sign_in($1, $2, $3, $4, $5, $6, $7)",
       [p.id, claims.sub, emailOf(claims), name, groups, roles, unusable]))).rows[0];
     if (!r || (r.outcome !== "signed_in" && r.outcome !== "created")) return back(reply, (SSO_ERRORS as readonly string[]).includes(r?.outcome) ? r.outcome : "failed");
-    const token = await ctx.sessions.create({ user_id: r.user_id, created_at: Date.now(), via: "sso" });
+    const token = await ctx.sessions.create({ user_id: r.user_id, created_at: Date.now(), via: "sso", ...sessionFields(await rulesFor(ctx.db, r.user_id)) });
     reply.setCookie(SESSION_COOKIE, token, { path: "/", httpOnly: true, secure: ctx.cfg.cookieSecure, sameSite: "strict", maxAge: ctx.cfg.sessionTtlSeconds });
     req.log.info({ user: r.user_id, provider: p.id, outcome: r.outcome }, "sso sign-in");
     // The session cookie is SameSite=Strict, so a redirect that came from the provider's site would not send it

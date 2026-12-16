@@ -13,11 +13,12 @@ import { Switch } from "@/components/ui/switch";
 import { PageHeader, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { AccessReportCard } from "@/components/AccessReport";
 import { SsoCard } from "@/components/SsoSettings";
+import { SignInRulesCard } from "@/components/SignInRules";
 import { MfaOn } from "@/components/TwoStep";
 
 // Sign-in and access (build plan P6-05, ADR 0035). The company's rule for two-step sign-in (migration 111), who of
-// its administrators has it, a reset for someone who lost their phone, single sign-on providers (112), and the
-// access report: who can do what.
+// its administrators has it, a reset for someone who lost their phone, password and session rules (113), single
+// sign-on providers (112), and the access report: who can do what.
 
 interface Security {
   mfa_required_for_admins: boolean; updated_at: string | null; platform_admins_required: boolean; secrets_encrypted: boolean;
@@ -99,6 +100,8 @@ export function SecurityPage() {
           )}
         </CardBody>
       </Card>
+
+      <SignInRulesCard tid={tid} />
 
       <SsoCard tid={tid} />
 

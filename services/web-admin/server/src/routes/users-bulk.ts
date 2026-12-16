@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
-import { generatePassword, hashPassword } from "../auth/password.js";
+import { hashPassword } from "../auth/password.js";
+import { DEFAULT_RULES, generateFor, type SignInRules } from "../auth/policy.js";
 import { audit } from "../lib/audit.js";
 import { badRequest } from "../lib/problem.js";
 import type { Tx } from "../lib/db.js";
@@ -255,7 +256,9 @@ async function importRows(
       if (r.extension) add("sip_subscriber_id", subId);
       if (sets.length) await c.query(`UPDATE web_users SET ${sets.join(", ")}, updated_at = now() WHERE id = $1`, vals);
     } else {
-      const password = generatePassword(16);
+      // Long and mixed enough for the company's password rules (migration 113).
+      const pol = (await c.query("SELECT min_length, require_mix FROM auth_sign_in_policy WHERE tenant_id = $1", [tid])).rows[0];
+      const password = generateFor({ ...DEFAULT_RULES, ...(pol ?? {}) } as SignInRules);
       const h = await hashPassword(password);
       const x = await c.query(
         `INSERT INTO web_users (tenant_id, email, display_name, password_hash, roles, sip_subscriber_id, first_name, last_name, mobile, language, time_zone, disabled)

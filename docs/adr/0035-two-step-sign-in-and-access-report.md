@@ -104,11 +104,41 @@ them; SAML is left for a customer that has only SAML.
   followed); use app roles or group filtering in the app registration. An `http://` issuer is allowed for labs
   and is flagged "not encrypted" on the page.
 
+### 7. Password and session rules (migration 113)
+
+- `auth_sign_in_policy`, one row per company, set on the Sign-in and access page: shortest password (5-64),
+  a mix of character kinds (three of four), refusing easy guesses (a short built-in list of the most leaked
+  passwords and product words, runs such as `abcd`/`1234`, a repeated character, and the person's e-mail, name
+  or the company's name), how many earlier passwords are refused (0-24), lock after N wrong passwords in a row
+  (0 = never, else 3-50) for M minutes, console idle lifetime and longest console session. Every default is the
+  behaviour before the rules existed, so turning them on is the administrator's choice. No forced periodic
+  change: NIST SP 800-63B advises against it, so the rules do not offer it.
+- The password text is checked in web-admin and never reaches the database. Earlier hashes are kept by a trigger
+  on `web_users` (whatever path changed the password: the person, an administrator, a script) in
+  `auth_password_history`, which the app role cannot read; `auth_password_hashes()` hands web-admin the current
+  and recent hashes for the reuse check (Argon2id verify of each, at most 24).
+- Lock: `auth_record_password_failure()` counts wrong passwords for a known account and sets `locked_until` at
+  the limit (audited `auth.account_locked`). A finished sign-in or a new password clears the count. While locked,
+  only the right password learns that (423 `account_locked` with the minutes left); a wrong one gets the usual
+  401, so a stranger learns nothing new. The lock is a denial-of-service lever for someone who knows an e-mail,
+  which is why it is off by default, time-limited, and an administrator can unlock (Users or the rules card).
+  Single sign-on is not locked here; the provider has its own rules.
+- Sessions: each session records the person's `session_epoch` when it starts; the request hook signs out any
+  session whose number is lower than the person's current one. A password change raises it (trigger), as do
+  "Sign out everywhere else" on Account (the asking device gets a fresh session or token) and "Sign out
+  everywhere" for a person in Users. A counter rather than a time, so web-admin's and the database's clocks need
+  not agree. Idle lifetime becomes the session's sliding TTL in the session store; the longest session is checked
+  by the hook against the session's start, for console sessions only, so the phone and desktop apps keep
+  ringing (their own idle lifetime, CLIENT_TOKEN_TTL_DAYS, still applies). Both apply to sessions started after
+  the change.
+- Platform admins follow the defaults (no company); generated passwords (new people, resets, CSV import) are made
+  long and mixed enough for the company's rules.
+
 ## Consequences
 
 - No outside service, no new dependency (Node's crypto; the QR encoder is about 200 lines in the console).
 - Losing both the phone and the recovery codes needs an administrator's reset; losing the only administrator's
   phone and codes needs a platform admin (or, on an appliance, the operations runbook).
-- Not in this part: SAML and OIDC sign-in (Microsoft Entra ID needs the customer's tenant, so its acceptance is
-  external), directory sync, password policy settings beyond the current minimum, session lists, and roles scoped
-  to queues (the report states that supervisors see every queue of the company).
+- Not in this part: SAML (OIDC is section 6; Microsoft Entra ID needs the customer's tenant, so its acceptance is
+  external), directory sync, a list of one's sessions by device (section 7 ends them all instead), and roles
+  scoped to queues (the report states that supervisors see every queue of the company).

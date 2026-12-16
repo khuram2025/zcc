@@ -89,4 +89,7 @@ PY
 then bad "identity: stack file breaks ADR 0025 (see above)"; id_failed=1; fi
 [ $id_failed = 0 ] && ok "identity: no static gateway token; signing keys wired for every gateway caller"
 
+# P7-01: the acceptance journey map names only checks and browser tests that exist.
+if out=$(bash tests/journeys_test.sh --lint 2>&1); then ok "$out"; else echo "$out"; bad "journeys: tests/journeys/journeys.json is out of step with the tests"; fi
+
 exit $failed

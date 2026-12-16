@@ -69,6 +69,11 @@ npx tsx e2e/ai-permissions.e2e.ts
 # red on the next poll, AI action feed, actions per hour, header buttons, supervisor view, axe. Stub API.
 npx tsx e2e/integrations-overview.e2e.ts
 
+# Integrations platform screens (P3-10, P3-13, P3-14): courier action from its template with test, allowed
+# addresses, changes waiting for a system, API keys shown once and revoked, webhooks with delivery
+# statistics and signing secret, supervisor view, axe light/dark at 320/768/1440. Stubbed services.
+npx tsx e2e/integrations-platform.e2e.ts
+
 # Customer satisfaction (P1-03) in Analytics > Conversations: score tiles, scores given, by channel, agent,
 # AI agent and queue, the batch's dimensions, the empty-period hint, axe. Stubbed reporting.
 npx tsx e2e/analytics-satisfaction.e2e.ts

@@ -451,6 +451,16 @@ class Seed:
                                                   "customer_sentiment", "evaluated_at", "created_at", "updated_at"])
         C["ievent"] = Copy("insight_evaluation_events", ["tenant_id", "evaluation_id", "kind", "by_user", "by_role", "score_pct",
                                                          "created_at"])
+        # Rayan's campaign (P7-08): the dialer's view of the same outbound calls (records and attempts).
+        C["dial_rec"] = Copy("dialer_records", ["id", "tenant_id", "campaign_id", "list_id", "phone_e164", "timezone",
+                                                "fields", "external_ref", "status", "attempts", "outcome_counts",
+                                                "next_attempt_at", "last_outcome", "last_attempt_at", "created_at", "updated_at"])
+        C["dial_att"] = Copy("dialer_attempts", ["id", "tenant_id", "campaign_id", "record_id", "list_id", "mode", "call_id",
+                                                 "phone_e164", "attempt_no", "created_at", "dialed_at", "answered_at", "ended_at",
+                                                 "outcome", "hangup_cause", "talk_seconds", "ai_agent_id", "ai_session_id",
+                                                 "ai_started_at", "ai_ended_at", "ai_outcome", "ai_flow_outcome",
+                                                 "ai_handoff_reason", "ai_disclosed"])
+        self.ray_records: dict[str, dict] = {}
         self.C = C
         self.pending_logout: dict[str, list] = {}
         self.stats = {"calls": 0, "answered": 0, "abandoned": 0, "ai": 0, "contained": 0, "sla_in": 0, "legs": 0}
@@ -473,6 +483,7 @@ class Seed:
             self._day(day0, d, frac, secs, insight_from)
         for rows in self.pending_logout.values():
             C["states"].add(*rows)
+        self._rayan_campaign()
         self.copies += list(C.values())
 
     @staticmethod
@@ -763,14 +774,69 @@ class Seed:
                           round(r.uniform(2, 15), 2), round(r.uniform(0, 0.5), 2), "mobile", None, end)
             C["calls"].add(TID, call_id, None, "outbound", D.MAIN_NUMBER, D.NAME, cust["phone"], [], None, None, None, t, ans, end,
                            int(dur), int((end - ans).total_seconds()) if ans else 0, "NORMAL_CLEARING" if reached else "NO_ANSWER", False)
+            outcome = session = None
             if reached:
                 contain = ray["contain_start"] + (ray["contain_end"] - ray["contain_start"]) * frac
                 outcome = "contained" if r.random() < contain else "handoff"
-                C["ai"].add(TID, r.uuid(), call_id, "voice", ray["name"], cust["lang"], "Payment reminder", ans, end,
+                session = r.uuid()
+                C["ai"].add(TID, session, call_id, "voice", ray["name"], cust["lang"], "Payment reminder", ans, end,
                             round((end - ans).total_seconds(), 1), r.randint(3, 9), outcome,
                             "caller_request" if outcome == "handoff" else None,
                             self.queues["billing"]["name"] if outcome == "handoff" else None, None, ray["id"], [cust["lang"]],
                             1, 0, "appliance")
+            self._rayan_attempt(cust, call_id, t, ans, end, outcome, session)
+
+    # The campaign's ids are derived from fixed names (uuid5), not drawn from the seed's random stream, so adding
+    # it left every other row of the company unchanged.
+    RAYAN_CAMPAIGN = str(uuid.uuid5(uuid.UUID(D.TENANT_ID), "campaign/payment_reminders"))
+    RAYAN_LIST = str(uuid.uuid5(uuid.UUID(D.TENANT_ID), "campaign/payment_reminders/list"))
+
+    def _rayan_attempt(self, cust, call_id, t, ans, end, ai_outcome, session):
+        """One dial of Rayan's campaign: a record per customer, an attempt per call (same call id as the CDR)."""
+        rec = self.ray_records.get(cust["phone"])
+        if rec is None:
+            rec = self.ray_records[cust["phone"]] = dict(
+                id=str(uuid.uuid5(uuid.UUID(self.RAYAN_CAMPAIGN), cust["phone"])), cust=cust, attempts=0, counts={},
+                first=t, last=t, last_outcome=None, flow=None)
+        rec["attempts"] += 1
+        out = "connected" if ans else "no_answer"
+        rec["counts"][out] = rec["counts"].get(out, 0) + 1
+        rec["last"], rec["last_outcome"] = t, out
+        flow = None
+        if ai_outcome == "contained":
+            # what the caller agreed to: derived from the call id, so no extra random draws
+            flow = ("paid", "promised", "promised", "resolved")[int(call_id[:2], 16) % 4]
+            rec["flow"] = flow
+        elif ai_outcome == "handoff":
+            flow = "handoff"
+        talk = int((end - ans).total_seconds()) if ans else None
+        self.C["dial_att"].add(str(uuid.uuid5(uuid.UUID(self.RAYAN_CAMPAIGN), call_id)), TID, self.RAYAN_CAMPAIGN, rec["id"],
+                               self.RAYAN_LIST, "ai_agent", call_id, cust["phone"], rec["attempts"], t, t, ans, end, out,
+                               "NORMAL_CLEARING" if ans else "NO_ANSWER", talk, "rayan" if ans else None, session,
+                               ans, end if ans else None, ai_outcome, flow,
+                               "caller_request" if ai_outcome == "handoff" else None, True if ans else None)
+
+    def _rayan_campaign(self):
+        """Rayan's payment reminder campaign, paused so the appliance never places these calls for real."""
+        recs = self.ray_records.values()
+        first = min((x["first"] for x in recs), default=self.now)
+        self.sql.append(
+            f"INSERT INTO dialer_campaigns (id, tenant_id, name, description, mode, status, status_reason, default_country, "
+            f"caller_id_number, caller_id_name, priority, settings, ai_agent_id, created_at, updated_at) VALUES "
+            f"({q(self.RAYAN_CAMPAIGN)}, {q(TID)}, 'payment_reminders', "
+            f"'Rayan calls customers whose installment is due and offers a payment link by SMS (demo data).', 'ai_agent', "
+            f"'paused', 'Demo company: paused so no real calls are placed', 'AE', {q(D.MAIN_NUMBER)}, 'Northwind', 5, "
+            f"{q(json.dumps({'source': 'Northwind order system (demo)', 'ai': {'max_concurrent': 5}}))}, 'rayan', "
+            f"{q((first - timedelta(days=1)).isoformat())}, {q(self.now.isoformat())});")
+        self.sql.append(
+            f"INSERT INTO dialer_lists (id, tenant_id, campaign_id, name, source, added, created_at) VALUES "
+            f"({q(self.RAYAN_LIST)}, {q(TID)}, {q(self.RAYAN_CAMPAIGN)}, 'Installments due', 'integration', {len(self.ray_records)}, "
+            f"{q((first - timedelta(days=1)).isoformat())});")
+        for x in recs:
+            c = x["cust"]
+            self.C["dial_rec"].add(x["id"], TID, self.RAYAN_CAMPAIGN, self.RAYAN_LIST, c["phone"], D.TIME_ZONE,
+                                   {"name": c["name"], "language": c["lang"]}, c["id"], "done", x["attempts"], x["counts"],
+                                   x["last"], x["last_outcome"], x["last"], x["first"] - timedelta(days=1), x["last"])
 
     def _states(self, plan):
         C = self.C

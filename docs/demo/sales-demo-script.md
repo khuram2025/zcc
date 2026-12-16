@@ -1,6 +1,6 @@
 # Sales demo script (Northwind Demo)
 
-A 20-minute walk through the console that follows the sales deck, slide by slide, on a ZenConnect
+A 25-minute walk through the console that follows the sales deck, slide by slide, on a ZenConnect
 appliance with the Northwind Demo company (build plan P7-08). It needs no engineer once the appliance is
 set up: the presenter only signs in and clicks. Everything shown is invented demo data; every page of
 the demo company carries a "Demo data" pill.
@@ -13,7 +13,7 @@ Paths below are after the console address, for example `https://<appliance>/nort
    history up to the present, so "today" and "yesterday" have data. Never reset while someone is presenting.
 2. Get the sign-ins from the appliance owner. They are kept on the appliance in
    `deploy/compose/secrets/northwind-logins.txt` (one web password for every Northwind person). Use:
-   - a supervisor (extension 2101) for scenes 1, 3-6 and 8-10;
+   - a supervisor (extension 2101) for scenes 1, 3-6 and 8-11;
    - an agent (extension 2001, Aisha Rahman) in a second browser window for scene 2.
 3. Open both windows, sign in, and check the wallboard shows waiting callers and agents changing state.
    If it does not, the live simulator is off: ask the owner to check `LIVE_SIMULATOR=demo` in `.env`.
@@ -30,9 +30,10 @@ Paths below are after the console address, for example `https://<appliance>/nort
 | 5 | AI agents | `/northwind/ai-agents` | Noor, Sami, Huda and Rayan: instructions, versions, who they hand over to | "AI agents answer first, in Arabic or English, and hand over with a brief when a person is needed." |
 | 6 | Knowledge | `/northwind/ai-agents/knowledge` | The 20 English and 8 Arabic articles the AI agents answer from | "They answer only from the company's own articles." |
 | 7 | Messaging | `/northwind/inbox` (agent window) | Chat, WhatsApp and e-mail conversations with AI summaries and drafts | "One inbox for every written channel, with the same customer history as calls." |
-| 8 | Integrations | `/northwind/integrations` | The order system connection, its actions and the record of every run | "Every action an AI or a person runs in your systems is listed here." |
-| 9 | Always on | `/northwind/analytics` | Ask AI: "How many calls were answered outside office hours last month?" (office hours 08:00-22:00, Routing > Business hours) | "After hours nobody waits: the AI agents answer and the morning team sees what happened." |
-| 10 | Quality | `/northwind/quality` | Scores for every analysed call, coaching | "Every call is scored, not a sample of two percent." |
+| 8 | Campaigns | `/northwind/campaigns` | Rayan's "payment_reminders" AI campaign: its list, every attempt and what customers agreed to (paid, promised, handed over) | "AI agents can call out too: here is what Rayan's reminders achieved." Do not press Start: the campaign is paused on purpose |
+| 9 | Integrations | `/northwind/integrations` | The order system connection, its actions and the record of every run | "Every action an AI or a person runs in your systems is listed here." |
+| 10 | Always on | `/northwind/analytics` | Ask AI: "How many calls were answered outside office hours last month?" (office hours 08:00-22:00, Routing > Business hours) | "After hours nobody waits: the AI agents answer and the morning team sees what happened." |
+| 11 | Quality | `/northwind/quality` | Scores for every analysed call, coaching | "Every call is scored, not a sample of two percent." |
 
 Close on the appliance slide: everything shown ran on one server on site, with the company's own data.
 
@@ -52,8 +53,8 @@ Close on the appliance slide: everything shown ran on one server on site, with t
 - Spoken Arabic and English on live calls and live translation: the appliance runs offline mock speech
   and AI models until a provider is approved.
 - Recordings: recorded calls in the demo point at audio files that do not exist.
-- Campaigns (deck slide "Campaigns"): the demo company has Rayan's past outbound calls in its reports but
-  no campaign on the Campaigns page yet. Skip that slide's screen until the demo seed has one.
+- Starting a campaign: Rayan's campaign is paused so the appliance never places these calls; show its
+  results, do not start it.
 
 ## After the demo
 

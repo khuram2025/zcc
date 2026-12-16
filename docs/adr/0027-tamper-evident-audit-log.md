@@ -71,11 +71,26 @@ row naming their `run_id`.
 50,000 matching rows with each row's chain position and hash, and is itself audited
 (`audit.export`). An exported file can be compared with the database later: the hashes must match.
 
+### 5. Receipts: the outside copy (P6 hardening)
+
+`GET /tenants/{tid}/audit/integrity/receipt` (company admins and auditors) returns the chain head as a
+small JSON file, `{format: "zenconnect-audit-receipt/1", company_id, company_name, seq, hash, sealed_at,
+issued_at}`, to keep outside the appliance (an auditor's mail, a ticket, a SIEM). `POST .../receipt-check`
+with that file finds the entry at `seq` and compares its row hash, and runs the chain check:
+`matches`, `changed` (the entry or one before it changed and the chain was recomputed), `missing`,
+`not_reached` (the chain is shorter than the receipt) or `chain_broken`. Because each hash covers every
+earlier row, a matching receipt proves nothing up to that position changed, even after a superuser
+recomputed every hash and the head. Issuing and checking are audited (`audit.receipt_issued`,
+`audit.receipt_checked`). Console: Audit log, chain card, "Receipt" and "Check a receipt". Tested by
+`server/test/audit-chain.test.ts` (rewrite from scratch passes the chain check but not the receipt) and
+`tests/phase6n_test.sh` on a running stack.
+
 ## Limits
 
-- A database superuser can rewrite a whole chain and its head consistently. The published and logged
-  head hashes are the outside copy that exposes this; keeping them (log shipping, the event stream, a
-  SIEM) is part of the operator's setup (P6 hardening), not of this change.
+- A database superuser can rewrite a whole chain and its head consistently. Receipts (section 5), and the
+  published and logged head hashes, are the outside copy that exposes this. Someone has to keep them
+  outside: a receipt a month in the auditor's mail is enough; automatic shipping to a SIEM is the
+  operator's setup.
 - Rows written in the last minute are not sealed yet; the check counts them as `unsealed`.
 - Arguments and results of AI actions are never in the audit log (ADR 0023): they can hold customer
   data. "Before and after" values are recorded where the run log keeps them for undo (072), and the

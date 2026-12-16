@@ -184,6 +184,50 @@ suite("Audit log chain and checks (P3-05)", () => {
     expect(ex.body.items[0].action).toBe("audit.export");
   });
 
+  it("a receipt kept outside exposes a chain rewritten from scratch", async () => {
+    const admin = await as("admin@umbrella.test");
+    const tid = t.umbrella!;
+    await keeper.seal();
+    const rc = await admin.get(`/tenants/${tid}/audit/integrity/receipt`);
+    expect(rc.status).toBe(200);
+    expect(rc.headers["content-disposition"]).toMatch(/audit-receipt-\d+\.json/);
+    const receipt = rc.body as { format: string; company_id: string; seq: number; hash: string };
+    expect(receipt).toMatchObject({ format: "zenconnect-audit-receipt/1", company_id: tid, company_name: "umbrella" });
+    const check = (b: unknown) => admin.post(`/tenants/${tid}/audit/integrity/receipt-check`, b);
+    expect((await check(receipt)).body).toMatchObject({ outcome: "matches", match: true, chain_ok: true, seq: receipt.seq });
+    // Newer entries do not change an older receipt.
+    await keeper.seal();
+    expect((await check(receipt)).body.outcome).toBe("matches");
+    // Wrong receipts are refused or reported.
+    expect((await check({ ...receipt, hash: "x" })).status).toBe(422);
+    expect((await check({ ...receipt, seq: 0 })).status).toBe(422);
+    expect((await check({ ...receipt, format: "other/1" })).status).toBe(422);
+    expect((await check({ ...receipt, company_id: t.acme })).body.title).toBe("Receipt of another company");
+    expect((await check({ ...receipt, hash: "0".repeat(64) })).body.outcome).toBe("changed");
+    expect((await check({ ...receipt, seq: 999999 })).body.outcome).toBe("not_reached");
+
+    // A database superuser edits an old entry and recomputes every hash and the head: the chain check passes...
+    const first = (await rows(tid))[0]!;
+    await dbi.admin.query(`UPDATE audit_log SET detail = detail || '{"note":"rewritten"}' WHERE id = $1`, [first.id]);
+    await dbi.admin.query(`DO $$ DECLARE r record; prev text := repeat('0', 64); h text; BEGIN
+      FOR r IN SELECT * FROM audit_log WHERE tenant_id = '${tid}' AND seal_seq IS NOT NULL ORDER BY seal_seq LOOP
+        h := audit_row_hash(prev, audit_row_canon(r.id, r.tenant_id, r.actor_user_id, r.action, r.target, r.detail, r.at));
+        UPDATE audit_log SET prev_hash = prev, row_hash = h WHERE id = r.id; prev := h;
+      END LOOP;
+      UPDATE audit_chain_heads SET last_hash = prev WHERE tenant_id = '${tid}'; END $$`);
+    expect((await admin.post(`/tenants/${tid}/audit/integrity/check`)).body.ok).toBe(true);
+    // ...but the receipt from before no longer matches.
+    const after = (await check(receipt)).body;
+    expect(after).toMatchObject({ outcome: "changed", match: false, chain_ok: true });
+    expect(after.hash_now).not.toBe(receipt.hash);
+    const logged = (await dbi.admin.query("SELECT detail FROM audit_log WHERE tenant_id = $1 AND action = 'audit.receipt_checked' ORDER BY id DESC LIMIT 1", [tid])).rows[0];
+    expect(logged.detail).toMatchObject({ outcome: "changed", seq: receipt.seq });
+    // Supervisors cannot read or check receipts.
+    const sup = await as("sup@umbrella.test");
+    expect((await sup.get(`/tenants/${tid}/audit/integrity/receipt`)).status).toBe(403);
+    expect((await sup.post(`/tenants/${tid}/audit/integrity/receipt-check`, receipt)).status).toBe(403);
+  });
+
   it("is for company administrators of their own company only", async () => {
     const sup = await as("sup@acme.test");
     expect((await sup.get(`/tenants/${t.acme}/audit`)).status).toBe(403);

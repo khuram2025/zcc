@@ -143,6 +143,47 @@ export async function auditRoutes(api: FastifyInstance, ctx: Ctx) {
     });
   });
 
+  // Receipt: the chain's current position and hash, for keeping outside the appliance (an auditor's e-mail,
+  // a ticket, a SIEM). Someone able to rewrite the whole database can recompute every hash, but not make an old
+  // receipt match again: checking it later shows whether anything up to that position changed (ADR 0027 s7).
+  api.get<P>("/tenants/:tid/audit/integrity/receipt", async (req, reply) => {
+    const { tid } = req.params;
+    const { principal } = await requireTenant(req, ctx.db, tid, SECURITY_READERS);
+    const out = await ctx.db.tenant(tid, async (c) => {
+      const h = await c.query("SELECT h.last_seq::text AS seq, h.last_hash AS hash, h.sealed_at, t.name FROM audit_chain_heads h JOIN tenants t ON t.id = h.tenant_id LIMIT 1");
+      if (!h.rows[0]) return null;
+      await audit(c, tid, principal.id, "audit.receipt_issued", `tenant/${tid}`, { seq: Number(h.rows[0].seq), hash: h.rows[0].hash });
+      return h.rows[0];
+    });
+    if (!out) throw new Problem(409, "nothing_sealed", "Nothing sealed yet", "Entries are sealed into the chain within a minute of being written. Try again shortly.");
+    void reply.header("content-disposition", `attachment; filename="audit-receipt-${out.seq}.json"`);
+    return { format: RECEIPT_FORMAT, company_id: tid, company_name: out.name, seq: Number(out.seq), hash: out.hash, sealed_at: out.sealed_at, issued_at: new Date().toISOString() };
+  });
+
+  // Check a receipt kept outside: is the entry at that position still the one it was, and is the chain whole?
+  api.post<P & { Body: unknown }>("/tenants/:tid/audit/integrity/receipt-check", async (req) => {
+    const { tid } = req.params;
+    const { principal } = await requireTenant(req, ctx.db, tid, SECURITY_READERS);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const seq = typeof b.seq === "number" ? b.seq : typeof b.seq === "string" && /^\d{1,18}$/.test(b.seq) ? Number(b.seq) : NaN;
+    if (!Number.isSafeInteger(seq) || seq < 1) throw bad("seq is the receipt's position, a whole number from 1");
+    if (typeof b.hash !== "string" || !/^[0-9a-f]{64}$/.test(b.hash)) throw bad("hash is the receipt's 64-character fingerprint");
+    if (b.format !== undefined && b.format !== RECEIPT_FORMAT) throw bad(`this is not a ZenConnect audit receipt (format ${RECEIPT_FORMAT})`);
+    if (b.company_id !== undefined && b.company_id !== tid) throw new Problem(422, "other_company", "Receipt of another company", "This receipt was issued for another company.");
+    const hash = b.hash;
+    return ctx.db.tenant(tid, async (c) => {
+      const row = await c.query("SELECT id::text, row_hash, at FROM audit_log WHERE seal_seq = $1 LIMIT 1", [seq]);
+      const v = (await c.query("SELECT ok, problem, head_seq::text, first_bad_id::text FROM audit_verify()")).rows[0];
+      const now = row.rows[0]?.row_hash ?? null;
+      const outcome = !row.rows[0] ? (Number(v?.head_seq ?? 0) < seq ? "not_reached" : "missing") : now !== hash ? "changed" : v?.ok ? "matches" : "chain_broken";
+      await audit(c, tid, principal.id, "audit.receipt_checked", `tenant/${tid}`, { seq, outcome });
+      return {
+        outcome, match: now === hash, seq, entry_id: row.rows[0]?.id ?? null, entry_at: row.rows[0]?.at ?? null, hash_now: now,
+        chain_ok: !!v?.ok, chain_problem: v?.problem ?? null, first_bad_id: v?.first_bad_id ?? null, head_seq: v?.head_seq ? Number(v.head_seq) : null,
+      };
+    });
+  });
+
   // Check now: seals what is waiting, walks the chain and the AI action runs, records the result.
   api.post<P>("/tenants/:tid/audit/integrity/check", {
     config: { rateLimit: { max: 10, timeWindow: "1 minute", keyGenerator: (req) => `audit-check:${(req.params as { tid?: string }).tid ?? ""}` } },
@@ -157,6 +198,8 @@ export async function auditRoutes(api: FastifyInstance, ctx: Ctx) {
     return row;
   });
 }
+
+export const RECEIPT_FORMAT = "zenconnect-audit-receipt/1";
 
 const CHECK_COLS = `id::text, tenant_id, at, kind, ok, checked::text, unsealed::text, first_bad_id::text, problem,
   head_seq::text, head_hash, runs_checked::text, runs_missing::text, missing_run_ids`;

@@ -69,6 +69,16 @@ function serve(): Promise<{ url: string; close: () => void }> {
         const last = checks[0]!;
         return json(200, { last_check: last, last_nightly: checks.find((c) => c.kind === "nightly") ?? null, head: { seq: "88", hash: hash("f"), sealed_at: ago(1) }, unsealed: 2 });
       }
+      if (path === `${base}/integrity/receipt`) {
+        return json(200, { format: "zenconnect-audit-receipt/1", company_id: TID, company_name: "Northwind Demo", seq: 88, hash: hash("f"), sealed_at: ago(1), issued_at: new Date().toISOString() });
+      }
+      if (path === `${base}/integrity/receipt-check` && req.method === "POST") {
+        let raw = ""; for await (const c of req) raw += c;
+        const b = JSON.parse(raw) as { seq: number; hash: string };
+        receiptChecks.push(b);
+        const outcome = b.hash === hash("f") ? "matches" : "changed";
+        return json(200, { outcome, match: outcome === "matches", seq: b.seq, entry_id: "1188", entry_at: ago(1), hash_now: hash("f"), chain_ok: true, chain_problem: null, first_bad_id: null, head_seq: 90 });
+      }
       if (path === `${base}/integrity/check` && req.method === "POST") {
         const c = nextFails
           ? { ...check0, id: String(Number(checks[0]!.id) + 1), at: new Date().toISOString(), kind: "on_demand", ok: false, checked: "85", first_bad_id: "1180", problem: "this entry was changed after it was written", runs_missing: "1", missing_run_ids: ["9a9a9a9a-0000-4000-8000-000000000000"] }
@@ -85,6 +95,7 @@ function serve(): Promise<{ url: string; close: () => void }> {
   return new Promise((ok) => srv.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, close: () => srv.close() })));
 }
 
+const receiptChecks: Array<{ seq: number; hash: string }> = [];
 const failures: string[] = [];
 const check = (ok: boolean, what: string, got?: unknown) => {
   if (ok) console.log(`PASS ${what}`);
@@ -136,6 +147,32 @@ try {
     await card.getByText("The audit check found a problem").waitFor();
     const bad = norm(await card.innerText());
     check(bad.includes("this entry was changed after it was written") && bad.includes("entry #1180") && bad.includes("1 without an entry"), "failed check names the problem, the entry and runs without an entry", bad);
+
+    // Receipt: download, then check it (matches) and a tampered copy (rewritten).
+    const dl = page.waitForEvent("download");
+    await card.getByRole("button", { name: "Receipt", exact: true }).click();
+    const file = await (await dl).path();
+    const saved = file ? JSON.parse(readFileSync(file, "utf8")) as { seq: number; hash: string; format: string } : null;
+    check((await dl).suggestedFilename() === "audit-receipt-88.json" && saved?.seq === 88 && saved.format === "zenconnect-audit-receipt/1", "Receipt downloads the chain position and fingerprint", saved);
+    await card.getByRole("button", { name: "Check a receipt" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Receipt file").setInputFiles(file!);
+    await page.waitForFunction(() => (document.getElementById("receipt-text") as HTMLTextAreaElement | null)?.value.includes("zenconnect-audit-receipt"));
+    await dlg.getByRole("button", { name: "Check", exact: true }).click();
+    await dlg.getByTestId("receipt-result").getByText("The receipt matches").waitFor();
+    check(receiptChecks.at(-1)?.seq === 88 && norm(await dlg.getByTestId("receipt-result").innerText()).includes("up to position 88"), "a saved receipt is read from its file and matches", receiptChecks.at(-1));
+    await dlg.getByLabel("Receipt", { exact: true }).fill(JSON.stringify({ ...saved, hash: hash("a") }));
+    check(await dlg.getByTestId("receipt-result").count() === 0, "editing the receipt clears the old result");
+    await dlg.getByRole("button", { name: "Check", exact: true }).click();
+    await dlg.getByTestId("receipt-result").getByText("The log was rewritten").waitFor();
+    const vr = await axe(page);
+    check(vr.length === 0, "axe with a failed receipt check open: no violations", vr);
+    await dlg.getByLabel("Receipt", { exact: true }).fill("not json");
+    await dlg.getByRole("button", { name: "Check", exact: true }).click();
+    await dlg.getByRole("alert").getByText("This is not a receipt file").waitFor();
+    check(true, "text that is not JSON says so");
+    await page.keyboard.press("Escape");
+    await dlg.waitFor({ state: "hidden" });
 
     // Filters reach the API and the export link.
     await page.getByLabel("Search the audit log").fill("BK-1042");

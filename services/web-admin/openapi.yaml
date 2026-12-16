@@ -348,6 +348,16 @@ paths:
     post:
       summary: "Check now (tenant admins, 10 a minute per company): seals waiting entries, walks the company's chain and the AI action runs of the last 8 days, stores and returns the check, writes audit.check.passed|failed and publishes zc.<tid>.audit.check.passed|failed."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "429": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/audit/integrity/receipt:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Audit receipt (tenant admins and auditors; ADR 0027 s5): the chain head to keep outside the appliance, {format: zenconnect-audit-receipt/1, company_id, company_name, seq, hash, sealed_at, issued_at}, as an attachment. Audited as audit.receipt_issued. 409 nothing_sealed before the first seal."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/audit/integrity/receipt-check:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    post:
+      summary: "Check a receipt kept outside. Body: the receipt ({seq, hash}; format and company_id checked when present). -> {outcome: matches|changed|missing|not_reached|chain_broken, match, seq, entry_id, entry_at, hash_now, chain_ok, chain_problem, first_bad_id, head_seq}. Audited as audit.receipt_checked. 422 for a malformed receipt or one of another company."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/privacy/erase:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     post:

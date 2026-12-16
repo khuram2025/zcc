@@ -3,13 +3,14 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Download, Eraser, FileClock, KeyRound, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, errorText } from "@/lib/api";
+import { ApiError, api, errorText } from "@/lib/api";
 import { tenantPath, useTenantId } from "@/lib/session";
 import type { Page } from "@/lib/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { Field, Input, Textarea } from "@/components/ui/input";
+import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Avatar, EmptyState, PageHeader, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { dateTime, relative } from "@/lib/format";
@@ -148,9 +149,85 @@ function IntegrityCard({ tid }: { tid: string }) {
             </>
           )}
         </div>
-        <Button variant="secondary" size="sm" loading={check.isPending} onClick={() => check.mutate()}>Check now</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" loading={check.isPending} onClick={() => check.mutate()}>Check now</Button>
+          <ReceiptButtons tid={tid} sealed={!!q.data?.head} />
+        </div>
       </div>
     </Card>
+  );
+}
+
+interface Receipt { format: string; company_id: string; company_name: string; seq: number; hash: string; sealed_at: string; issued_at: string }
+interface ReceiptCheck { outcome: "matches" | "changed" | "missing" | "not_reached" | "chain_broken"; seq: number; entry_at: string | null; chain_ok: boolean; chain_problem: string | null; head_seq: number | null }
+
+const OUTCOME: Record<ReceiptCheck["outcome"], { ok: boolean; title: string; text: (c: ReceiptCheck) => string }> = {
+  matches: { ok: true, title: "The receipt matches", text: (c) => `Entries up to position ${num(c.seq)} are exactly as they were when the receipt was issued.` },
+  changed: { ok: false, title: "The log was rewritten", text: (c) => `The entry at position ${num(c.seq)} is no longer the one the receipt was issued for: entries up to there were changed and the chain recomputed. Treat this as a security incident.` },
+  missing: { ok: false, title: "Entries were removed", text: (c) => `There is no entry at position ${num(c.seq)} any more, although the chain has gone past it.` },
+  not_reached: { ok: false, title: "The log is shorter than the receipt", text: (c) => `The chain ends at position ${num(c.head_seq ?? 0)}, before the receipt's ${num(c.seq)}: newer entries were removed, or the receipt is from another appliance.` },
+  chain_broken: { ok: false, title: "The receipt matches, but the chain is broken", text: (c) => `The entry at position ${num(c.seq)} matches, but the chain check found a problem: ${c.chain_problem ?? "see the last check"}.` },
+};
+
+/** Audit receipts (ADR 0027 s7): the chain head to keep outside the appliance, and a check of one kept earlier. */
+function ReceiptButtons({ tid, sealed }: { tid: string; sealed: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<ReceiptCheck | null>(null);
+  const qc = useQueryClient();
+  const download = useMutation({
+    mutationFn: () => api<Receipt>(`/tenants/${tid}/audit/integrity/receipt`),
+    onSuccess: (r) => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `audit-receipt-${r.seq}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`Receipt for position ${num(r.seq)} saved. Keep it outside the appliance.`);
+      void qc.invalidateQueries({ queryKey: ["audit", tid, "list"] });
+    },
+    onError: (e) => toast.error(errorText(e)),
+  });
+  const verify = useMutation({
+    mutationFn: () => {
+      let body: unknown;
+      try { body = JSON.parse(text); } catch { throw new Error("This is not a receipt file: paste the whole JSON text."); }
+      return api<ReceiptCheck>(`/tenants/${tid}/audit/integrity/receipt-check`, { method: "POST", body });
+    },
+    onSuccess: (r) => { setResult(r); void qc.invalidateQueries({ queryKey: ["audit", tid, "list"] }); },
+    onError: () => setResult(null),
+  });
+  const o = result ? OUTCOME[result.outcome] : null;
+  return (
+    <>
+      <Button variant="secondary" size="sm" disabled={!sealed} loading={download.isPending} onClick={() => download.mutate()}
+        title="The chain's position and fingerprint now, to keep outside the appliance"><Download className="h-3.5 w-3.5" />Receipt</Button>
+      <Button variant="secondary" size="sm" onClick={() => { setOpen(true); setResult(null); verify.reset(); }}>Check a receipt</Button>
+      <Dialog open={open} onOpenChange={setOpen} title="Check an audit receipt"
+        description="Paste a receipt saved earlier, or open its file. It shows whether any entry up to its position was changed, even if someone recomputed the whole chain."
+        footer={<>
+          <Button variant="secondary" onClick={() => setOpen(false)}>Close</Button>
+          <Button loading={verify.isPending} disabled={!text.trim()} onClick={() => verify.mutate()}>Check</Button>
+        </>}>
+        <div className="space-y-3">
+          <Field label="Receipt file" htmlFor="receipt-file">
+            <input id="receipt-file" type="file" accept="application/json,.json" className="block w-full text-[13px]"
+              onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setText(await f.text()); setResult(null); } }} />
+          </Field>
+          <Field label="Receipt" htmlFor="receipt-text">
+            <Textarea id="receipt-text" value={text} onChange={(e) => { setText(e.target.value); setResult(null); }} className="font-mono text-[12px]" rows={6}
+              placeholder='{"format": "zenconnect-audit-receipt/1", "seq": ..., "hash": "..."}' />
+          </Field>
+          {verify.error && <p role="alert" className="text-[13px] text-danger">{verify.error instanceof ApiError ? errorText(verify.error) : verify.error.message}</p>}
+          {o && result && (
+            <div role="status" data-testid="receipt-result" className={o.ok ? "rounded-lg border border-success/40 bg-success/10 p-3" : "rounded-lg border border-danger/40 bg-danger/10 p-3"}>
+              <div className="flex items-center gap-2 font-semibold">{o.ok ? <ShieldCheck className="h-4 w-4 text-success" aria-hidden /> : <ShieldAlert className="h-4 w-4 text-danger" aria-hidden />}{o.title}</div>
+              <p className="mt-1 text-[13px]">{o.text(result)}</p>
+              {result.entry_at && <p className="mt-1 text-[12px] text-muted-fg">Entry written {dateTime(result.entry_at)}</p>}
+            </div>
+          )}
+        </div>
+      </Dialog>
+    </>
   );
 }
 

@@ -58,6 +58,14 @@ live company's appliance: the checks make test calls and add test companies (rem
 Set up once and check monthly: [backup-restore.md](backup-restore.md). The daily backup runs at 02:30 and
 the restore drill on the first Sunday of the month; both report to **System**.
 
+## Audit receipts (monthly)
+
+Once a month a company admin or auditor opens **Audit log**, presses **Receipt** on the chain card and keeps the
+file outside the appliance (the auditor's e-mail, a ticket). To check one later: **Check a receipt**, open the file.
+"The receipt matches" means no entry up to its position changed. Any other answer is a security incident: keep the
+appliance running, export the audit log as CSV, and escalate. The receipt holds a position and a fingerprint only,
+no names or content.
+
 ## Logs and what they never contain
 
 Services log to Docker's json-file driver, rotated by size. No log holds a password, key, token or

@@ -26,8 +26,9 @@ import (
 // administrators, read by supervisors; search is open to people and services as before, scoped by
 // who asks (an AI agent's own sets, the copilot's sets).
 
-// MaxUpload is the largest file or fetched page the knowledge base takes (the console proxy allows 10 MB).
-const MaxUpload = 20 << 20
+// MaxUpload is the largest file the knowledge base takes: the console proxy allows 10 MB, and the service
+// runs in 128 MB of memory, so a parsed file must stay well below that.
+const MaxUpload = 10 << 20
 
 var (
 	agentIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -279,7 +280,7 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(data) > MaxUpload {
-			problem(w, 413, "too_large", "The file is larger than 20 MB", "")
+			problem(w, 413, "too_large", "The file is larger than 10 MB", "")
 			return
 		}
 		if len(data) == 0 {

@@ -141,6 +141,25 @@ func TestConversations(t *testing.T) {
 	if got := fcr(aiOnly) + "," + fcr(repeat) + "," + fcr(aiAgent) + "," + fcr(lost); got != "no,yes,yes,no" {
 		t.Fatalf("first-contact resolution (ai-only, repeat, ai-then-agent, abandoned) = %s", got)
 	}
+	// Customers (P1-02): both calls from +1 555 0100 (written two ways) belong to one customer, created for the
+	// first handled call; the caller who gave up in the queue gets no profile.
+	cust := func(call string) string {
+		var c *string
+		if err := f.DB.Admin.QueryRow(ctx, `SELECT customer_id::text FROM rpt_conversations WHERE tenant_id = $1 AND call_id = $2`,
+			f.Tenant, call).Scan(&c); err != nil || c == nil {
+			return ""
+		}
+		return *c
+	}
+	if a, b := cust(aiOnly), cust(repeat); a == "" || a != b || cust(lost) != "" || cust(aiAgent) == "" || cust(aiAgent) == a {
+		t.Fatalf("customers: ai-only %q repeat %q lost %q ai-then-agent %q", a, b, cust(lost), cust(aiAgent))
+	}
+	var ident string
+	if err := f.DB.Admin.QueryRow(ctx, `SELECT value FROM chn_customer_identities WHERE tenant_id = $1 AND customer_id = $2::uuid`,
+		f.Tenant, cust(aiOnly)).Scan(&ident); err != nil || ident != "+15550100" {
+		t.Fatalf("phone identity %q, %v", ident, err)
+	}
+
 	// CSAT: a survey that finishes after the call reaches its conversation straight away.
 	f.DB.Exec(t, `INSERT INTO csat_responses (tenant_id, flow_id, campaign_slug, call_id, status, end_reason, answers, started_at, ended_at)
 	    VALUES ($1, gen_random_uuid(), 'post-call-csat', $2, 'completed', 'finished', '[{"tag":"rating","value":"4"},{"tag":"solved","value":"1"}]', $3, $4)`,

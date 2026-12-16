@@ -62,9 +62,9 @@ func refreshConversation(ctx context.Context, tx pgx.Tx, e *Envelope) error {
 	return err
 }
 
-// ConversationModelVersion is the version of the conversation rules in the newest migration (069 = 2).
+// ConversationModelVersion is the version of the conversation rules in the newest migration (070 = 3).
 // Rows built with older rules are rebuilt by the builder.
-const ConversationModelVersion = 2
+const ConversationModelVersion = 3
 
 // ConversationBuilder backfills conversations for calls that have none (calls
 // recorded before migration 068, demo data written straight to rpt_calls, rows built with older rules) and

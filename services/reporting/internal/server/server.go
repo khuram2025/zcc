@@ -106,6 +106,9 @@ func (s *Server) Handler() http.Handler {
 	h("POST "+t+"/analytics/ask", read, s.ask)
 	h("GET "+t+"/analytics/questions", read, s.listQuestions)
 
+	// Customer history (P1-02): agents see it while serving the customer.
+	h("GET "+t+"/customers/{customer_id}/conversations", roles("agent", "supervisor", "tenant_admin"), s.customerConversations)
+
 	h("GET "+t+"/settings", read, s.getSettings)
 	h("PUT "+t+"/settings", admin, s.putSettings)
 	return mux

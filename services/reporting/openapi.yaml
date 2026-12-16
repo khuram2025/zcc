@@ -441,6 +441,55 @@ paths:
           description: Questions
           content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Question" } } } } } }
 
+  /api/v1/tenants/{tenant_id}/reporting/customers/{customer_id}/conversations:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - { name: customer_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      - { name: before, in: query, schema: { type: string, format: date-time }, description: "Only conversations that started before this time" }
+    get:
+      summary: A customer's conversations (ADR 0022), newest first, with their AI, queue and agent segments
+      description: Agents, supervisors and tenant admins. Includes customers merged into this one.
+      responses:
+        "200":
+          description: Conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        conversation_id: { type: string, format: uuid }
+                        channel: { type: string }
+                        direction: { type: [string, "null"] }
+                        started_at: { type: string, format: date-time }
+                        ended_at: { type: [string, "null"], format: date-time }
+                        handled_by: { type: [string, "null"], enum: [ai, agent, ai_then_agent, self_service, none, null] }
+                        resolved_by: { type: [string, "null"], enum: [ai, agent, none, null] }
+                        outcome: { type: [string, "null"] }
+                        language: { type: [string, "null"] }
+                        csat: { type: [integer, "null"], minimum: 1, maximum: 5 }
+                        first_contact_resolution: { type: [boolean, "null"] }
+                        wait_seconds: { type: [number, "null"] }
+                        talk_seconds: { type: [number, "null"] }
+                        ai_seconds: { type: [number, "null"] }
+                        segments:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              kind: { type: string, enum: [ai, queue, agent, ivr, voicemail, callback] }
+                              handler: { type: [string, "null"] }
+                              started_at: { type: string, format: date-time }
+                              ended_at: { type: [string, "null"], format: date-time }
+                              outcome: { type: [string, "null"] }
+        "400": { description: Bad customer id or parameter }
+        "403": { description: "Needs the agent, supervisor or tenant admin role" }
+
   /api/v1/tenants/{tenant_id}/reporting/settings:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:

@@ -111,8 +111,13 @@ a repeat contact turns it false). The number is not stored: `contact_key` is a p
 digits, hidden from report readers. `model_version` records the rules a row was built with; the builder rebuilds
 older rows.
 
+`070_customer_voice_link.sql` (P1-02) links calls to customers: `chn_resolve_phone_customer()` holds channels' phone
+identity rules (E.164, one customer per number, merges followed) and creates a profile only for a handled call.
+reporting serves a customer's conversations at `GET /tenants/{tid}/reporting/customers/{id}/conversations` (agents
+too); the console's customer panel shows who handled each call, AI resolution and CSAT.
+
 Version 1 (build plan P1-01) covers voice calls with an outside party. Still to come: digital conversations from
-channels events, `customer_id` through channels' resolve API (P1-02), reason/topics/sentiment from conv-intel
+channels events, reason/topics/sentiment from conv-intel
 (P2-14).
 
 ## Open questions

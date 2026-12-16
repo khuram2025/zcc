@@ -46,7 +46,7 @@ interface Message {
 }
 interface TimelineItem {
   kind: "conversation" | "call"; at: string; conversation_id?: string; channel: Channel | "voice"; status?: string; subject?: string;
-  preview?: string; disposition?: string; direction?: string; number?: string; duration_sec?: number; answered?: boolean;
+  preview?: string; disposition?: string; direction?: string; number?: string; duration_sec?: number; answered?: boolean; call_id?: string;
 }
 interface Account { id: string; kind: Channel; name: string; enabled: boolean }
 
@@ -482,6 +482,24 @@ function NewConversationDialog({ tid, accounts, onClose }: { tid: string; accoun
 
 // ---------------------------------------------------------------- customer
 
+/** One call as a conversation (reporting, ADR 0022): who handled it, how it ended, the survey score. */
+interface CallConversation {
+  conversation_id: string;
+  handled_by: "ai" | "agent" | "ai_then_agent" | "self_service" | "none" | null;
+  resolved_by: "ai" | "agent" | "none" | null;
+  outcome: string | null;
+  csat: number | null;
+}
+const HANDLED: Record<string, string> = { ai: "AI agent", agent: "Agent", ai_then_agent: "AI agent, then an agent", self_service: "Self-service" };
+
+function callSummary(v: CallConversation | undefined): string {
+  if (!v) return "";
+  const parts = [v.handled_by ? HANDLED[v.handled_by] : undefined,
+    v.resolved_by === "ai" ? "resolved by AI" : v.outcome === "abandoned" ? "caller hung up" : undefined,
+    v.csat ? `CSAT ${v.csat}/5` : undefined].filter(Boolean);
+  return parts.join(" · ");
+}
+
 function CustomerPanel({ tid, c }: { tid: string; c: Conversation }) {
   const cust = c.customer;
   const timeline = useQuery({
@@ -489,6 +507,14 @@ function CustomerPanel({ tid, c }: { tid: string; c: Conversation }) {
     queryFn: () => svc<{ items: TimelineItem[] | null }>("channels", `${base(tid)}/customers/${c.customer_id}/timeline?limit=30`),
     enabled: !!c.customer_id,
   });
+  // Calls in the history carry who handled them (reporting's conversations); optional, so failures are quiet.
+  const calls = useQuery({
+    queryKey: ["reporting", tid, "customer-conversations", c.customer_id],
+    queryFn: () => svc<{ items: CallConversation[] }>("reporting", `${base(tid)}/reporting/customers/${c.customer_id}/conversations?limit=50`),
+    enabled: !!c.customer_id,
+    retry: false,
+  });
+  const byCall = useMemo(() => new Map((calls.data?.items ?? []).map((v) => [v.conversation_id.toLowerCase(), v])), [calls.data]);
   return (
     <div className="p-5">
       <div className="flex flex-col items-center text-center">
@@ -513,6 +539,7 @@ function CustomerPanel({ tid, c }: { tid: string; c: Conversation }) {
                 <span className="absolute -left-[9px] mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-card ring-1 ring-border"><I className="h-2.5 w-2.5 text-muted-fg" /></span>
                 <div className="text-[12.5px] font-medium">{t.kind === "call" ? `${t.answered === false ? "Missed call" : "Call"}${t.duration_sec ? ` · ${Math.round(t.duration_sec / 60)} min` : ""}` : t.subject || LABEL[t.channel as Channel] || t.channel}</div>
                 {t.preview && <div className="line-clamp-2 text-[12px] text-muted-fg">{t.preview}</div>}
+                {t.kind === "call" && t.call_id && byCall.has(t.call_id.toLowerCase()) && <div className="text-[12px] text-muted-fg" data-testid="call-summary">{callSummary(byCall.get(t.call_id.toLowerCase()))}</div>}
                 <div className="text-[11px] text-muted-fg" title={dateTime(t.at)}>{relative(t.at)}{t.disposition ? ` · ${t.disposition}` : ""}</div>
               </li>
             );

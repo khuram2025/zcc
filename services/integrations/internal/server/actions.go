@@ -241,6 +241,9 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		if g != nil {
 			detail["grant_id"], detail["effect"], detail["caller_confirmed"], detail["approvals"] =
 				g.ID, g.Effect, g.CallerConfirmed, g.Approvals
+			if g.OnBehalfOf != "" {
+				detail["on_behalf_of"] = g.OnBehalfOf
+			}
 			if req.ConversationID == "" {
 				detail["conversation_id"] = g.ConversationID
 			}

@@ -73,6 +73,11 @@ npx tsx e2e/integrations-overview.e2e.ts
 # AI agent and queue, the batch's dimensions, the empty-period hint, axe. Stubbed reporting.
 npx tsx e2e/analytics-satisfaction.e2e.ts
 npx tsx e2e/customer-card.e2e.ts
+npx tsx e2e/wrap-up.e2e.ts
+
+# Copilot actions (P2-11): proposals in AI assist, Review and run prefilled, Customer agreed for changes, Run an
+# action with field checks, refusals with their reason, result chips in the transcript, live proposals, axe.
+npx tsx e2e/copilot-actions.e2e.ts
 
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.

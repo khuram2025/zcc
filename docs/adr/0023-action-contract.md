@@ -182,6 +182,40 @@ is refused). Actors, most specific first: `agent:<id>` (one AI agent; the voice 
 - `GET .../ai/permissions/report.csv` exports the permission set: company rows, the default deny of
   managed actions, and the policy file's effect for the others.
 
+### 9. Copilot actions started by a person (P2-11)
+
+The copilot proposes actions only from the integrations catalogue: rules on what the customer said (an
+order or case number, a complaint) and, with a real model, `kind: "action"` suggestions whose tool is in the
+catalogue. A proposal is an `insight_suggestions` row of kind `action` with draft arguments (migration 081).
+Nothing runs until the agent presses Run.
+
+- `POST /api/v1/tenants/{tid}/conversations/{call_id}/actions` (conv-intel, people only, the call's agent or
+  a supervisor) checks the arguments against the action's schema, then asks the gateway for the binding
+  check with `context.on_behalf_of {user_id, roles}`. The gateway honours `on_behalf_of` only from
+  `service:conv-intel`: the company row for the person's most specific role and the `copilot` row both
+  apply (the stricter wins); with neither, the `*` row or the default deny decides.
+- `confirm` is met when the agent ticks "Customer agreed" (`caller_confirmed`). For `approve`, the person's
+  own Run counts only when they hold an approver role (conv-intel then repeats the check with their
+  approval); otherwise the run is recorded as `needs_approval` and sent to an approver (below).
+- Approval queue (migration 082): an agent's `needs_approval` run files an `insight_copilot_approvals`
+  request (arguments kept only while it waits) and publishes `insight.approval_requested`. Supervisors see
+  it on the same approvals card as the voice agent's (`GET .../copilot/approvals`) and decide with
+  `POST .../copilot/approvals/{id}/decision {approved, note}`: only a person holding one of the request's
+  approver roles, never the requester, and only once (the row is final after the decision; the arguments
+  are cleared). On approval conv-intel repeats the binding check for the agent (`on_behalf_of` the agent,
+  `approvals [{role, by: supervisor}]`) and runs the action; the run row carries `approval_id` and
+  `approved_by`. A refusal or a request nobody answers within `COPILOT_APPROVAL_WAIT_S` (default 120 s,
+  0 turns routing off) is recorded as a `refused` run with the reason, and nothing runs. Audit rows
+  `copilot.approval.requested|approved|refused|expired`; events `approval_decided`, `approval_expired`.
+- On allow, conv-intel invokes the action in integrations with the grant (its own key, `aud integrations`;
+  integrations reads `conv-intel.json` from the gateway's caller directory, `AUTH_JWKS_DIR_ONLY`). The grant
+  carries `on_behalf_of`, which integrations writes into its `ai.action.*` audit row.
+- Every decided attempt (succeeded, failed, refused, needs_confirmation, needs_approval) is one
+  `insight_copilot_actions` row (arguments hash only, a short result for the chip, the integrations run id)
+  and one `audit_log` row `copilot.action.<status>` with the person as actor, in one transaction. The live
+  event `zc.<tid>.insight.action_run` puts the result chip in the transcript. A failed run shows the
+  reason; integrations' run log makes a write run once, so a failure leaves no partial change.
+
 ## Consequences
 
 - A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the

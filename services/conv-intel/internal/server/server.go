@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
@@ -26,14 +27,17 @@ import (
 
 // Server serves the API.
 type Server struct {
-	Store    *store.Store
-	Engine   *engine.Engine
-	Pub      events.Publisher
-	Verifier *auth.Verifier
-	Media    *media.Handler
-	STT      *media.STT
-	Log      *slog.Logger
-	Ready    func(context.Context) error
+	Store   *store.Store
+	Engine  *engine.Engine
+	Actions *actions.Client // copilot actions (P2-11); nil: not set up
+	// ApprovalWait is how long an agent's copilot action waits for a supervisor (0: not routed, refused).
+	ApprovalWait time.Duration
+	Pub          events.Publisher
+	Verifier     *auth.Verifier
+	Media        *media.Handler
+	STT          *media.STT
+	Log          *slog.Logger
+	Ready        func(context.Context) error
 }
 
 type ctxKey struct{}
@@ -70,6 +74,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/segments", s.authed(feeders, s.addSegment))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/end", s.authed(feeders, s.endConversation))
 	mux.HandleFunc("PATCH "+t+"/conversations/{call_id}/summary", s.authed(people, s.patchSummary))
+	mux.HandleFunc("GET "+t+"/conversations/{call_id}/wrap-up", s.authed(people, s.wrapUp))
+	mux.HandleFunc("GET "+t+"/conversations/{call_id}/actions", s.authed(people, s.listActions))
+	mux.HandleFunc("POST "+t+"/conversations/{call_id}/actions", s.authed(people, s.runAction))
+	mux.HandleFunc("GET "+t+"/copilot/approvals", s.authed(sup, s.listApprovals))
+	mux.HandleFunc("POST "+t+"/copilot/approvals/{id}/decision", s.authed(sup, s.decideApproval))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/feedback", s.authed(people, s.feedback))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
 
@@ -532,6 +541,7 @@ func (s *Server) endConversation(w http.ResponseWriter, r *http.Request) {
 type summaryIn struct {
 	Summary     *string           `json:"summary"`
 	Disposition *string           `json:"disposition"`
+	Reason      *string           `json:"reason"`
 	Fields      map[string]string `json:"fields"`
 	Status      string            `json:"status"`
 }
@@ -561,6 +571,12 @@ func (s *Server) patchSummary(w http.ResponseWriter, r *http.Request) {
 	if in.Disposition != nil {
 		cur.Disposition = in.Disposition
 	}
+	if in.Reason != nil {
+		cur.Reason = in.Reason
+		if *in.Reason == "" {
+			cur.Reason = nil
+		}
+	}
 	if in.Fields != nil {
 		cur.Fields = in.Fields
 	}
@@ -578,30 +594,84 @@ func (s *Server) patchSummary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cur.Disposition != nil {
+	if cur.Disposition != nil || cur.Reason != nil {
 		st, err := s.Store.Settings(r.Context(), tid)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		known := false
-		for _, d := range st.Dispositions {
-			known = known || d.Code == *cur.Disposition
-		}
-		if !known {
+		if cur.Disposition != nil && !hasCode(st.Dispositions, *cur.Disposition) {
 			problem(w, 422, "invalid", "disposition: not one of the tenant's codes", "")
+			return
+		}
+		if cur.Reason != nil && !hasCode(st.Reasons, *cur.Reason) {
+			problem(w, 422, "invalid", "reason: not one of the tenant's reason codes", "")
 			return
 		}
 	}
 	confirm := in.Status == "confirmed"
 	out, err := s.Store.ConfirmSummary(r.Context(), tid, conv.ID, cur, claimsFrom(r.Context()).Subject, confirm)
 	if err == nil && confirm {
-		data := map[string]any{"call_id": conv.CallID, "summary": out.Summary, "disposition": out.Disposition, "fields": out.Fields,
+		data := map[string]any{"call_id": conv.CallID, "summary": out.Summary, "disposition": out.Disposition, "reason": out.Reason,
+			"edited": out.Edited, "fields": out.Fields,
 			"status": out.Status, "method": out.Method, "confirmed_by": out.ConfirmedBy, "agent_extension": conv.AgentExtension,
 			"queue_id": conv.QueueID, "contact_id": conv.ContactID}
 		s.Pub.Publish(tid, events.Event{Name: "summary_confirmed", CallID: conv.CallID, Data: data})
 	}
 	s.respond(w, 200, out, err)
+}
+
+func hasCode(list []store.Disposition, c string) bool {
+	for _, d := range list {
+		if d.Code == c {
+			return true
+		}
+	}
+	return false
+}
+
+type wrapOption struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// wrapUp is what the agent desktop shows when a call ends (P2-12): the draft (null until conv-intel has written
+// it) and the company's outcome and reason lists, which agents may not read from the settings.
+func (s *Server) wrapUp(w http.ResponseWriter, r *http.Request) {
+	conv, ok := s.conversation(w, r)
+	if !ok {
+		return
+	}
+	ctx, tid := r.Context(), r.PathValue("tenant_id")
+	st, err := s.Store.Settings(ctx, tid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	opts := func(list []store.Disposition) []wrapOption {
+		out := make([]wrapOption, 0, len(list))
+		for _, d := range list {
+			out = append(out, wrapOption{Code: d.Code, Label: d.Label})
+		}
+		return out
+	}
+	v := struct {
+		CallID       string         `json:"call_id"`
+		Status       string         `json:"status"`
+		EndedAt      *time.Time     `json:"ended_at"`
+		PostCall     string         `json:"post_call_status"`
+		Summary      *store.Summary `json:"summary"`
+		Dispositions []wrapOption   `json:"dispositions"`
+		Reasons      []wrapOption   `json:"reasons"`
+	}{CallID: conv.CallID, Status: conv.Status, EndedAt: conv.EndedAt, PostCall: conv.PostCallStatus,
+		Dispositions: opts(st.Dispositions), Reasons: opts(st.Reasons)}
+	if sm, err := s.Store.Summary(ctx, tid, conv.ID); err == nil {
+		v.Summary = &sm
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
 }
 
 func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {

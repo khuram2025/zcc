@@ -180,12 +180,141 @@ paths:
               type: object
               properties:
                 summary: { type: string, maxLength: 4000 }
-                disposition: { type: string, description: One of the tenant's disposition codes }
+                disposition: { type: string, description: One of the tenant's disposition (outcome) codes }
+                reason: { type: string, description: "One of the tenant's contact reason codes (settings.reasons); empty clears it" }
                 fields: { type: object, additionalProperties: { type: string } }
                 status: { type: string, enum: [draft, confirmed] }
       responses:
         "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/Summary" } } } }
         "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/wrap-up:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
+    get:
+      summary: The wrap-up for the agent desktop (the agent of the call, supervisor, tenant_admin)
+      description: >-
+        The draft conv-intel writes when the conversation ends (null until it is ready) and the company's outcome
+        (dispositions) and contact reason lists, which agents cannot read from the settings.
+      responses:
+        "200":
+          description: Wrap-up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, status, dispositions, reasons]
+                properties:
+                  call_id: { type: string }
+                  status: { type: string, enum: [live, ended] }
+                  ended_at: { type: [string, "null"], format: date-time }
+                  post_call_status: { type: string, enum: [none, pending, done, failed] }
+                  summary: { oneOf: [{ $ref: "#/components/schemas/Summary" }, { type: "null" }] }
+                  dispositions: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
+                  reasons: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/copilot/approvals:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Copilot actions waiting for a supervisor (supervisor, tenant_admin; ADR 0023 section 9)
+      description: Pending, unexpired requests, oldest first, with their arguments. Overdue requests are expired first.
+      responses:
+        "200":
+          description: Waiting requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CopilotApproval" } }
+                  wait_s: { type: integer }
+  /api/v1/tenants/{tenant_id}/copilot/approvals/{id}/decision:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: Approve or refuse a waiting copilot action (a person holding one of its approver roles, not the requester)
+      description: >-
+        On approval the action runs for the agent with the approver's approval (the run is returned); a refusal is
+        recorded as a refused run with the note. One decision only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The decided request and the resulting run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  approval: { $ref: "#/components/schemas/CopilotApproval" }
+                  run: { oneOf: [{ $ref: "#/components/schemas/CopilotAction" }, { type: "null" }] }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/actions:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
+    get:
+      summary: Copilot actions of a conversation (the agent of the call, supervisor, tenant_admin; P2-11)
+      description: >-
+        The action catalogue (from services/integrations), the copilot's proposals (suggestions of kind action)
+        and every decided run, oldest first. available is false when no integrations service or AI gateway is set up.
+      responses:
+        "200":
+          description: Catalogue, proposals and runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, catalogue, proposals, runs]
+                properties:
+                  available: { type: boolean }
+                  note: { type: string }
+                  catalogue:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        description: { type: string }
+                        input_schema: { type: object }
+                        kind: { type: string, enum: [read, write] }
+                        risk: { type: string }
+                        reversible: { type: boolean }
+                        default_effect: { type: string }
+                  proposals: { type: array, items: { $ref: "#/components/schemas/Suggestion" } }
+                  runs: { type: array, items: { $ref: "#/components/schemas/CopilotAction" } }
+                  approvals: { type: array, items: { $ref: "#/components/schemas/CopilotApproval" }, description: This call's requests sent to a supervisor (no arguments) }
+        "404": { $ref: "#/components/responses/Problem" }
+    post:
+      summary: Run a catalogue action under the person's permission (people only; ADR 0023 section 9)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool]
+              properties:
+                tool: { type: string }
+                arguments: { type: object }
+                customer_confirmed: { type: boolean, description: The agent ticked "Customer agreed" (meets a confirm effect) }
+                suggestion_id: { type: string, description: The proposal this run came from }
+      responses:
+        "200":
+          description: The decided run (any status; the reason says why it did not run)
+          content: { application/json: { schema: { $ref: "#/components/schemas/CopilotAction" } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /api/v1/tenants/{tenant_id}/conversations/{call_id}/suggestions/{id}/feedback:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }, { $ref: "#/components/parameters/Id" }]
@@ -761,6 +890,16 @@ components:
               code: { type: string }
               label: { type: string }
               keywords: { type: array, items: { type: string } }
+        reasons:
+          type: array
+          description: Contact reasons the wrap-up proposes one of (keywords pick one when there is no model)
+          items:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string }
+              label: { type: string }
+              keywords: { type: array, items: { type: string } }
         escalation_phrases: { type: array, items: { type: string } }
         compliance_prompts:
           type: array
@@ -882,12 +1021,63 @@ components:
       type: object
       properties:
         id: { type: string }
-        kind: { type: string, enum: [reply, next_action, knowledge, compliance] }
+        kind: { type: string, enum: [reply, next_action, knowledge, compliance, action] }
         source: { type: string, enum: [rule, knowledge, model] }
         title: { type: string }
         text: { type: string }
         citations: { type: array, items: { type: object, properties: { article_id: { type: string }, title: { type: string } } } }
         useful: { type: [boolean, "null"] }
+        created_at: { type: string, format: date-time }
+        action:
+          type: object
+          description: kind action only, the proposed catalogue action and draft arguments
+          properties: { tool: { type: string }, arguments: { type: object } }
+    CopilotAction:
+      type: object
+      properties:
+        id: { type: string }
+        suggestion_id: { type: [string, "null"] }
+        tool: { type: string }
+        args_sha256: { type: string }
+        status: { type: string, enum: [succeeded, failed, refused, needs_approval, needs_confirmation] }
+        reason: { type: [string, "null"] }
+        summary: { type: string, description: The transcript chip text }
+        result: { description: The action's result (succeeded runs) }
+        run_id: { type: [string, "null"], description: services/integrations action run (write actions) }
+        grant_id: { type: [string, "null"] }
+        tool_call_id: { type: string }
+        by: { type: string }
+        by_roles: { type: array, items: { type: string } }
+        customer_confirmed: { type: boolean }
+        duration_ms: { type: integer }
+        approval_id: { type: [string, "null"], description: The approval request this run was made on }
+        approved_by: { type: [string, "null"] }
+        approval: { $ref: "#/components/schemas/CopilotApproval", description: Set on a Run that was sent to a supervisor }
+        created_at: { type: string, format: date-time }
+    CopilotApproval:
+      type: object
+      description: An agent's copilot action waiting for (or decided by) a supervisor (migration 082)
+      properties:
+        id: { type: string }
+        conversation_id: { type: string }
+        call_id: { type: string }
+        agent_extension: { type: [string, "null"] }
+        suggestion_id: { type: [string, "null"] }
+        tool: { type: string }
+        arguments: { type: [object, "null"], description: Only while pending }
+        args_sha256: { type: string }
+        reasons: { type: array, items: { type: string } }
+        approver_roles: { type: array, items: { type: string } }
+        customer_confirmed: { type: boolean }
+        requested_by: { type: string }
+        requested_roles: { type: array, items: { type: string } }
+        status: { type: string, enum: [pending, approved, refused, expired] }
+        decided_by: { type: [string, "null"] }
+        decided_role: { type: [string, "null"] }
+        decided_at: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        copilot_action_id: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     Alert:
       type: object
@@ -903,13 +1093,22 @@ components:
       properties:
         summary: { type: string }
         disposition: { type: [string, "null"] }
+        reason: { type: [string, "null"], description: A code from the tenant's contact reasons }
         fields: { type: object, additionalProperties: { type: string } }
         method: { type: string, enum: [model, extractive, human] }
         model: { type: [string, "null"] }
         status: { type: string, enum: [draft, confirmed] }
         confirmed_by: { type: [string, "null"] }
         confirmed_at: { type: [string, "null"], format: date-time }
+        generated_at: { type: [string, "null"], format: date-time, description: When the draft was written }
+        edited: { type: [boolean, "null"], description: "Set on confirmation: the agent changed the draft's text, outcome or reason (null: no draft)" }
         updated_at: { type: string, format: date-time }
+    WrapOption:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string }
+        label: { type: string }
     Criterion:
       type: object
       required: [id, label, method, weight]

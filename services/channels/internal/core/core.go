@@ -328,6 +328,7 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 	var prevStatus string
 	var reopened, start bool
 	var acct model.Account
+	var sv *surveyReply
 	now := s.now()
 	err := s.Store.InTenant(ctx, tid, func(tx *store.Tx) error {
 		var err error
@@ -365,6 +366,12 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 			return err
 		}
 		if conv.ID != "" && conv.Status == model.StatusClosed {
+			// A score or STOP in reply to the closing survey is the answer, not a new request (P1-03).
+			if sv, err = s.matchSurveyReply(ctx, tx, conv, in.Text, now); err != nil {
+				return err
+			}
+		}
+		if conv.ID != "" && conv.Status == model.StatusClosed && sv == nil {
 			if conv.ClosedAt != nil && now.Sub(*conv.ClosedAt) < time.Duration(r.ReopenHours)*time.Hour {
 				reopened = true
 			} else {
@@ -454,6 +461,10 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 	}
 	s.messageEvent(ctx, c, res.Message)
 	s.statusChanged(ctx, c, prevStatus)
+	if sv != nil {
+		s.afterSurveyReply(ctx, c, acct, *sv)
+		return res, nil
+	}
 	if !start {
 		if c.Status == model.StatusBot {
 			s.goBG(func(ctx context.Context) { s.botTurn(ctx, tid, c.ID) })
@@ -1227,6 +1238,7 @@ func (s *Service) closeConv(ctx context.Context, tid, convID, reason string, che
 	if r := Routing(acct); r.ClosedText != "" && reason != model.ClosedByCustomer && c.Channel != model.ChannelEmail {
 		_, _ = s.systemMessage(ctx, tid, c.ID, "system", r.ClosedText)
 	}
+	s.sendSurvey(ctx, c, acct)
 	return c, nil
 }
 

@@ -287,6 +287,62 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
                   next_before: { type: [string, "null"], format: date-time }
 
+  # ---------------------------------------------------------------- surveys (P1-03, migration 078)
+  /api/v1/tenants/{tenant_id}/surveys:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Surveys sent in a period, newest first (tenant_admin, supervisor); at most 200
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: Default 30 days ago }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { type: string, enum: [sent, answered, declined, expired] } }
+        - { name: channel, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Surveys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Survey" } }
+        "400": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/surveys/voice/check:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: May the voice agent ask this caller (service tokens)? No when they opted out or the call has a survey
+      parameters:
+        - { name: caller, in: query, schema: { type: string } }
+        - { name: call_id, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "{ask: boolean}" }
+  /api/v1/tenants/{tenant_id}/surveys/voice:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    post:
+      summary: Record the answer the voice agent collected after an AI-handled call (service tokens)
+      description: Exactly one of score (1-5), declined or opt_out. The first answer for a call stands (200 on a repeat).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [call_id, ai_agent_id]
+              properties:
+                call_id: { type: string }
+                caller: { type: string, description: E.164 caller number (finds the customer and their opt-out) }
+                ai_agent_id: { type: string }
+                queue_id: { type: string }
+                queue_name: { type: string }
+                language: { type: string }
+                score: { type: integer, minimum: 1, maximum: 5 }
+                declined: { type: boolean }
+                opt_out: { type: boolean }
+      responses:
+        "201": { description: Stored, content: { application/json: { schema: { $ref: "#/components/schemas/Survey" } } } }
+        "200": { description: The call already had an answer (returned) }
+        "422": { $ref: "#/components/responses/Problem" }
+
   # ---------------------------------------------------------------- channel accounts
   /api/v1/tenants/{tenant_id}/channel_accounts:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
@@ -557,6 +613,25 @@ components:
       description: RFC 9457 problem
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    Survey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        channel: { type: string, enum: [chat, whatsapp, email, sms, messenger, instagram, telegram, voice] }
+        conversation_id: { type: string, description: "Conversation id, or the call id for voice" }
+        customer_id: { type: string }
+        handled_by: { type: string, enum: [agent, ai_agent, chat_bot] }
+        agent_id: { type: string, description: ACD agent id }
+        user_id: { type: string }
+        ai_agent_id: { type: string }
+        queue_id: { type: string }
+        queue_name: { type: string }
+        language: { type: string }
+        status: { type: string, enum: [sent, answered, declined, expired] }
+        score: { type: [integer, "null"], minimum: 1, maximum: 5 }
+        sent_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        answered_at: { type: [string, "null"], format: date-time }
     ChatLinkInput:
       type: object
       additionalProperties: false
@@ -729,7 +804,11 @@ components:
             language; only when agents have those skills), bot {enabled, route,
             system_prompt, max_turns},
             greeting_text, queued_text, offline_text, closed_text,
-            reopen_window_hours, idle_close_minutes.
+            reopen_window_hours, idle_close_minutes,
+            survey {enabled, question, question_ar, thanks, thanks_ar, answer_window_hours (default 24)}:
+            ask for a 1-5 score when a chat or messaging conversation that a person or the
+            bot answered closes (P1-03; not email). A reply that is only a score answers it
+            without reopening; STOP / توقف opts the customer out of every survey.
             chat: title, subtitle, color, position, ask_name, ask_email, allowed_origins.
             whatsapp: phone_number_id (required), api_base, graph_version.
             messenger: page_id (required), graph_version, api_base.

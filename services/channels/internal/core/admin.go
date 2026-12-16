@@ -92,6 +92,16 @@ func ValidateConfig(kind string, raw json.RawMessage) error {
 	if r.Bot != nil && (r.Bot.MaxTurns < 0 || r.Bot.MaxTurns > 50 || len(r.Bot.SystemPrompt) > 8000) {
 		return &FieldError{"config.bot", "max_turns 0-50, system_prompt at most 8000 characters"}
 	}
+	if sv := r.Survey; sv != nil {
+		if sv.AnswerHours < 0 || sv.AnswerHours > 168 {
+			return &FieldError{"config.survey.answer_window_hours", "0-168 (0 = 24)"}
+		}
+		for _, t := range []string{sv.Question, sv.QuestionAR, sv.Thanks, sv.ThanksAR} {
+			if len(t) > 1000 {
+				return &FieldError{"config.survey", "texts are at most 1000 characters"}
+			}
+		}
+	}
 	for _, t := range []string{r.GreetingText, r.QueuedText, r.OfflineText, r.ClosedText} {
 		if len(t) > 2000 {
 			return &FieldError{"config", "automatic replies are at most 2000 characters"}

@@ -74,6 +74,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/customers/{id}/merge", s.authed(s.mergeCustomer, supervisors))
 	mux.HandleFunc("GET "+t+"/customers/{id}/timeline", s.authed(s.timeline, agents))
 
+	mux.HandleFunc("GET "+t+"/surveys", s.authed(s.listSurveys, supervisors))
+	mux.HandleFunc("GET "+t+"/surveys/voice/check", s.authed(s.checkVoiceSurvey, servicesOnly))
+	mux.HandleFunc("POST "+t+"/surveys/voice", s.authed(s.recordVoiceSurvey, servicesOnly))
+
 	mux.HandleFunc("GET "+t+"/channel_accounts", s.authed(s.listAccounts, supervisors))
 	mux.HandleFunc("POST "+t+"/channel_accounts", s.authed(s.createAccount, admins))
 	mux.HandleFunc("GET "+t+"/channel_accounts/{id}", s.authed(s.getAccount, supervisors))

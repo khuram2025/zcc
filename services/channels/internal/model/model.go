@@ -123,6 +123,8 @@ type Routing struct {
 	LanguageSkills bool `json:"language_skills,omitempty"`
 	// Bot: answer first with an AI bot through ai-gateway.
 	Bot *BotConfig `json:"bot,omitempty"`
+	// Survey: ask the customer for a 1-5 score when the conversation closes (P1-03).
+	Survey *SurveyConfig `json:"survey,omitempty"`
 	// Automatic replies (empty = none).
 	GreetingText  string `json:"greeting_text,omitempty"`
 	QueuedText    string `json:"queued_text,omitempty"`
@@ -130,6 +132,47 @@ type Routing struct {
 	ClosedText    string `json:"closed_text,omitempty"`
 	ReopenHours   int    `json:"reopen_window_hours,omitempty"` // default 24
 	IdleCloseMins int    `json:"idle_close_minutes,omitempty"`  // chat/whatsapp only; default 30 for chat, 1440 whatsapp
+}
+
+// SurveyConfig is the satisfaction question sent when a conversation closes.
+// Empty texts use the built-in English and Arabic wording.
+type SurveyConfig struct {
+	Enabled bool `json:"enabled"`
+	// Question / QuestionAR: the question in English and Arabic (picked by the conversation's language).
+	Question   string `json:"question,omitempty"`
+	QuestionAR string `json:"question_ar,omitempty"`
+	Thanks     string `json:"thanks,omitempty"`
+	ThanksAR   string `json:"thanks_ar,omitempty"`
+	// AnswerHours: how long a 1-5 reply counts as the answer (default 24).
+	AnswerHours int `json:"answer_window_hours,omitempty"`
+}
+
+// Survey statuses (078).
+const (
+	SurveySent     = "sent"
+	SurveyAnswered = "answered"
+	SurveyExpired  = "expired"
+	SurveyDeclined = "declined"
+)
+
+// Survey is one surveyed conversation (078 chn_surveys).
+type Survey struct {
+	ID             string     `json:"id"`
+	Channel        string     `json:"channel"`
+	ConversationID string     `json:"conversation_id"`
+	CustomerID     string     `json:"customer_id,omitempty"`
+	HandledBy      string     `json:"handled_by"` // agent | ai_agent | chat_bot
+	AgentID        string     `json:"agent_id,omitempty"`
+	UserID         string     `json:"user_id,omitempty"`
+	AIAgentID      string     `json:"ai_agent_id,omitempty"`
+	QueueID        string     `json:"queue_id,omitempty"`
+	QueueName      string     `json:"queue_name,omitempty"`
+	Language       string     `json:"language,omitempty"`
+	Status         string     `json:"status"`
+	Score          *int       `json:"score"`
+	SentAt         time.Time  `json:"sent_at"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+	AnsweredAt     *time.Time `json:"answered_at"`
 }
 
 // BotConfig configures the AI bot that answers before a person.

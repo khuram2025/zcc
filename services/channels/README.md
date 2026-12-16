@@ -49,6 +49,16 @@ API: [openapi.yaml](openapi.yaml). Port 8100, JWT audience `channels`.
   "human", "موظف", ...). The tenant's gateway policy must allow the
   `transfer_to_agent` tool.
 
+- **Satisfaction surveys** (P1-03, migration 078). With `config.survey.enabled`, a chat or messaging
+  conversation that a person or the bot answered gets one question when it closes: a score from 1 to 5,
+  in English or Arabic by the conversation's language. A reply that is only a score (`4`, `٤`, `4/5`,
+  `⭐⭐⭐⭐`) is stored as the answer and thanked, and the conversation stays closed; any other reply reopens
+  it as before. `STOP` / `توقف` opts the customer out of every survey on every channel. WhatsApp sends the
+  question only inside the 24-hour window. The voice agent asks at the end of calls it handled
+  (`GET .../surveys/voice/check`, `POST .../surveys/voice`). Rows keep who handled the conversation
+  (person, AI agent or bot), the agent, AI agent and queue; events `conversation.survey_sent`,
+  `survey_answered`, `survey_opted_out`.
+
 ### Channels
 
 | | Web chat | WhatsApp | Email |

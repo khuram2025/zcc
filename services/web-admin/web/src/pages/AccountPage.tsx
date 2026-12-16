@@ -5,6 +5,7 @@ import { Field, PasswordInput } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, PageHeader } from "@/components/ui/misc";
 import { Badge } from "@/components/ui/badge";
+import { TwoStepCard } from "@/components/TwoStep";
 import { ApiError, post } from "@/lib/api";
 import { useMe } from "@/lib/session";
 import { MIN_PASSWORD, ROLE_LABEL } from "@/lib/types";
@@ -71,6 +72,7 @@ export function AccountPage() {
           </form>
         </CardBody>
       </Card>
+      <TwoStepCard />
     </div>
   );
 }

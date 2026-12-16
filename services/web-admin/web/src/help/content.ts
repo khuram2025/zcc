@@ -195,6 +195,18 @@ export const TASKS: HelpTask[] = [
     ],
     check: "\"Last result\" shows the daily run's counts for each kind of data, and the audit log lists each change and run.",
   },
+  {
+    id: "secure-sign-in",
+    title: "Turn on two-step sign-in and check who can do what",
+    steps: [
+      "Open Account (your name at the top) and press \"Turn on two-step sign-in\". Type your password, scan the QR code with an authenticator app on your phone and enter the 6-digit code it shows.",
+      "Save the ten recovery codes in a safe place. Each one signs you in once if your phone is not at hand.",
+      "Open Audit log > Sign-in and access. Turn on \"Require it for administrators\"; administrators without it set it up at their next sign-in.",
+      "If someone loses their phone, press \"Reset\" next to their name (or \"Reset two-step sign-in\" in Users).",
+      "Under \"Who can do what\", check each person's roles, recording rights and queues. \"Download CSV\" gives the same report for a review.",
+    ],
+    check: "The administrators list shows \"On\" for each administrator, and the audit log lists the change of rule, each reset and each report.",
+  },
 
   // ---------- supervisor ----------
   {
@@ -301,8 +313,8 @@ export const GUIDES: Guide[] = [
   {
     id: "admin",
     title: "Administrator guide",
-    intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging and customer data. Each one is done in the console; nothing needs the command line.",
-    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel", "keep-customer-data"],
+    intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging, customer data and sign-in security. Each one is done in the console; nothing needs the command line.",
+    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel", "keep-customer-data", "secure-sign-in"],
   },
   {
     id: "supervisor",
@@ -363,6 +375,8 @@ export const PAGES: PageHelp[] = [
     summary: "The health of the services, backups, the licence and the history of settings changes." },
   { path: "audit/privacy", title: "Customer data", menu: "Audit log > Customer data", audience: ["admin"], tasks: ["keep-customer-data"],
     summary: "Erase one customer's data on request, and set how long each kind of customer data is kept. Previews show what would go; only a salted fingerprint of an erasure request is kept." },
+  { path: "audit/security", title: "Sign-in and access", menu: "Audit log > Sign-in and access", audience: ["admin"], tasks: ["secure-sign-in"],
+    summary: "Require two-step sign-in for administrators, reset it for someone who lost their phone, and see who can do what (download it as CSV)." },
   { path: "wallboard", title: "Live wallboard", menu: "Contact center > Live wallboard", audience: ["supervisor"], tasks: ["watch-live", "listen-whisper-barge", "approve-copilot-action"],
     summary: "Queues, agents and AI agents live: waiting callers, service level, sentiment and alerts. Listen, whisper or barge from here." },
   { path: "ai-agents", title: "AI agents", menu: "Contact center > AI agents", audience: ["admin", "supervisor"], tasks: ["set-up-ai-agent"],

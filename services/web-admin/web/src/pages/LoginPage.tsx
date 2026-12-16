@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { VoiceArtwork } from "@/components/VoiceArtwork";
 import { Logo } from "@/components/Logo";
+import { MfaSignIn } from "@/components/TwoStep";
 import { api, ApiError } from "@/lib/api";
 import { homePath } from "@/lib/session";
 import type { Me } from "@/lib/types";
@@ -36,9 +37,18 @@ export function LoginPage() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Second sign-in step (ADR 0035): the password was right and a code is needed (or must be set up).
+  const [mfa, setMfa] = useState<{ kind: "verify" | "setup"; token: string } | null>(null);
   const qc = useQueryClient();
   const nav = useNavigate();
   const [params] = useSearchParams();
+
+  async function enter() {
+    const me = await api<Me>("/auth/me");
+    qc.setQueryData(["me"], me);
+    const next = params.get("next");
+    nav(next && next.startsWith("/") && !next.startsWith("//") ? next : homePath(me), { replace: true });
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -46,16 +56,18 @@ export function LoginPage() {
     setError(null);
     try {
       const body = method === "extension" ? { ...(company ? {} : { tenant: tenant.trim() }), extension: extension.trim(), password } : { email, password };
-      await api("/auth/login", { method: "POST", body });
+      const r = await api<{ ok: boolean; mfa?: "verify" | "setup"; mfa_token?: string }>("/auth/login", { method: "POST", body });
       try {
         localStorage.setItem(REMEMBER, JSON.stringify({ method, tenant: method === "extension" ? tenant.trim() : remembered().tenant }));
       } catch {
         /* private mode */
       }
-      const me = await api<Me>("/auth/me");
-      qc.setQueryData(["me"], me);
-      const next = params.get("next");
-      nav(next && next.startsWith("/") && !next.startsWith("//") ? next : homePath(me), { replace: true });
+      if (r?.mfa && r.mfa_token) {
+        setPassword("");
+        setMfa({ kind: r.mfa, token: r.mfa_token });
+        return;
+      }
+      await enter();
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -81,8 +93,11 @@ export function LoginPage() {
       </aside>
 
       <main className="flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-[404px]">
+        <div className="w-full min-w-0 max-w-[404px]">
           <Logo className="mb-10 lg:hidden" />
+          {mfa ? (
+            <MfaSignIn kind={mfa.kind} token={mfa.token} onDone={enter} onRestart={(why) => { setMfa(null); setError(why ?? null); }} />
+          ) : (<>
           <h2 className="text-[30px] font-semibold tracking-tight">{company ? `Sign in to ${company.name}` : "Sign in"}</h2>
           <p className="mt-1.5 text-[13.5px] text-muted-fg">
             {company ? "Use your work email or extension to continue." : "Use your work email or company and extension."}
@@ -158,6 +173,7 @@ export function LoginPage() {
             <ShieldCheck className="h-4 w-4 text-success" />
             Need access? Contact your system administrator.
           </div>
+          </>)}
         </div>
       </main>
     </div>

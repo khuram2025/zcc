@@ -2,7 +2,7 @@
 
 <!-- Generated from services/web-admin/web/src/help/content.ts by npm run help-docs. Edit that file, not this one. -->
 
-For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging and customer data. Each one is done in the console; nothing needs the command line.
+For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging, customer data and sign-in security. Each one is done in the console; nothing needs the command line.
 
 ## Contents
 
@@ -19,6 +19,7 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 11. [Connect your CRM or business system](#connect-crm)
 12. [Take web chat, WhatsApp or e-mail](#add-messaging-channel)
 13. [Set how long customer data is kept, and erase a customer on request](#keep-customer-data)
+14. [Turn on two-step sign-in and check who can do what](#secure-sign-in)
 
 <a id="add-a-user"></a>
 ## Add a person who can sign in and take calls
@@ -162,6 +163,17 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 
 **Done when:** "Last result" shows the daily run's counts for each kind of data, and the audit log lists each change and run.
 
+<a id="secure-sign-in"></a>
+## Turn on two-step sign-in and check who can do what
+
+1. Open Account (your name at the top) and press "Turn on two-step sign-in". Type your password, scan the QR code with an authenticator app on your phone and enter the 6-digit code it shows.
+2. Save the ten recovery codes in a safe place. Each one signs you in once if your phone is not at hand.
+3. Open Audit log > Sign-in and access. Turn on "Require it for administrators"; administrators without it set it up at their next sign-in.
+4. If someone loses their phone, press "Reset" next to their name (or "Reset two-step sign-in" in Users).
+5. Under "Who can do what", check each person's roles, recording rights and queues. "Download CSV" gives the same report for a review.
+
+**Done when:** The administrators list shows "On" for each administrator, and the audit log lists the change of rule, each reset and each report.
+
 ## Pages
 
 - **Overview** (Administration > Overview): The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention.
@@ -183,6 +195,7 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 - **Audit log** (Services > Audit log): Who changed what and when, including every AI action. The log is chained, so a removed or edited row shows up.
 - **System** (Audit log > System): The health of the services, backups, the licence and the history of settings changes.
 - **Customer data** (Audit log > Customer data): Erase one customer's data on request, and set how long each kind of customer data is kept. Previews show what would go; only a salted fingerprint of an erasure request is kept.
+- **Sign-in and access** (Audit log > Sign-in and access): Require two-step sign-in for administrators, reset it for someone who lost their phone, and see who can do what (download it as CSV).
 - **AI agents** (Contact center > AI agents): The AI agents that answer calls and chats: their instructions, versions, who they hand over to, and their live calls.
 - **Knowledge** (AI agents > Knowledge base): The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience.
 - **Messaging channels** (Services > Messaging channels): Web chat, WhatsApp, SMS and e-mail accounts, the queue each one feeds, and reminders.

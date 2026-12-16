@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, Download, KeyRound, MoreHorizontal, Pencil, Plus, Search, Trash2, Upload, UserX, Users } from "lucide-react";
+import { Check, Download, KeyRound, MoreHorizontal, Pencil, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, UserX, Users } from "lucide-react";
 import { api, ApiError, del, errorText, patch, post } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
@@ -71,6 +71,17 @@ export function UsersPage() {
     }
   }
 
+  // Two-step sign-in (P6-05): remove it for someone who lost their phone; recorded in the audit log.
+  async function resetMfa(u: WebUser) {
+    try {
+      await post(`/tenants/${tid}/users/${u.id}/mfa/reset`);
+      toast.success(`Two-step sign-in reset for ${u.display_name}`);
+      refresh();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  }
+
   async function toggleDisabled(u: WebUser) {
     try {
       await patch(`/tenants/${tid}/users/${u.id}`, { disabled: !u.disabled });
@@ -134,7 +145,7 @@ export function UsersPage() {
                     <div className="flex items-center gap-3">
                       <Avatar name={u.display_name} size={32} />
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{u.display_name}{u.id === me?.user.id && <span className="ml-1.5 text-[12px] font-normal text-muted-fg">(you)</span>}</div>
+                        <div className="truncate font-medium">{u.display_name}{u.id === me?.user.id && <span className="ml-1.5 text-[12px] font-normal text-muted-fg">(you)</span>}{u.mfa_enabled && <ShieldCheck className="ml-1.5 inline h-3.5 w-3.5 text-success" aria-label="Two-step sign-in on" />}</div>
                         <div className="truncate text-[12.5px] text-muted-fg">{u.email}</div>
                       </div>
                     </div>
@@ -152,6 +163,7 @@ export function UsersPage() {
                         <MenuContent>
                           <MenuItem icon={<Pencil />} onSelect={() => open(u)}>Edit</MenuItem>
                           <MenuItem icon={<KeyRound />} onSelect={() => resetPassword(u)}>Reset password</MenuItem>
+                          {u.mfa_enabled && u.id !== me?.user.id && <MenuItem icon={<RotateCcw />} onSelect={() => resetMfa(u)}>Reset two-step sign-in</MenuItem>}
                           {u.id !== me?.user.id && <MenuItem icon={u.disabled ? <Check /> : <UserX />} onSelect={() => toggleDisabled(u)}>{u.disabled ? "Enable sign-in" : "Disable sign-in"}</MenuItem>}
                           {u.id !== me?.user.id && (
                             <>

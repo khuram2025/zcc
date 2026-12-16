@@ -75,6 +75,7 @@ failed request; call transcripts live in the database, not in logs.
 | AI agent hands every call over | **System > Alerts**: AI provider or budget alert | provider outage (falls back to people by design) or a used-up budget in AI usage |
 | Console slow | **System**: database and disk | free disk (never delete recordings or backups by hand); `docker compose logs web-admin` |
 | Disk filling up | **System > Alerts** disk rule | shorten recording retention in Recording and AI; move backups to their own disk |
+| Someone lost the phone with their sign-in codes | Audit log > Sign-in and access | an administrator presses "Reset" next to them (or Users > "Reset two-step sign-in"); they set it up again at their next sign-in if it is required |
 
 ## Keys and secrets
 
@@ -84,6 +85,11 @@ failed request; call transcripts live in the database, not in logs.
   its output afterwards.
 - AI provider keys are entered in the console and stored encrypted by the AI gateway; they are never shown
   back.
+- Two-step sign-in (ADR 0035): `MFA_REQUIRE_PLATFORM_ADMIN=1` makes it required for system administrators, and
+  the optional `MFA_ENCRYPTION_KEY` (32 random bytes, base64) also encrypts the stored authenticator secrets.
+  Both go in `stack/secrets/web-admin.env`; restart web-admin afterwards. Keep the key in the backups: without it
+  nobody who has two-step sign-in can sign in, and a system administrator must reset them with
+  `SELECT auth_mfa_remove('<user id>', '<own id>')` in psql.
 
 ## Escalating to support
 

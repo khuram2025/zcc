@@ -116,6 +116,11 @@ npx tsx e2e/campaigns.e2e.ts
 # runs and the publish block, usage and daily budgets with the CSV link, axe light/dark at 320/768/1440.
 npx tsx e2e/ai-platform.e2e.ts
 
+# Two-step sign-in and the access report (P6-05): code step with tries left and the new token, recovery-code
+# switch, lock back to the password, set-up while signing in (QR code, key, recovery codes), Account card,
+# Sign-in and access page (rule, reset, who can do what), axe light/dark at 320/768/1440. Stubbed API.
+npx tsx e2e/two-step.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

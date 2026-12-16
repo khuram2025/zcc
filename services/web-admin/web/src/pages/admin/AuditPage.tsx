@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Download, Eraser, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
+import { Activity, Download, Eraser, FileClock, KeyRound, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorText } from "@/lib/api";
 import { tenantPath, useTenantId } from "@/lib/session";
@@ -183,6 +183,7 @@ export function AuditPage() {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <PageHeader title="Audit log" description="Who did what, and when: people, AI agents and the copilot. Entries cannot be edited or deleted, and a nightly check proves it."
         actions={<>
+          <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/security"))}><KeyRound className="size-4" /> Sign-in and access</Button>
           <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/privacy"))}><Eraser className="size-4" /> Customer data</Button>
           <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/system?tab=history"))}><Activity className="size-4" /> System and settings history</Button>
         </>} />

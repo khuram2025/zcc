@@ -58,7 +58,7 @@ export function DetectedChips({ chips }: { chips: DetectedChip[] }) {
       <p className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">Detected so far</p>
       <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Detected so far">
         {chips.map((c) => (
-          <li key={`${c.kind}:${c.value}`}><Badge tone={chipTone(c)} dir="auto" data-kind={c.kind}>{c.label}</Badge></li>
+          <li key={`${c.kind}:${c.value}`}><Badge tone={chipTone(c)} data-kind={c.kind}>{c.label}: <bdi>{c.value}</bdi></Badge></li>
         ))}
       </ul>
     </div>

@@ -165,7 +165,7 @@ check_use() {
   r2=$(call POST "$CI/tenants/$TA/conversations/$CALL_AR/suggestions/$id/use" "$SUP" '{}'); local c2; c2=$(code)
   row=$(admin_sql "SELECT used_by || '|' || (used_at IS NOT NULL) FROM insight_suggestions WHERE id = '$id'")
   info "first $c1 used_at $(jq -r .used_at <<<"$r1"), second $c2 used_at $(jq -r .used_at <<<"$r2"); row $row"
-  if [ "$c1" = 200 ] && [ "$c2" = 200 ] && [ "$(jq -r .used_at <<<"$r1")" = "$(jq -r .used_at <<<"$r2")" ] && [ "$row" = "zc-test-p2u-sup|t" ]; then
+  if [ "$c1" = 200 ] && [ "$c2" = 200 ] && [ "$(jq -r .used_at <<<"$r1")" = "$(jq -r .used_at <<<"$r2")" ] && [ "$row" = "zc-test-p2u-sup|true" ]; then
     pass use "Use reply recorded once with who used it"
   else fail use "$c1 $c2 $row"; fi
 }
@@ -179,11 +179,11 @@ check_detected() {
     [ $((n += 1)) -gt 60 ] && break
     sleep 0.05
   done
-  info "$(code) $(jq -c '[.chips[] | .label]' <<<"$v")"
+  info "$(code) $(jq -c '[.chips[] | .label + ": " + .value]' <<<"$v")"
   if [ "$(jq -r .live <<<"$v")" = true ] && jq -e '[.chips[] | select(.kind == "language")] | length == 1' <<<"$v" >/dev/null \
      && jq -e '[.chips[] | select(.kind == "reference" and .value == "ORD-12345")] | length == 1' <<<"$v" >/dev/null \
      && jq -e '[.chips[].kind] | index("wants_person")' <<<"$v" >/dev/null; then
-    pass detected "chips: $(jq -r '[.chips[] | .label] | join(", ")' <<<"$v")"
+    pass detected "chips: $(jq -r '[.chips[] | .label + " " + .value] | join(", ")' <<<"$v")"
   else fail detected "$v"; fi
 }
 

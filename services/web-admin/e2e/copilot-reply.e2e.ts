@@ -65,7 +65,7 @@ const send = (type: string, data: Record<string, unknown>) =>
   stream?.write(`data: ${JSON.stringify({ specversion: "1.0", id: `e${Math.random()}`, type, source: "service/conv-intel", time: new Date().toISOString(), tenantid: TID, data })}\n\n`);
 const preloaded = () => preload ? [{ id: R1, at: Date.now() - 5000, kind: "reply", source: "model", title: "Suggested reply", text: AR1, language: "ar", english: EN1,
   citations: [{ article_id: "0193a1f2-0000-7000-8000-00000000d001", title: "تتبع الطلبات" }] }] : [];
-const CHIPS0 = [{ kind: "language", label: "Arabic", value: "ar" }];
+const CHIPS0 = [{ kind: "language", label: "Language", value: "Arabic" }];
 
 function serve(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(DIST, "index.html"))) throw new Error("dist/web is missing: run npm run build first");
@@ -144,7 +144,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     const chips = page.locator("[data-testid=detected-chips]:visible");
     await chips.waitFor({ timeout: 6000 });
-    check((await chips.innerText()).includes("Arabic"), "detected chips load from conv-intel");
+    check((await chips.textContent() ?? "").includes("Language: Arabic"), "detected chips load from conv-intel", await chips.innerText());
 
     const t0 = Date.now();
     send("zc.insight.suggestion_made", replyData(R1, AR1, "ar", EN1));
@@ -157,9 +157,9 @@ try {
     check(await card.getByTestId("reply-language").innerText() === "Arabic", "language badge");
     check((await card.getByTestId("reply-citations").innerText()).includes("تتبع الطلبات"), "knowledge match shown");
 
-    send("zc.insight.detected_updated", { call_id: C1, chips: [...CHIPS0, { kind: "reference", label: "ORD-12345", value: "ORD-12345" }, { kind: "wants_person", label: "Asked for a person", value: "yes" }] });
-    await chips.getByText("Asked for a person").waitFor({ timeout: 4000 });
-    check(await chips.locator("li").count() === 3 && (await chips.innerText()).includes("ORD-12345"), "chips follow detected_updated", await chips.innerText());
+    send("zc.insight.detected_updated", { call_id: C1, chips: [...CHIPS0, { kind: "reference", label: "Reference", value: "ORD-12345" }, { kind: "wants_person", label: "Asked for", value: "a person" }] });
+    await chips.getByText("Asked for: a person").waitFor({ timeout: 4000 });
+    check(await chips.locator("li").count() === 3 && (await chips.textContent() ?? "").includes("Reference: ORD-12345"), "chips follow detected_updated", await chips.innerText());
 
     await card.getByRole("button", { name: "Use reply" }).click();
     await card.getByText("Used").waitFor({ timeout: 4000 });

@@ -123,8 +123,13 @@ func runGetRecord(s *Server, ctx context.Context, tid string, raw json.RawMessag
 		return outcome{}, err
 	}
 	o := outcome{ConnectionID: recs.ConnectionID, Connector: recs.Connector, Ref: map[string]any{"connector": recs.Connector, "connection_id": recs.ConnectionID}}
-	rec, err := recs.Reader.GetRecord(ctx, a.Object, a.ID)
-	recs.Done(err)
+	var rec connector.Record
+	err = retry(ctx, nil, func() error {
+		var e error
+		rec, e = recs.Reader.GetRecord(ctx, a.Object, a.ID)
+		recs.Done(e)
+		return e
+	})
 	if errors.Is(err, connector.ErrRecordNotFound) {
 		o.Result = map[string]any{"found": false, "object": a.Object, "id": a.ID}
 		return o, nil
@@ -162,8 +167,13 @@ func runSearchRecords(s *Server, ctx context.Context, tid string, raw json.RawMe
 		return outcome{}, err
 	}
 	o := outcome{ConnectionID: recs.ConnectionID, Connector: recs.Connector, Ref: map[string]any{"connector": recs.Connector, "connection_id": recs.ConnectionID}}
-	found, err := recs.Reader.SearchRecords(ctx, a.Object, q)
-	recs.Done(err)
+	var found []connector.Record
+	err = retry(ctx, nil, func() error {
+		var e error
+		found, e = recs.Reader.SearchRecords(ctx, a.Object, q)
+		recs.Done(e)
+		return e
+	})
 	if err != nil {
 		return o, err
 	}
@@ -214,23 +224,37 @@ func runCreateBooking(s *Server, ctx context.Context, tid string, raw json.RawMe
 	}
 	recs, err := s.Engine.RecordsFor(ctx, tid, "booking", true, "")
 	if err != nil {
-		return outcome{}, err
+		return outcome{}, queueRecords(err, ic, "records:booking", "booking system")
 	}
 	o := outcome{ConnectionID: recs.ConnectionID, Connector: recs.Connector, Ref: map[string]any{"connector": recs.Connector, "connection_id": recs.ConnectionID}}
 	if ic.DryRun {
 		o.Result = map[string]any{"dry_run": true, "would": map[string]any{"create": "booking", "fields": fields}}
 		return o, nil
 	}
-	rec, err := recs.Writer.CreateRecord(ctx, "booking", fields, ic.IdempotencyKey)
-	recs.Done(err)
+	// The booking is created once per idempotency key, so a retry is safe.
+	var rec connector.Record
+	err = retry(ctx, nil, func() error {
+		var e error
+		rec, e = recs.Writer.CreateRecord(ctx, "booking", fields, ic.IdempotencyKey)
+		recs.Done(e)
+		return e
+	})
 	if err != nil {
-		return o, err
+		return o, queueRecords(err, ic, recs.ConnectionID, "booking system")
 	}
 	o.Ref["record_id"] = rec.ID
 	o.Result = map[string]any{"booking_id": rec.ID, "created": true, "start": fields["start"], "status": "confirmed"}
 	o.Undo = &undoPlan{ConnectionID: recs.ConnectionID, Object: "booking", ID: rec.ID, IfVersion: rec.Version,
 		Fields: map[string]any{"status": "cancelled"}, Says: "booking cancelled"}
 	return o, nil
+}
+
+// queueRecords lets a record write wait in the write queue (P3-14) when its system is down.
+func queueRecords(err error, ic invocation, target, label string) error {
+	if ic.Queued || ic.DryRun {
+		return err
+	}
+	return mayQueue(err, target, label, "")
 }
 
 func runUpdateCase(s *Server, ctx context.Context, tid string, raw json.RawMessage, ic invocation) (outcome, error) {
@@ -248,13 +272,18 @@ func runUpdateCase(s *Server, ctx context.Context, tid string, raw json.RawMessa
 	}
 	recs, err := s.Engine.RecordsFor(ctx, tid, "case", true, "")
 	if err != nil {
-		return outcome{}, err
+		return outcome{}, queueRecords(err, ic, "records:case", "case system")
 	}
 	o := outcome{ConnectionID: recs.ConnectionID, Connector: recs.Connector, Ref: map[string]any{"connector": recs.Connector, "connection_id": recs.ConnectionID, "record_id": a.CaseID}}
-	cur, err := recs.Reader.GetRecord(ctx, "case", a.CaseID)
-	recs.Done(err)
+	var cur connector.Record
+	err = retry(ctx, nil, func() error {
+		var e error
+		cur, e = recs.Reader.GetRecord(ctx, "case", a.CaseID)
+		recs.Done(e)
+		return e
+	})
 	if err != nil {
-		return o, err
+		return o, queueRecords(err, ic, recs.ConnectionID, "case system")
 	}
 	change := map[string]any{}
 	if a.Status != "" {
@@ -279,10 +308,12 @@ func runUpdateCase(s *Server, ctx context.Context, tid string, raw json.RawMessa
 		o.Result = map[string]any{"dry_run": true, "would": map[string]any{"update": "case", "id": a.CaseID, "changes": diff}}
 		return o, nil
 	}
+	// Not retried here (a lost answer could hide a change that went through); it waits in the write
+	// queue instead, which reads the case again before it changes it.
 	before, after, err := recs.Writer.UpdateRecord(ctx, "case", a.CaseID, change, cur.Version)
 	recs.Done(err)
 	if err != nil {
-		return o, err
+		return o, queueRecords(err, ic, recs.ConnectionID, "case system")
 	}
 	restore := map[string]any{}
 	for k := range change {

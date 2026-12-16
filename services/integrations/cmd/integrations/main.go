@@ -30,6 +30,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/secrets"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/server"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/store"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/webhooks"
 )
 
 func env(k, def string) string {
@@ -151,8 +152,21 @@ func run(log *slog.Logger) error {
 	defer bus.Close()
 
 	allowPrivate, _ := strconv.ParseBool(os.Getenv("INTEGRATIONS_ALLOW_PRIVATE_NETWORKS"))
+	// Webhook subscriptions (P3-13): integration events this service publishes are offered to them
+	// directly (TeeBus); call and callback events come from JetStream below.
+	egress := &netguard.Egress{UseProxy: true}
+	var srv *server.Server
+	hooks := &webhooks.Dispatcher{Store: st, Secrets: box, Log: log,
+		Client: func(ctx context.Context, tid string) (*http.Client, error) { return srv.EgressClient(ctx, tid) }}
+	if os.Getenv("INTEGRATIONS_WEBHOOKS") == "off" {
+		hooks = nil
+	}
+	pubBus := bus
+	if hooks != nil {
+		pubBus = webhooks.TeeBus{Bus: bus, D: hooks}
+	}
 	eng := engine.New(engine.Options{
-		Store: st, Registry: Registry(), Secrets: box, Bus: bus, Log: log,
+		Store: st, Registry: Registry(), Secrets: box, Bus: pubBus, Log: log,
 		HTTP:               netguard.Client(netguard.Options{AllowPrivate: allowPrivate}),
 		DefaultCountryCode: os.Getenv("INTEGRATIONS_DEFAULT_COUNTRY_CODE"),
 		HealthInterval:     envDuration("INTEGRATIONS_HEALTH_INTERVAL", 0),
@@ -172,8 +186,9 @@ func run(log *slog.Logger) error {
 	}
 	requireReads, _ := strconv.ParseBool(os.Getenv("INTEGRATIONS_REQUIRE_GRANT_FOR_READS"))
 
-	srv := &server.Server{
+	srv = &server.Server{
 		Store: st, Engine: eng, Log: log, Grants: grants, RequireGrantForReads: requireReads,
+		Egress: egress, Hooks: hooks, WriteQueueWindow: envDuration("INTEGRATIONS_WRITE_QUEUE_WINDOW", 0),
 		Verifier: &auth.Verifier{Keys: keys, Issuer: env("AUTH_ISSUER", "zenconnect"), Audience: env("AUTH_AUDIENCE", "integrations")},
 		Ready: func(ctx context.Context) error {
 			if err := st.Ping(ctx); err != nil {
@@ -186,12 +201,32 @@ func run(log *slog.Logger) error {
 	go eng.RunWorker(ctx)
 	go eng.RunBackground(ctx)
 	go eng.RunHealth(ctx)
+	if every := envDuration("INTEGRATIONS_WRITE_QUEUE_INTERVAL", 2*time.Second); every > 0 {
+		go srv.RunWriteQueue(ctx, every)
+	}
+	if hooks != nil {
+		go hooks.Run(ctx, time.Second)
+	}
 	if nbus != nil {
 		go func() {
 			if err := nbus.ConsumeCalls(ctx, 32, eng.HandleCallEvent); err != nil && ctx.Err() == nil {
 				log.Error("call event consumer stopped", "err", err)
 			}
 		}()
+		if hooks != nil {
+			go func() {
+				subj := []string{"zc.*.call.started", "zc.*.call.answered", "zc.*.call.ended"}
+				if err := nbus.ConsumeStream(ctx, "ZC_CALL", "integrations-webhooks-calls", subj, 8, hooks.HandleEvent); err != nil && ctx.Err() == nil {
+					log.Error("webhook call consumer stopped", "err", err)
+				}
+			}()
+			go func() {
+				subj := []string{"zc.*.callback.requested", "zc.*.callback.cancelled"}
+				if err := nbus.ConsumeStream(ctx, "ZC_CALLBACK", "integrations-webhooks-callbacks", subj, 8, hooks.HandleEvent); err != nil && ctx.Err() == nil {
+					log.Error("webhook callback consumer stopped", "err", err)
+				}
+			}()
+		}
 	}
 
 	hs := &http.Server{

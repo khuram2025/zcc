@@ -344,7 +344,7 @@ paths:
   /api/v1/tenants/{tenant_id}/integrations/tools/{tool}/invoke:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
-      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket, get_record, search_records, create_booking, update_case, undo_action] } }
+      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket, get_record, search_records, create_booking, update_case, undo_action, custom_action_read, custom_action_write] } }
     post:
       summary: Run an action (service tokens only)
       description: |
@@ -368,12 +368,13 @@ paths:
                 authorization_id: { type: string, deprecated: true, description: Ignored (v1) }
                 dry_run: { type: boolean, description: "Check and describe the action ({would}) without a grant; changes nothing" }
       responses:
-        "200": { description: "Result: {result, grant_id, run_id?, replayed?, undoable?} or {dry_run: true, would}" }
+        "200": { description: "Result: {result, grant_id, run_id?, replayed?, undoable?} or {dry_run: true, would}. When a write's system is down and the action may wait (create_booking, update_case, custom writes with queue_when_down), the write is queued (ADR 0023 s9): {result: {queued: true, reference, say, offer_person: true, status: queued}, run_id, queued: true, write_id}" }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { description: "grant_used (read actions), idempotency_conflict, in_progress, version_conflict, undo_conflict, or no_connection", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "422": { $ref: "#/components/responses/Problem" }
         "429": { description: "rate_limited (per tenant and action per minute); Retry-After header", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-        "502": { $ref: "#/components/responses/Problem" }
+        "404": { description: "unknown_action (custom_action_read/write naming no enabled custom action of that kind)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "502": { description: "The connected system failed after retries; problem carries customer_message (what the agent may say) and offer_person: true", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   /api/v1/tenants/{tenant_id}/integrations/tools/runs:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:
@@ -399,6 +400,173 @@ paths:
         "200": { description: "The run, now status undone" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { description: "already_undone, not_undoable, undo_expired or undo_conflict (the record changed since)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+
+  /api/v1/tenants/{tenant_id}/integrations/custom_actions:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: No-code REST actions (tenant_admin; secrets are never returned)
+      responses: { "200": { description: "{items: [CustomAction]}" } }
+    post:
+      summary: Create a custom action (ADR 0023 s10)
+      description: |
+        The AI calls custom actions through custom_action_read / custom_action_write with
+        {action: name, input}. Placeholders {{input.<name>}} may appear in the URL path, query,
+        headers and body; {{secret.<name>}} only in query, headers and auth. Requests go through
+        the company's egress guard: cloud metadata addresses are always refused, internal
+        addresses (private, loopback, link-local, CGNAT) only when on the allowed-address list,
+        plain http only to listed addresses, redirects are not followed.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CustomActionInput" } } }
+      responses:
+        "201": { description: CustomAction, content: { application/json: { schema: { $ref: "#/components/schemas/CustomAction" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/integrations/custom_actions/templates:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Starting points (courier status, payment link, delivery slots) against the mock courier service
+      responses: { "200": { description: "{items: [{id, title, description, definition}]}" } }
+  /api/v1/tenants/{tenant_id}/integrations/custom_actions/{action_id}:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: action_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: One custom action
+      responses:
+        "200": { description: CustomAction, content: { application/json: { schema: { $ref: "#/components/schemas/CustomAction" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+    patch:
+      summary: Change a custom action (send if_version to guard against concurrent edits; secrets set to null are removed, absent ones kept)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CustomActionInput" } } }
+      responses:
+        "200": { description: CustomAction, content: { application/json: { schema: { $ref: "#/components/schemas/CustomAction" } } } }
+        "409": { description: version_conflict or name_taken, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete a custom action
+      responses: { "204": { description: Deleted }, "404": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/custom_actions/{action_id}/test:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: action_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Try an action with sample input
+      description: With send false (default) returns the request that would be sent, secrets masked. With send true calls the system once and records last_test.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { input: { type: object }, send: { type: boolean } } }
+      responses:
+        "200": { description: "{ok, sent, request (secrets masked), status?, latency_ms?, found?, fields?, answer_excerpt?, error?, error_kind?}" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/integrations/egress_allow:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Internal addresses custom actions and webhooks may reach (tenant_admin)
+      responses: { "200": { description: "{items: [{id, cidr, note, created_at}]}" } }
+    post:
+      summary: Allow an internal address or network (IPv4 /8 or narrower, IPv6 /32 or narrower; metadata addresses refused)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [cidr], properties: { cidr: { type: string }, note: { type: string } } } } }
+      responses: { "201": { description: Entry }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/egress_allow/{entry_id}:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: entry_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Remove an allowed address
+      responses: { "204": { description: Removed }, "404": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/write_queue:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Writes waiting for a system that was down (supervisor, tenant_admin; arguments are never returned)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [queued, sending, done, failed, expired] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses: { "200": { description: "{items: [QueuedWrite], waiting (queued or sending), next_cursor: null}" } }
+  /api/v1/tenants/{tenant_id}/integrations/write_queue/{write_id}/retry:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: write_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Send a queued write now (tenant_admin)
+      responses: { "200": { description: QueuedWrite }, "404": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/write_queue/{write_id}/discard:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: write_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Give up a queued write (tenant_admin; the run fails, a person follows up; audited)
+      responses: { "200": { description: QueuedWrite }, "404": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" } }
+  /api/v1/integrations/webhook_event_types:
+    get:
+      summary: Events a webhook subscription may receive
+      responses: { "200": { description: "{items: [{type, description}]}" } }
+  /api/v1/tenants/{tenant_id}/integrations/webhooks:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Outbound webhook subscriptions with delivery statistics for the last 24 hours (tenant_admin)
+      responses: { "200": { description: "{items: [WebhookSubscription]}" } }
+    post:
+      summary: Subscribe a URL to events (Standard Webhooks signatures; the signing secret is returned once)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, url, events]
+              properties:
+                name: { type: string }
+                url: { type: string, format: uri }
+                events: { type: array, items: { type: string } }
+                enabled: { type: boolean }
+      responses:
+        "201": { description: "WebhookSubscription plus secret (whsec_...), shown once" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/integrations/webhooks/{webhook_id}:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: webhook_id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: Change name, url, events or enabled
+      responses: { "200": { description: WebhookSubscription }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+    delete:
+      summary: Delete a subscription and its delivery log
+      responses: { "204": { description: Deleted }, "404": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/webhooks/{webhook_id}/rotate_secret:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: webhook_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: New signing secret (returned once; the old one stops at once)
+      responses: { "200": { description: "WebhookSubscription plus the new secret (whsec_...), shown once" }, "404": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/webhooks/{webhook_id}/test:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: webhook_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Send a signed webhook.test event now and record the delivery
+      responses: { "200": { description: "{ok, status (receiver's HTTP status, 0 when unreachable), latency_ms, event_id, error?}" }, "404": { $ref: "#/components/responses/Problem" } }
+  /api/v1/tenants/{tenant_id}/integrations/webhooks/{webhook_id}/deliveries:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: webhook_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Recent deliveries, newest first (payloads are not returned)
+      parameters: [{ $ref: "#/components/parameters/Limit" }]
+      responses: { "200": { description: "{items: [Delivery]}" } }
+  /api/v1/tenants/{tenant_id}/integrations/webhook_deliveries/{delivery_id}/redeliver:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: delivery_id, in: path, required: true, schema: { type: integer } }
+    post:
+      summary: Queue a delivery again (same webhook-id, so receivers can de-duplicate)
+      responses: { "200": { description: Delivery }, "404": { $ref: "#/components/responses/Problem" }, "409": { $ref: "#/components/responses/Problem" } }
 
 components:
   securitySchemes:
@@ -426,6 +594,91 @@ components:
               items: { type: array, items: { $ref: "#/components/schemas/UserLink" } }
               next_cursor: { type: "null" }
   schemas:
+    CustomActionInput:
+      type: object
+      properties:
+        name: { type: string, pattern: "^[a-z][a-z0-9_]{2,40}$" }
+        label: { type: string }
+        description: { type: string, description: What the AI reads to decide when to call it }
+        kind: { type: string, enum: [read, write] }
+        risk: { type: string, enum: [low, medium, high] }
+        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE] }
+        url: { type: string }
+        query: { type: object, additionalProperties: { type: string } }
+        headers: { type: object, additionalProperties: { type: string } }
+        body: { description: JSON body template (not on GET or DELETE) }
+        auth: { type: object, properties: { type: { type: string, enum: [none, bearer, basic, header, query] }, name: { type: string }, secret: { type: string }, username: { type: string } } }
+        input_fields: { type: array, items: { type: object } }
+        output_fields: { type: array, items: { type: object, properties: { name: { type: string }, path: { type: string }, label: { type: string } } } }
+        not_found_status: { type: array, items: { type: integer } }
+        timeout_ms: { type: integer, minimum: 500, maximum: 15000 }
+        queue_when_down: { type: boolean, description: "Writes only: queue when the system is down instead of failing" }
+        unavailable_message: { type: string }
+        enabled: { type: boolean }
+        secrets: { type: object, additionalProperties: { type: [string, "null"] }, description: Write-only; stored encrypted (AES-256-GCM) }
+        if_version: { type: integer }
+    CustomAction:
+      allOf:
+        - { $ref: "#/components/schemas/CustomActionInput" }
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            version: { type: integer }
+            tool: { type: string, enum: [custom_action_read, custom_action_write] }
+            input_schema: { type: object }
+            secrets_set: { type: array, items: { type: string }, description: Names of the secrets that are stored }
+            secrets_needed: { type: array, items: { type: string } }
+            secrets_missing: { type: array, items: { type: string } }
+            breaker: { type: object, properties: { state: { type: string, enum: [closed, open] }, failures_in_a_row: { type: integer }, open_until: { type: string, format: date-time } } }
+            last_test_at: { type: [string, "null"], format: date-time }
+            last_test_status: { type: string, description: "ok or the error kind of the last test that sent a request" }
+            last_test_detail: { type: string }
+    QueuedWrite:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        tool: { type: string }
+        target: { type: string }
+        target_label: { type: string }
+        status: { type: string, enum: [queued, sending, done, failed, expired] }
+        attempts: { type: integer }
+        next_attempt_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_error: { type: string }
+        conversation_id: { type: string }
+        source: { type: string }
+        resolved_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        done_at: { type: [string, "null"], format: date-time }
+    WebhookSubscription:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        url: { type: string }
+        events: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        secret_hint: { type: string }
+        stats_24h: { type: object, properties: { delivered: { type: integer }, failed: { type: integer }, pending: { type: integer }, avg_latency_ms: { type: integer }, p95_latency_ms: { type: integer }, last_response_status: { type: [integer, "null"] }, last_delivered_at: { type: [string, "null"], format: date-time } } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Delivery:
+      type: object
+      properties:
+        id: { type: integer }
+        subscription_id: { type: string, format: uuid }
+        event_id: { type: string }
+        event_type: { type: string }
+        status: { type: string, enum: [pending, sending, delivered, failed] }
+        attempts: { type: integer }
+        next_attempt_at: { type: string, format: date-time }
+        response_status: { type: [integer, "null"] }
+        latency_ms: { type: [integer, "null"] }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        delivered_at: { type: [string, "null"], format: date-time }
     ActivityCounts:
       type: object
       properties:
@@ -445,6 +698,8 @@ components:
         errors:
           type: array
           items: { type: object, properties: { field: { type: string }, message: { type: string } } }
+        customer_message: { type: string, description: "Sentence the AI agent may say to the caller (502 from actions)" }
+        offer_person: { type: boolean, description: "The agent should offer a person (502 from actions)" }
     Capability:
       type: string
       enum: [contact_lookup, call_logging, click_to_dial, presence_publish, presence_read, call_events, missed_call_notify]

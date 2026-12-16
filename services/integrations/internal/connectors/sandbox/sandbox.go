@@ -28,6 +28,8 @@ var Manifest = connector.Manifest{
 	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite},
 	Fields: []connector.Field{
 		{Name: "seed", Label: "Start with sample records", Type: connector.FieldBool, Default: true},
+		{Name: "simulate_outage", Label: "Simulate an outage", Type: connector.FieldBool, Default: false,
+			Help: "Answer every call as if the system could not be reached (for trying retries, the circuit breaker and the write queue). Records are kept."},
 	},
 	Egress: []string{},
 	Docs:   "Records are kept in memory and start again from the sample set when the integrations service restarts.",
@@ -111,17 +113,30 @@ func view(object, id string, r *rec) connector.Record {
 	return connector.Record{Object: object, ID: id, Fields: f, Version: strconv.Itoa(r.version)}
 }
 
-type conn struct{ d *db }
+type conn struct {
+	d    *db
+	down bool
+}
+
+func (c *conn) outage() error {
+	if c.down {
+		return connector.Errf(connector.KindUnreachable, "sandbox outage simulated: connection refused")
+	}
+	return nil
+}
 
 func New(cfg connector.Config, _ connector.Deps) (connector.Connector, error) {
 	seed := true
 	if v, ok := cfg.Values["seed"].(bool); ok {
 		seed = v
 	}
-	return &conn{d: forConnection(cfg.ConnectionID, seed)}, nil
+	return &conn{d: forConnection(cfg.ConnectionID, seed), down: cfg.Bool("simulate_outage")}, nil
 }
 
 func (c *conn) Check(context.Context) (string, error) {
+	if err := c.outage(); err != nil {
+		return "", err
+	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	return fmt.Sprintf("sandbox: %d orders, %d bookings, %d cases", len(c.d.objects["order"]), len(c.d.objects["booking"]),
@@ -131,6 +146,9 @@ func (c *conn) Check(context.Context) (string, error) {
 func (c *conn) Objects() []string { return []string{"booking", "case", "order"} }
 
 func (c *conn) GetRecord(_ context.Context, object, id string) (connector.Record, error) {
+	if err := c.outage(); err != nil {
+		return connector.Record{}, err
+	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	r, ok := c.d.objects[object][id]
@@ -141,6 +159,9 @@ func (c *conn) GetRecord(_ context.Context, object, id string) (connector.Record
 }
 
 func (c *conn) SearchRecords(_ context.Context, object string, q connector.RecordQuery) ([]connector.Record, error) {
+	if err := c.outage(); err != nil {
+		return nil, err
+	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	m, ok := c.d.objects[object]
@@ -189,6 +210,9 @@ func checkFields(object string, fields map[string]any) error {
 }
 
 func (c *conn) CreateRecord(_ context.Context, object string, fields map[string]any, key string) (connector.Record, error) {
+	if err := c.outage(); err != nil {
+		return connector.Record{}, err
+	}
 	if err := checkFields(object, fields); err != nil {
 		return connector.Record{}, err
 	}
@@ -213,6 +237,9 @@ func (c *conn) CreateRecord(_ context.Context, object string, fields map[string]
 }
 
 func (c *conn) UpdateRecord(_ context.Context, object, id string, fields map[string]any, ifVersion string) (connector.Record, connector.Record, error) {
+	if err := c.outage(); err != nil {
+		return connector.Record{}, connector.Record{}, err
+	}
 	if err := checkFields(object, fields); err != nil {
 		return connector.Record{}, connector.Record{}, err
 	}

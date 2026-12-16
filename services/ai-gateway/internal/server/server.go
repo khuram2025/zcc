@@ -167,7 +167,20 @@ type ChatRequest struct {
 	ResponseFormat  *ResponseFormat    `json:"response_format,omitempty"`
 	Stream          bool               `json:"stream,omitempty"`
 	Context         policy.CallContext `json:"context,omitempty"`
+	// DenyTopics are topics that always go to a person for this conversation,
+	// from the AI agent's definition (P2-05). The runtime sets them, never
+	// the model. They add to the company's list and cannot remove from it.
+	DenyTopics []string `json:"deny_topics,omitempty"`
+	// TopicAction says what a blocked topic returns: "refuse" (default) is
+	// the company's refusal message; "handover" is an empty answer, and the
+	// runtime hands the caller to a person.
+	TopicAction string `json:"topic_action,omitempty"`
 }
+
+const (
+	maxRequestTopics = 50
+	maxTopicLen      = 80
+)
 
 // ResponseFormat selects JSON mode with {"type": "json_object"}.
 type ResponseFormat struct {
@@ -201,9 +214,14 @@ type ChatResponse struct {
 type GuardrailReport struct {
 	Redactions        map[string]int `json:"redactions,omitempty"`
 	InjectionFindings int            `json:"injection_findings"`
-	WithheldToolOuts  int            `json:"withheld_tool_outputs"`
-	TopicBlocked      string         `json:"topic_blocked,omitempty"`
-	ToolsRemoved      []string       `json:"tools_removed,omitempty"`
+	// InjectionKinds names what the findings looked like (ignore_instructions,
+	// role_switch, system_prompt, ...), for the audit trail.
+	InjectionKinds   []string `json:"injection_kinds,omitempty"`
+	WithheldToolOuts int      `json:"withheld_tool_outputs"`
+	TopicBlocked     string   `json:"topic_blocked,omitempty"`
+	// TopicSource is "company" (the policy file) or "agent" (the request).
+	TopicSource  string   `json:"topic_source,omitempty"`
+	ToolsRemoved []string `json:"tools_removed,omitempty"`
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +236,20 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if len(req.Messages) == 0 {
 		problem(w, 400, "invalid_body", "messages is required", "", nil)
 		return
+	}
+	if req.TopicAction != "" && req.TopicAction != "refuse" && req.TopicAction != "handover" {
+		problem(w, 400, "invalid_body", "topic_action must be refuse or handover", req.TopicAction, nil)
+		return
+	}
+	if len(req.DenyTopics) > maxRequestTopics {
+		problem(w, 400, "invalid_body", fmt.Sprintf("deny_topics takes at most %d topics", maxRequestTopics), "", nil)
+		return
+	}
+	for _, t := range req.DenyTopics {
+		if n := len([]rune(strings.TrimSpace(t))); n < 2 || n > maxTopicLen {
+			problem(w, 400, "invalid_body", fmt.Sprintf("each deny_topics entry needs 2 to %d characters", maxTopicLen), t, nil)
+			return
+		}
 	}
 	// Merge system-role messages into the system prompt.
 	system := []string{}
@@ -288,14 +320,23 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	// 2. Topic limits on the caller's latest message: answer with the
 	// tenant's refusal without calling a model.
 	if last := lastUser(msgs); last != "" {
-		if t := guard.MatchTopic(last, tenant.DenyTopics); t != "" {
-			gr.TopicBlocked = t
+		t, src := guard.MatchTopic(last, tenant.DenyTopics), "company"
+		if t == "" {
+			t, src = guard.MatchTopic(last, req.DenyTopics), "agent"
+		}
+		if t != "" {
+			gr.TopicBlocked, gr.TopicSource = t, src
 			resp.OutputText, resp.StopReason = tenant.RefusalMessage, "blocked"
+			if req.TopicAction == "handover" {
+				resp.OutputText = ""
+			}
 			s.publishTurn(r.Context(), tid, corr, callerOf(r), tenant, &resp, msgs)
 			s.respond(w, req.Stream, &resp)
 			return
 		}
-		gr.InjectionFindings += len(guard.ScanInjection(last))
+		f := guard.ScanInjection(last)
+		gr.InjectionFindings += len(f)
+		gr.InjectionKinds = addKinds(gr.InjectionKinds, f)
 	}
 
 	// 3. Tool outputs are data: wrap them, and withhold ones that try to
@@ -306,6 +347,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		if f := guard.ScanInjection(msgs[i].Content); len(f) > 0 {
 			gr.InjectionFindings += len(f)
+			gr.InjectionKinds = addKinds(gr.InjectionKinds, f)
 			if tenant.Injection == "block" {
 				msgs[i].Content = guard.WithheldNotice
 				gr.WithheldToolOuts++
@@ -332,9 +374,18 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			cats = tenant.RedactBeforeLocal
 		}
 		out, counts := redactMessages(msgs, cats)
+		// The runtime's system prompt can carry customer data (a CRM profile,
+		// a handover brief), so it is redacted like the conversation.
+		sys := guard.Redact(strings.Join(system, "\n\n"), cats)
+		for k, v := range sys.Counts {
+			if counts == nil {
+				counts = map[string]int{}
+			}
+			counts[k] += v
+		}
 		redactions = counts
 		return ai.Request{
-			Model: t.Model, System: strings.Join(system, "\n\n"), Messages: out, Tools: tools,
+			Model: t.Model, System: sys.Text, Messages: out, Tools: tools,
 			MaxTokens: maxOut, Temperature: req.Temperature, Options: t.Options,
 			JSONMode: req.ResponseFormat != nil && req.ResponseFormat.Type == "json_object",
 		}
@@ -552,6 +603,19 @@ func (s *Server) publishDecision(ctx context.Context, tid, corr, conv, source st
 		"conversation_id": conv, "source": source, "call_id": tc.ID, "tool": tc.Name,
 		"arguments_redacted": args, "decision": d,
 	})
+}
+
+func addKinds(have []string, f []guard.Finding) []string {
+	for _, k := range guard.Kinds(f) {
+		dup := false
+		for _, h := range have {
+			dup = dup || h == k
+		}
+		if !dup {
+			have = append(have, k)
+		}
+	}
+	return have
 }
 
 func lastUser(msgs []ai.Message) string {

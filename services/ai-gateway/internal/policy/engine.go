@@ -319,6 +319,9 @@ func (e *Engine) EvaluateWith(tool, callID string, rawArgs json.RawMessage, cc C
 			d.ApproverRoles = append(d.ApproverRoles, role)
 		}
 		sort.Strings(d.ApproverRoles)
+		if len(d.Reasons) == 0 {
+			d.Reasons = []string{"this tool needs approval by " + strings.Join(d.ApproverRoles, " or ")}
+		}
 		d.Decision = NeedsApproval
 		for _, a := range cc.Approvals {
 			if approvers[a.Role] && strings.TrimSpace(a.By) != "" {
@@ -326,6 +329,9 @@ func (e *Engine) EvaluateWith(tool, callID string, rawArgs json.RawMessage, cc C
 			}
 		}
 	case EffConfirm:
+		if len(d.Reasons) == 0 {
+			d.Reasons = []string{"this tool needs the caller's confirmation"}
+		}
 		d.Decision = NeedsConfirmation
 		if cc.CallerConfirmed {
 			d.Decision = Allow

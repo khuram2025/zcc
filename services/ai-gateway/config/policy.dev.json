@@ -25,7 +25,7 @@
       "redact_before_local": ["card"],
       "audit_content": "redacted",
       "injection": "block",
-      "deny_topics": ["medical diagnosis", "legal advice", "تشخيص طبي"],
+      "deny_topics": ["medical diagnosis", "legal advice", "تشخيص طبي", "استشارة قانونية", "نصيحة قانونية"],
       "refusal_message": "I'm sorry, I can't help with that here. Would you like me to connect you to a colleague?",
       "limits": {
         "monthly_budget_usd": 50,

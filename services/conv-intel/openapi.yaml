@@ -622,7 +622,7 @@ paths:
   /api/v1/tenants/{tenant_id}/insights/managed-topics/{key}:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
-      - { name: key, in: path, required: true, schema: { type: string, maxLength: 60 }, description: folded topic (lower case, single spaces) }
+      - { name: key, in: path, required: true, schema: { type: string, maxLength: 60 }, description: "folded topic (lower case, single spaces)" }
     put:
       summary: >-
         Rename, merge, mark as an opportunity or hide a topic (tenant admins). Fields left out keep their value; an empty

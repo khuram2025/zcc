@@ -464,3 +464,46 @@ func TestRedactionsEndpointAndHealth(t *testing.T) {
 		t.Errorf("providers %d %v", resp.StatusCode, out)
 	}
 }
+
+func TestAgentTopics(t *testing.T) {
+	h := newHarness(t)
+	tok := h.token(nil)
+	body := func(text string, extra map[string]any) map[string]any {
+		b := userMsg(text)
+		for k, v := range extra {
+			b[k] = v
+		}
+		return b
+	}
+	// The agent's own topic blocks without a model call; handover leaves the answer empty.
+	before := h.cloud.Calls() + h.local.Calls()
+	resp, out := h.do("POST", chatPath(tenantA), tok, body("I want to talk about the merger", map[string]any{"deny_topics": []string{"merger"}, "topic_action": "handover"}))
+	gr, _ := out["guardrails"].(map[string]any)
+	if resp.StatusCode != 200 || out["stop_reason"] != "blocked" || out["output_text"] != "" || gr["topic_source"] != "agent" || gr["topic_blocked"] != "merger" {
+		t.Fatalf("agent topic: %d %v", resp.StatusCode, out)
+	}
+	if h.cloud.Calls()+h.local.Calls() != before {
+		t.Error("blocked topic reached a model")
+	}
+	// The company's list still applies, and wins.
+	_, out = h.do("POST", chatPath(tenantA), tok, body("I need legal advice", map[string]any{"deny_topics": []string{"merger"}}))
+	gr, _ = out["guardrails"].(map[string]any)
+	if out["stop_reason"] != "blocked" || gr["topic_source"] != "company" {
+		t.Errorf("company topic: %v", out)
+	}
+	// Other text goes to the model.
+	_, out = h.do("POST", chatPath(tenantA), tok, body("Where is my parcel?", map[string]any{"deny_topics": []string{"merger"}}))
+	if out["stop_reason"] == "blocked" {
+		t.Errorf("unrelated text blocked: %v", out)
+	}
+	for _, bad := range []map[string]any{
+		{"topic_action": "ignore"},
+		{"deny_topics": []string{"x"}},
+		{"deny_topics": []string{strings.Repeat("y", 81)}},
+		{"deny_topics": make([]string, 51)},
+	} {
+		if resp, _ := h.do("POST", chatPath(tenantA), tok, body("hello", bad)); resp.StatusCode != 400 {
+			t.Errorf("%v: status %d, want 400", bad, resp.StatusCode)
+		}
+	}
+}

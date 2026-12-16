@@ -540,6 +540,20 @@ components:
           properties: { type: { type: string, enum: [json_object] } }
         stream: { type: boolean }
         context: { $ref: "#/components/schemas/CallContext" }
+        deny_topics:
+          type: array
+          maxItems: 50
+          items: { type: string, minLength: 2, maxLength: 80 }
+          description: >-
+            Topics that always go to a person for this conversation, from the AI agent's definition
+            (set by the runtime, never the model). They add to the company's deny list.
+        topic_action:
+          type: string
+          enum: [refuse, handover]
+          default: refuse
+          description: >-
+            What a blocked topic returns: the company's refusal message, or (handover) an empty answer
+            with stop_reason blocked so the runtime hands the caller to a person.
     Decision:
       type: object
       properties:
@@ -591,8 +605,13 @@ components:
           properties:
             redactions: { type: object, additionalProperties: { type: integer } }
             injection_findings: { type: integer }
+            injection_kinds:
+              type: array
+              items: { type: string, enum: [ignore_instructions, role_switch, system_prompt, jailbreak, bypass_checks, chat_markup, reveal_prompt, tool_bypass] }
+              description: What the injection findings looked like (P2-05).
             withheld_tool_outputs: { type: integer }
             topic_blocked: { type: string }
+            topic_source: { type: string, enum: [company, agent], description: Whose list the blocked topic came from. }
             tools_removed: { type: array, items: { type: string } }
     ProviderStatus:
       type: object

@@ -55,9 +55,15 @@ uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 
 ADMIN_ID=$(admin_sql "SELECT id FROM web_users WHERE tenant_id = '$TA' AND 'tenant_admin' = ANY (roles) ORDER BY created_at LIMIT 1")
 [ -n "$ADMIN_ID" ] || ADMIN_ID=$(uuid)
-SITE=$(tok platform_admin,tenant_admin "$ADMIN_ID")   # appliance-wide pages (logs, bundle, backups, licence)
-ADMIN=$(tok tenant_admin "$ADMIN_ID")
-SUP=$(tok supervisor "$(uuid)")
+# Service tokens live at most 5 minutes; a slow VM can take longer than that over all checks (licence runs two
+# containers and restarts ops), so they are minted again before every check, after the restart and in cleanup.
+SUP_ID=$(uuid)
+mint() {
+  SITE=$(tok platform_admin,tenant_admin "$ADMIN_ID")   # appliance-wide pages (logs, bundle, backups, licence)
+  ADMIN=$(tok tenant_admin "$ADMIN_ID")
+  SUP=$(tok supervisor "$SUP_ID")
+}
+mint
 NONCE="p6a$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 WORK=$(mktemp -d /tmp/zc-p6a.XXXXXX)
 STATUS_DIR="${OPS_BACKUP_STATUS_HOST_DIR:-$ROOT/deploy/backups/status}"
@@ -68,6 +74,7 @@ CHANNEL=""; LICENCE=""; KEYFILE=""; RUN_IDS=(); DEPT=""
 
 wait_ops() { local t0=$SECONDS; until curl -sf "$OPS/readyz" >/dev/null; do [ $((SECONDS - t0)) -gt 60 ] && return 1; sleep 2; done; }
 cleanup() {
+  mint
   [ -n "$CHANNEL" ] && api DELETE "system/channels/$CHANNEL" "$ADMIN" >/dev/null
   [ -n "$LICENCE" ] && api DELETE "system/licence/$LICENCE" "$SITE" >/dev/null
   if [ -n "$KEYFILE" ]; then rm -f -- "$KEYFILE"; "${DC[@]}" restart ops >/dev/null 2>&1; wait_ops; fi
@@ -196,6 +203,7 @@ check_licence() {
     || { fail licence "sign failed"; return; }
   mkdir -p "$TRUST_DIR"; KEYFILE="$TRUST_DIR/p6a-$NONCE.pub"; cp "$WORK/p6a-$NONCE.pub" "$KEYFILE"; chmod 644 "$KEYFILE"
   "${DC[@]}" restart ops >/dev/null 2>&1; wait_ops || { fail licence "ops did not come back after loading the test key"; return; }
+  mint
   tam=$(jq -c '.licence.limits.agents = 5000' "$WORK/lic.zcl")
   tam=$(code "$(api POST system/licence "$SITE" "$tam")")
   r=$(api POST system/licence "$SITE" "$(cat "$WORK/lic.zcl")")
@@ -284,6 +292,6 @@ check_access() {
   else fail access "agent $a, globex logs $l, globex sees $h acme changes"; fi
 }
 
-for c in "${CHECKS[@]}"; do "check_$c"; done
+for c in "${CHECKS[@]}"; do mint; "check_$c"; done
 echo; echo "Phase 6a summary:"; printf '  %s\n' "${SUMMARY[@]}"
 exit $FAILED

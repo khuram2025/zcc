@@ -79,3 +79,13 @@ func TestPeriodOf(t *testing.T) {
 		}
 	}
 }
+
+// Arabic questions find their topic whatever the spelling (P5-10).
+func TestBestArabicSpellings(t *testing.T) {
+	for _, q := range []string{"لماذا يتصل العملاء بخصوص التأخير في التوصيل؟", "ليش في تاخير بالتوصيل", "سبب زيادة تأخيرُ التوصيلِ"} {
+		m, ok := Best(q, northwind)
+		if !ok || m.Topic.Key != "delivery delay" {
+			t.Errorf("%q: got %q %v (%.2f)", q, m.Topic.Key, ok, m.Score)
+		}
+	}
+}

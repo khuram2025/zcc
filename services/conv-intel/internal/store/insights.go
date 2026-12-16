@@ -167,14 +167,16 @@ type SearchFilter struct {
 }
 
 // SearchTranscripts finds conversations whose transcript contains all the
-// query's words (PostgreSQL full-text, 'simple' configuration so English
-// and Arabic behave the same), newest first, with up to three lines each.
+// query's words, newest first, with up to three lines each. Text and query go
+// through kb_normalize and the kb_text configuration (Arabic and English
+// stemmers, migration 086), so Arabic spellings of a word find each other
+// (P5-10, index 101). The highlighted lines are the transcript as spoken.
 func (s *Store) SearchTranscripts(ctx context.Context, tid string, f SearchFilter) ([]TranscriptHit, error) {
 	limit := f.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
-	where := []string{"g.tenant_id = $1", "to_tsvector('simple', g.text) @@ plainto_tsquery('simple', $2)"}
+	where := []string{"g.tenant_id = $1", "to_tsvector('kb_text'::regconfig, kb_normalize(g.text)) @@ plainto_tsquery('kb_text'::regconfig, kb_normalize($2))"}
 	args := []any{tid, f.Query}
 	add := func(cond string, v any) {
 		args = append(args, v)
@@ -193,7 +195,7 @@ func (s *Store) SearchTranscripts(ctx context.Context, tid string, f SearchFilte
 		add("c.agent_extension = ANY($%d)", f.AgentExtensions)
 	}
 	q := `SELECT c.id, c.call_id, c.channel, c.agent_extension, c.queue_id, c.direction, c.started_at, count(*) OVER (PARTITION BY c.id),
-			g.seq, g.speaker, g.start_ms, ts_headline('simple', g.text, plainto_tsquery('simple', $2), 'StartSel=«,StopSel=»,MaxWords=30,MinWords=12'),
+			g.seq, g.speaker, g.start_ms, ts_headline('kb_text'::regconfig, g.text, plainto_tsquery('kb_text'::regconfig, kb_normalize($2)), 'StartSel=«,StopSel=»,MaxWords=30,MinWords=12'),
 			row_number() OVER (PARTITION BY c.id ORDER BY g.seq)
 		FROM insight_segments g JOIN insight_conversations c ON c.id = g.conversation_id
 		WHERE ` + strings.Join(where, " AND ")

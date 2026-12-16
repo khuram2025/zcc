@@ -148,8 +148,12 @@ post-call job 3 minutes later when the live transcript is empty or unlabelled
 then replaces the live lines (`conversation.source` = `recording`) and the job
 runs at once. conv-intel also follows `call.answered` (with
 `answered_by_extension`) so calls without ACD are analysed. Transcript search
-uses a GIN index on `to_tsvector('simple', text)` (migration 021); call
-insights live in `insight_call_insights` (migration 021).
+uses a GIN index on `to_tsvector('kb_text', kb_normalize(text))` (migration
+101, replacing 021's 'simple' index), the knowledge base's Arabic / English
+normalisation and stemmers, so Arabic spellings of a word find each other;
+tracker, reason-keyword, copilot and QA phrase matching and Ask's topic
+matching fold text with the same rules (kbtext.Normalize) (build plan P5-10).
+Call insights live in `insight_call_insights` (migration 021).
 
 Speech provider keys chosen in the console (ADR 0016) are read from the AI
 gateway per tenant and task (`stt-live`, `stt-batch`), cached for 60 s and

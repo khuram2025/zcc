@@ -15,6 +15,7 @@ package qa
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/kbtext"
 	"math"
 	"regexp"
 	"sort"
@@ -264,20 +265,14 @@ type Result struct {
 
 func f(v float64) *float64 { return &v }
 
+// normalize folds text for phrase rules: kbtext.Normalize (Arabic letter variants, diacritics, tatweel,
+// digits, the article after و ف ب ك ل; P5-10), then words separated by single spaces; [ and ] are kept
+// for placeholders.
 func normalize(s string) string {
 	var b strings.Builder
 	space := true
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r == 'أ' || r == 'إ' || r == 'آ':
-			r = 'ا'
-		case r == 'ة':
-			r = 'ه'
-		case r == 'ى':
-			r = 'ي'
-		case r == 'ـ' || (r >= 0x064B && r <= 0x065F):
-			continue
-		case r == '’':
+	for _, r := range kbtext.Normalize(s) {
+		if r == '’' {
 			r = '\''
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'' || r == '[' || r == ']' {

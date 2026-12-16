@@ -4,6 +4,7 @@
 package ask
 
 import (
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/kbtext"
 	"sort"
 	"strings"
 	"time"
@@ -46,10 +47,19 @@ var stop = func() map[string]bool {
 	delete(m, "hours")
 	for _, w := range []string{"لماذا", "ليش", "ما", "ماذا", "سبب", "أسباب", "اسباب", "زيادة", "يتصل", "يتصلون", "العملاء", "عملاء",
 		"المكالمات", "مكالمات", "بخصوص", "حول", "عن", "في", "من", "على", "هذا", "هذه", "الشهر", "الأسبوع", "اليوم", "هل"} {
-		m[w] = true
+		m[kbtext.Normalize(w)] = true
 	}
 	return m
 }()
+
+// Arabic keys are kept in their normalised form (kbtext.Normalize, P5-10) so every spelling finds them.
+func init() {
+	for k, v := range synonyms {
+		if n := kbtext.Normalize(k); n != k {
+			synonyms[n] = v
+		}
+	}
+}
 
 // Synonyms bring common wording onto the words topics use.
 var synonyms = map[string]string{
@@ -66,9 +76,10 @@ var synonyms = map[string]string{
 	"فاتورة": "invoice", "دفع": "payment", "تقسيط": "installment", "حساب": "account", "دخول": "access",
 }
 
-// stem folds a word: lower case, Arabic article off, simple English plural and tense endings off.
+// stem folds a word: normalised (kbtext.Normalize), Arabic article off, simple English plural and tense
+// endings off.
 func stem(w string) string {
-	w = strings.ToLower(w)
+	w = kbtext.Normalize(w)
 	for _, p := range []string{"وال", "بال", "لل", "ال"} {
 		if strings.HasPrefix(w, p) && len([]rune(w)) > len([]rune(p))+2 {
 			w = strings.TrimPrefix(w, p)
@@ -107,7 +118,7 @@ func isLatin(w string) bool {
 
 // wordsOf splits text into folded content words.
 func wordsOf(s string) []string {
-	s = strings.ToLower(s)
+	s = kbtext.Normalize(s)
 	s = strings.ReplaceAll(s, "money back", "refund")
 	fields := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	var out []string

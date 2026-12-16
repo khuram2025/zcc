@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/kbtext"
 	"math"
 	"strings"
 	"time"
@@ -346,20 +347,14 @@ func matchPhrase(text string, phrases []string) (string, bool) {
 	return "", false
 }
 
+// normText folds text for phrase matching (trackers, reason keywords, copilot cards): the knowledge base's
+// Arabic / English normalisation (kbtext.Normalize: letter variants, diacritics, tatweel, digits, the
+// article after و ف ب ك ل; P5-10), then words separated by single spaces.
 func normText(s string) string {
 	var b strings.Builder
 	space := true
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r == 'أ' || r == 'إ' || r == 'آ':
-			r = 'ا'
-		case r == 'ة':
-			r = 'ه'
-		case r == 'ى':
-			r = 'ي'
-		case r == 'ـ' || (r >= 0x064B && r <= 0x065F):
-			continue
-		case r == '’':
+	for _, r := range kbtext.Normalize(s) {
+		if r == '’' {
 			r = '\''
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'' {

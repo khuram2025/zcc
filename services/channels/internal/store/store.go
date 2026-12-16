@@ -439,7 +439,8 @@ type TimelineItem struct {
 func (t *Tx) Timeline(ctx context.Context, customerID string, before time.Time, limit int) ([]TimelineItem, error) {
 	// The calls are read per number spelling through the cdrs caller / destination indexes (an OR join made the
 	// planner walk the company's whole call history by time), and the AI agent through the call index of
-	// rpt_ai_sessions (an ORDER BY started_at LIMIT 1 there made it walk the sessions by time).
+	// rpt_ai_sessions. The call id is turned into text before that lookup: under row level security a
+	// comparison holding the (not leakproof) uuid::text cast cannot drive an index scan.
 	rows, err := t.tx.Query(ctx, `
 	  WITH nums AS (
 	    SELECT DISTINCT ON (n.v) n.v, i.value AS orig
@@ -448,12 +449,12 @@ func (t *Tx) Timeline(ctx context.Context, customerID string, before time.Time, 
 	     WHERE i.customer_id = $1 AND i.kind = 'phone'
 	     ORDER BY n.v, i.value),
 	  calls AS (
-	    SELECT d.call_uuid, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'in' AS dir, n.orig
+	    SELECT d.call_uuid::text AS call_id, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'in' AS dir, n.orig
 	      FROM nums n CROSS JOIN LATERAL (
 	        SELECT * FROM cdrs d WHERE d.caller_id_number = n.v AND d.start_stamp < $2
 	         ORDER BY d.start_stamp DESC LIMIT $3) d
 	    UNION ALL
-	    SELECT d.call_uuid, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'out', n.orig
+	    SELECT d.call_uuid::text, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'out', n.orig
 	      FROM nums n CROSS JOIN LATERAL (
 	        SELECT * FROM cdrs d WHERE d.destination_number = n.v AND d.start_stamp < $2
 	           AND NOT coalesce(d.caller_id_number = ANY (SELECT v FROM nums), false)
@@ -465,10 +466,10 @@ func (t *Tx) Timeline(ctx context.Context, customerID string, before time.Time, 
 	    FROM chn_conversations c
 	   WHERE c.customer_id = $1 AND c.created_at < $2
 	  UNION ALL
-	  SELECT 'call', k.start_stamp, '', 'voice', '', '', '', k.end_stamp, '', k.call_uuid::text, k.dir, k.orig,
+	  SELECT 'call', k.start_stamp, '', 'voice', '', '', '', k.end_stamp, '', k.call_id, k.dir, k.orig,
 	         k.billsec, k.answer_stamp IS NOT NULL,
 	         coalesce((SELECT (array_agg(a.agent_name ORDER BY a.started_at))[1] FROM rpt_ai_sessions a
-	                    WHERE a.call_id = k.call_uuid::text AND a.call_id IS NOT NULL), '')
+	                    WHERE a.call_id = k.call_id AND a.call_id IS NOT NULL), '')
 	    FROM calls k
 	  ORDER BY 2 DESC LIMIT $3`, customerID, before, limit)
 	if err != nil {

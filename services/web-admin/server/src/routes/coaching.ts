@@ -8,7 +8,7 @@ import { badRequest, forbidden, notFound, Problem } from "../lib/problem.js";
 import { recordedSql } from "../lib/recording-status.js";
 import { parse, z } from "../lib/validate.js";
 import { locateRecording, parseRange } from "./recordings.js";
-import { supervisorScope } from "../auth/scope.js";
+import { supervisorScope, type SupervisorScope } from "../auth/scope.js";
 
 /**
  * Coaching (build plan P2-17, migration 096). Moments are flagged from conversation scoring (P2-13): an
@@ -29,6 +29,9 @@ import { supervisorScope } from "../auth/scope.js";
  *   PATCH  /tenants/:tid/coaching/plans/:id                      {status?, title?, goal?, due_on?}
  *   POST   /tenants/:tid/coaching/plans/:id/items/:item          {done}: the plan's agent or a supervisor
  *   GET    /tenants/:tid/coaching/people                         people to share with or coach (supervisors)
+ *
+ * A supervisor limited to their own queues (ADR 0035 s12) coaches their team only: moments, clips, plans and
+ * people of their queues and agents.
  *
  * Every change and every clip playback is in the audit log (coaching.*).
  */
@@ -165,6 +168,19 @@ export async function cutWav(file: string, startMs: number, endMs: number): Prom
   }
 }
 
+/**
+ * A supervisor limited to their own queues (migration 115, ADR 0035 s12) coaches their team only: SQL that a
+ * call (by its id) went through one of their queues or was handled by one of their agents' extensions, and that
+ * a person is one of their agents. `q` and `e` are text[] parameters; NULL means the whole company.
+ */
+const callInTeam = (call: string, q: string, e: string) => `(${q}::text[] IS NULL
+  OR EXISTS (SELECT 1 FROM insight_conversations ic WHERE ic.call_id = ${call} AND (ic.queue_id = ANY(${q}::text[]) OR ic.agent_extension = ANY(${e}::text[])))
+  OR EXISTS (SELECT 1 FROM rpt_calls rc WHERE rc.call_id = ${call} AND (rc.queue_id::text = ANY(${q}::text[]) OR rc.answered_by_extension = ANY(${e}::text[]))))`;
+const personInTeam = (user: string, e: string) => `(${e}::text[] IS NULL
+  OR EXISTS (SELECT 1 FROM web_users tw JOIN sip_subscribers ts ON ts.id = tw.sip_subscriber_id WHERE tw.id = ${user} AND ts.username = ANY(${e}::text[])))`;
+/** The scope as the two SQL parameters (both null for the whole company). */
+const teamArgs = (s: SupervisorScope | null): [string[] | null, string[] | null] => (s ? [[...s.queueIds], [...s.extensions]] : [null, null]);
+
 const clipCols = `k.id, k.call_id, k.moment_id, k.agent_extension, k.agent_user_id, a.display_name AS agent_name, k.title, k.note,
   k.start_ms, k.end_ms, k.created_by, cb.display_name AS created_by_name, k.created_at,
   coalesce((SELECT json_agg(json_build_object('user_id', s.user_id, 'name', su.display_name, 'shared_at', s.shared_at) ORDER BY s.shared_at)
@@ -173,12 +189,16 @@ const clipFrom = `coach_clips k LEFT JOIN web_users a ON a.id = k.agent_user_id 
 
 /** Who may see a clip: coaches, the agent of the call, and people it was shared with. */
 const clipVisible = `(k.agent_user_id = $2 OR EXISTS (SELECT 1 FROM coach_clip_shares s WHERE s.clip_id = k.id AND s.user_id = $2))`;
+/** A coach's clips: every clip, or for a supervisor limited to their queues ($3, $4) their team's and their own. */
+const clipInTeam = `($4::text[] IS NULL OR k.created_by = $2 OR k.agent_extension = ANY($4::text[]) OR ${callInTeam("k.call_id", "$3", "$4")})`;
 
 const planSelect = `SELECT p.id, p.agent_user_id, a.display_name AS agent_name, p.title, p.goal, p.status, p.due_on::text AS due_on,
     p.created_by, cb.display_name AS created_by_name, p.created_at, p.updated_at, p.completed_at,
     coalesce((SELECT json_agg(json_build_object('id', i.id, 'position', i.position, 'kind', i.kind, 'clip_id', i.clip_id, 'text', i.text,
                 'done_at', i.done_at, 'done_by', i.done_by) ORDER BY i.position) FROM coach_plan_items i WHERE i.plan_id = p.id), '[]') AS items
   FROM coach_plans p LEFT JOIN web_users a ON a.id = p.agent_user_id LEFT JOIN web_users cb ON cb.id = p.created_by`;
+/** A coach's plans: every plan, or for a supervisor limited to their queues ($3 their agents' extensions) their team's and their own. */
+const planInTeam = `(p.created_by = $2 OR ${personInTeam("p.agent_user_id", "$3")})`;
 
 async function playbackAllowed(c: Tx, p: Principal): Promise<boolean> {
   if (isPlatformAdmin(p)) return true;
@@ -189,20 +209,23 @@ async function playbackAllowed(c: Tx, p: Principal): Promise<boolean> {
 export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   const base = "/tenants/:tid/coaching";
   /**
-   * Coaches: administrators and supervisors. A supervisor limited to their own queues (migration 115) is not a
-   * coach yet (coaching lists every agent of the company); they keep their own clips and plans like an agent.
+   * Coaches: administrators, supervisors and quality reviewers. A supervisor limited to their own queues
+   * (migration 115) coaches only their team: moments, clips and plans of calls through their queues or of their
+   * agents (`team`, the two SQL parameters; null for the whole company).
    */
   const requireCoach = async (req: FastifyRequest, tid: string) => {
     const r = await requireTenant(req, ctx.db, tid, COACHES);
-    if (await supervisorScope(ctx.db, tid, r.principal)) throw forbidden("Coaching covers every agent of the company, so it is not available to supervisors limited to their own queues yet");
-    return r;
+    return { ...r, team: teamArgs(await supervisorScope(ctx.db, tid, r.principal)) };
   };
+  /** For routes open to agents too: whether the caller coaches, and their team. */
+  const coachOf = async (tid: string, principal: Principal, roles: Role[]) =>
+    isCoach(roles) ? { coach: true, team: teamArgs(await supervisorScope(ctx.db, tid, principal)) } : { coach: false, team: teamArgs(null) };
   const lastFlag = new Map<string, number>();
   const played = new Map<string, number>();
 
   api.get<P>(`${base}/moments`, async (req) => {
     const { tid } = req.params;
-    await requireCoach(req, tid);
+    const { team: [tq, te] } = await requireCoach(req, tid);
     const days = Math.min(90, Math.max(1, Number(req.query.days) || 30));
     const status = ["open", "clipped", "dismissed", "all"].includes(req.query.status ?? "") ? req.query.status! : "open";
     return ctx.db.tenant(tid, async (c) => {
@@ -219,8 +242,9 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
                           AND nullif(d.recording_path, '') IS NOT NULL) AS recorded
            FROM coach_moments m LEFT JOIN web_users a ON a.id = m.agent_user_id
           WHERE m.occurred_at >= now() - make_interval(days => $1) AND ($2 = 'all' OR m.status = $2)
+            AND ($4::text[] IS NULL OR m.agent_extension = ANY($4::text[]) OR ${callInTeam("m.call_id", "$3", "$4")})
           ORDER BY (m.kind = 'auto_fail') DESC, m.occurred_at DESC LIMIT 200`,
-        [days, status],
+        [days, status, tq, te],
       );
       return { items: r.rows, days };
     });
@@ -228,10 +252,13 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/moments/:id/dismiss`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [tq, te] } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Moment");
     return ctx.db.tenant(tid, async (c) => {
-      const r = await c.query("UPDATE coach_moments SET status = 'dismissed', updated_at = now() WHERE id = $1 RETURNING id, status, call_id", [id]);
+      const r = await c.query(
+        `UPDATE coach_moments m SET status = 'dismissed', updated_at = now()
+          WHERE m.id = $1 AND ($3::text[] IS NULL OR m.agent_extension = ANY($3::text[]) OR ${callInTeam("m.call_id", "$2", "$3")})
+          RETURNING m.id, m.status, m.call_id`, [id, tq, te]);
       if (!r.rowCount) throw notFound("Moment");
       await audit(c, tid, principal.id, "coaching.moment.dismissed", `coaching_moment:${id}`, { call_id: r.rows[0].call_id });
       return r.rows[0];
@@ -240,12 +267,12 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>(`${base}/people`, async (req) => {
     const { tid } = req.params;
-    await requireCoach(req, tid);
+    const { team: [, te] } = await requireCoach(req, tid);
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
         `SELECT w.id, w.display_name AS name, w.roles, s.username AS extension
            FROM web_users w LEFT JOIN sip_subscribers s ON s.id = w.sip_subscriber_id
-          WHERE NOT w.disabled ORDER BY w.display_name LIMIT 500`);
+          WHERE NOT w.disabled AND ($1::text[] IS NULL OR s.username = ANY($1::text[])) ORDER BY w.display_name LIMIT 500`, [te]);
       return { items: r.rows };
     });
   });
@@ -253,12 +280,12 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>(`${base}/clips`, async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
-    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
+    const { coach, team: [tq, te] } = await coachOf(tid, principal, roles);
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
         `SELECT ${clipCols}, (k.agent_user_id = $2) AS about_me FROM ${clipFrom}
-          WHERE ($1 OR ${clipVisible}) ORDER BY k.created_at DESC LIMIT 200`,
-        [coach, principal.id],
+          WHERE (($1 AND ${clipInTeam}) OR ${clipVisible}) ORDER BY k.created_at DESC LIMIT 200`,
+        [coach, principal.id, tq, te],
       );
       return { items: r.rows };
     });
@@ -266,9 +293,12 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/clips`, async (req, reply) => {
     const { tid } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [tq, te] } = await requireCoach(req, tid);
     const b = parse(NewClip, req.body);
     const out = await ctx.db.tenant(tid, async (c) => {
+      if (tq && !(await c.query(`SELECT 1 WHERE ${callInTeam("$1::text", "$2", "$3")}`, [b.call_id, tq, te])).rowCount) {
+        throw badRequest("Not a call of your queues or your agents", [{ field: "call_id", message: "Not a call of your queues or your agents" }]);
+      }
       const cdr = await c.query<{ secs: number; recorded: boolean }>(
         `SELECT c.billsec AS secs, ${recordedSql} AS recorded FROM cdrs c WHERE c.call_uuid = $1 ORDER BY ${recordedSql} DESC, c.id DESC LIMIT 1`,
         [b.call_id]);
@@ -301,10 +331,10 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.delete<P>(`${base}/clips/:id`, async (req, reply) => {
     const { tid, id } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [tq, te] } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Clip");
     await ctx.db.tenant(tid, async (c) => {
-      const r = await c.query("DELETE FROM coach_clips WHERE id = $1 RETURNING call_id", [id]);
+      const r = await c.query(`DELETE FROM coach_clips k WHERE k.id = $1 AND ${clipInTeam} RETURNING k.call_id`, [id, principal.id, tq, te]);
       if (!r.rowCount) throw notFound("Clip");
       await audit(c, tid, principal.id, "coaching.clip.deleted", `coaching_clip:${id}`, { call_id: r.rows[0].call_id });
     });
@@ -313,12 +343,15 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/clips/:id/shares`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [tq, te] } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Clip");
     const b = parse(Share, req.body);
     return ctx.db.tenant(tid, async (c) => {
-      if (!(await c.query("SELECT 1 FROM coach_clips WHERE id = $1", [id])).rowCount) throw notFound("Clip");
-      const users = await c.query<{ id: string }>("SELECT id FROM web_users WHERE id = ANY($1::uuid[]) AND NOT disabled", [b.user_ids]);
+      if (!(await c.query(`SELECT 1 FROM coach_clips k WHERE k.id = $1 AND ${clipInTeam}`, [id, principal.id, tq, te])).rowCount) throw notFound("Clip");
+      // A limited supervisor shares with their team (and themselves) only.
+      const users = await c.query<{ id: string }>(
+        `SELECT w.id FROM web_users w WHERE w.id = ANY($1::uuid[]) AND NOT w.disabled AND (w.id = $2 OR ${personInTeam("w.id", "$3")})`,
+        [b.user_ids, principal.id, te]);
       const known = new Set(users.rows.map((u) => u.id));
       const unknown = b.user_ids.filter((u) => !known.has(u));
       if (unknown.length) throw badRequest("Not a person of this company", [{ field: "user_ids", message: "Not a person of this company" }]);
@@ -335,11 +368,12 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
     const { tid, id } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
     if (!isUuid(id)) throw notFound("Clip");
-    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
+    const { coach, team: [tq, te] } = await coachOf(tid, principal, roles);
     const row = await ctx.db.tenant(tid, async (c) => {
       if (!(await playbackAllowed(c, principal))) throw forbidden("Recording playback is disabled for this user");
       const k = await c.query<{ call_id: string; start_ms: number; end_ms: number; visible: boolean }>(
-        `SELECT k.call_id, k.start_ms, k.end_ms, ($1 OR ${clipVisible}) AS visible FROM coach_clips k WHERE k.id = $3`, [coach, principal.id, id]);
+        `SELECT k.call_id, k.start_ms, k.end_ms, (($1 AND ${clipInTeam}) OR ${clipVisible}) AS visible FROM coach_clips k WHERE k.id = $5`,
+        [coach, principal.id, tq, te, id]);
       const clip = k.rows[0];
       if (!clip) return null;
       if (!clip.visible) throw forbidden("This clip was not shared with you");
@@ -383,27 +417,31 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>(`${base}/plans`, async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
-    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
+    const { coach, team: [, te] } = await coachOf(tid, principal, roles);
     const agent = req.query.agent_user_id && isUuid(req.query.agent_user_id) ? req.query.agent_user_id : null;
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
-        `${planSelect} WHERE ($1 OR p.agent_user_id = $2) AND ($3::uuid IS NULL OR p.agent_user_id = $3)
-          ORDER BY (p.status = 'active') DESC, p.created_at DESC LIMIT 200`, [coach, principal.id, agent]);
+        `${planSelect} WHERE (($1 AND ${planInTeam}) OR p.agent_user_id = $2) AND ($4::uuid IS NULL OR p.agent_user_id = $4)
+          ORDER BY (p.status = 'active') DESC, p.created_at DESC LIMIT 200`, [coach, principal.id, te, agent]);
       return { items: r.rows };
     });
   });
 
   api.post<P>(`${base}/plans`, async (req, reply) => {
     const { tid } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [tq, te] } = await requireCoach(req, tid);
     const b = parse(NewPlan, req.body);
     const out = await ctx.db.tenant(tid, async (c) => {
       if (!(await c.query("SELECT 1 FROM web_users WHERE id = $1 AND NOT disabled", [b.agent_user_id])).rowCount) {
         throw badRequest("Not a person of this company", [{ field: "agent_user_id", message: "Not a person of this company" }]);
       }
+      if (te && !(await c.query(`SELECT 1 WHERE ${personInTeam("$1::uuid", "$2")}`, [b.agent_user_id, te])).rowCount) {
+        throw badRequest("Not one of your agents", [{ field: "agent_user_id", message: "Not one of your agents" }]);
+      }
       const clipIds = b.items.flatMap((i) => (i.clip_id ? [i.clip_id] : []));
       if (clipIds.length) {
-        const k = await c.query<{ n: number }>("SELECT count(*)::int AS n FROM coach_clips WHERE id = ANY($1::uuid[])", [clipIds]);
+        const k = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM coach_clips k WHERE k.id = ANY($1::uuid[]) AND ${clipInTeam}`,
+          [clipIds, principal.id, tq, te]);
         if (k.rows[0]!.n !== new Set(clipIds).size) throw badRequest("A clip of a step does not exist", [{ field: "items", message: "A clip of a step does not exist" }]);
       }
       const p = await c.query<{ id: string }>(
@@ -427,11 +465,12 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.patch<P>(`${base}/plans/:id`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireCoach(req, tid);
+    const { principal, team: [, te] } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Plan");
     const b = parse(PatchPlan, req.body);
     return ctx.db.tenant(tid, async (c) => {
-      const cur = await c.query<{ status: string }>("SELECT status FROM coach_plans WHERE id = $1 FOR UPDATE", [id]);
+      const cur = await c.query<{ status: string }>(
+        `SELECT p.status FROM coach_plans p WHERE p.id = $1 AND ($3::text[] IS NULL OR ${planInTeam}) FOR UPDATE`, [id, principal.id, te]);
       if (!cur.rowCount) throw notFound("Plan");
       const status = b.status ?? cur.rows[0]!.status;
       await c.query(
@@ -451,9 +490,11 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
     if (!isUuid(id) || !isUuid(item)) throw notFound("Plan");
     const b = parse(Done, req.body);
     return ctx.db.tenant(tid, async (c) => {
-      const p = await c.query<{ agent_user_id: string; status: string }>("SELECT agent_user_id, status FROM coach_plans WHERE id = $1", [id]);
+      const { coach, team: [, te] } = await coachOf(tid, principal, roles);
+      const p = await c.query<{ agent_user_id: string; status: string; coached: boolean }>(
+        `SELECT p.agent_user_id, p.status, ($3::text[] IS NULL OR ${planInTeam}) AS coached FROM coach_plans p WHERE p.id = $1`, [id, principal.id, te]);
       const plan = p.rows[0];
-      if (!plan || (!(isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal))) && plan.agent_user_id !== principal.id)) throw notFound("Plan");
+      if (!plan || (!(coach && plan.coached) && plan.agent_user_id !== principal.id)) throw notFound("Plan");
       if (plan.status !== "active") throw new Problem(409, "plan_closed", "Conflict", "This plan is no longer active.");
       const r = await c.query(
         `UPDATE coach_plan_items SET done_at = CASE WHEN $3 THEN coalesce(done_at, now()) END, done_by = CASE WHEN $3 THEN coalesce(done_by, $4::uuid) END

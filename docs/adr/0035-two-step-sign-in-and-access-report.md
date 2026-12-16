@@ -188,7 +188,7 @@ them; SAML is left for a customer that has only SAML.
 - Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
   (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
   report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
-- Still fail closed (next step): the recordings service, messaging channels, coaching and Ask.
+- Still fail closed (next step): the recordings service, messaging channels and Ask (coaching: section 12).
 
 ### 11. Call intelligence for supervisors limited to their own queues
 
@@ -201,6 +201,15 @@ them; SAML is left for a customer that has only SAML.
 - Refused (403): company-wide insights (overview, topics, mood, topic signals, a topic's conversations and
   audience), quality coverage, AI agent scores, agreement, scorecard calibration, managed topics and "why"
   questions. Scorecards themselves (the company's forms) stay readable.
+
+### 12. Coaching for supervisors limited to their own queues
+
+- web-admin's coaching routes no longer refuse a limited supervisor; they coach their team. A moment or clip is
+  theirs when its call went through one of their queues or was handled by one of their agents' extensions
+  (call intelligence's or the call record's queue and extension), or when they made the clip; a plan is theirs
+  when its agent is one of their agents or they made it.
+- People to coach or share with are their agents (and themselves). A clip of another queue's call or a plan
+  for someone outside the team is refused (422); another team's moments, clips and plans answer 404.
 
 ## Consequences
 

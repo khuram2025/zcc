@@ -12,7 +12,8 @@
 #              figures, schedules and the whole-company forecast refuse them
 #   intel      call intelligence lists only their queue's and agents' conversations (others 404); company-wide
 #              insights refuse them
-#   refused    coaching and Ask refuse them; out-of-scope recordings 403
+#   coaching   coaching moments, people and plans hold only their team
+#   refused    Ask refuses them; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
 #   tests/phase6i_test.sh            all checks (they build on each other: run them together)
@@ -27,7 +28,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rule calls live reports intel refused report back)
+ALL=(defaults rule calls live reports intel coaching refused report back)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -134,6 +135,9 @@ EOF
 q "INSERT INTO insight_conversations (tenant_id, call_id, status, agent_extension, queue_id, direction, ended_at) VALUES
      ('$T', 'p6i-intel-sales', 'ended', '1002', '$SALES', 'inbound', now()), ('$T', 'p6i-intel-support', 'ended', '1003', '$SUPPORT', 'inbound', now())" >/dev/null ||
   { echo "could not seed conversations"; exit 1; }
+q "INSERT INTO coach_moments (tenant_id, call_id, agent_extension, source, kind, title, occurred_at) VALUES
+     ('$T', 'p6i-intel-sales', '1002', 'manual', 'manual', 'Sales moment', now()), ('$T', 'p6i-intel-support', '1003', 'manual', 'manual', 'Support moment', now())" >/dev/null ||
+  { echo "could not seed coaching moments"; exit 1; }
 for n in admin sara sam boss; do [ "$(login "$n" "$n.$TAG@$DOM" "$PW")" = 200 ] || { echo "$n sign-in failed"; exit 1; }; done
 
 check_defaults() {
@@ -208,16 +212,26 @@ check_intel() {
     fail intel "list $l [$ids] own $own other $other insights $ins boss $bins"
 }
 
+check_coaching() {
+  local m mt bm ppl
+  m=$(http sara GET "/tenants/$T/coaching/moments?status=all"); mt=$(jq -r '[.items[]?.title] | sort | join(",")' "$WORK/out")
+  http boss GET "/tenants/$T/coaching/moments?status=all" >/dev/null; bm=$(jq -r '.items | length' "$WORK/out")
+  http sara GET "/tenants/$T/coaching/people" >/dev/null; ppl=$(jq -r '[.items[]?.extension] | sort | join(",")' "$WORK/out")
+  info "limited Sara: coaching moments $m [$mt] (administrator sees $bm), people to coach [$ppl]"
+  [ "$m" = 200 ] && [ "$mt" = "Sales moment" ] && [ "$bm" = 2 ] && [ "$ppl" = "1002,1005" ] &&
+    pass coaching "a limited supervisor coaches only their team (moments of their queue and agents; people: their agents)" ||
+    fail coaching "moments $m [$mt] boss $bm people [$ppl]"
+}
+
 check_refused() {
-  local co ask rec bossrp
-  co=$(http sara GET "/tenants/$T/coaching/moments")
+  local ask rec bossrp
   ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
   rec=$(http sara GET "/tenants/$T/cdrs/${CDR[support]}/recording"); local own; own=$(http sara GET "/tenants/$T/cdrs/${CDR[sales]}/recording")
   bossrp=$(reports boss)
-  info "limited Sara: coaching $co, ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
-  [ "$co" = 403 ] && [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
-    pass refused "coaching and Ask refuse a limited supervisor, and recordings outside their queue are 403" ||
-    fail refused "coaching $co ask $ask rec $rec own $own boss $bossrp"
+  info "limited Sara: ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
+  [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
+    pass refused "Ask refuses a limited supervisor, and recordings outside their queue are 403" ||
+    fail refused "ask $ask rec $rec own $own boss $bossrp"
 }
 
 check_report() {
@@ -241,7 +255,7 @@ check_back() {
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
-    reports) check_reports ;; intel) check_intel ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
+    reports) check_reports ;; intel) check_intel ;; coaching) check_coaching ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

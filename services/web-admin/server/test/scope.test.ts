@@ -51,6 +51,7 @@ suite("Supervisors scoped by queue (P6-05)", () => {
   const c: Record<string, ReturnType<typeof client>> = {};
   const ext: Record<string, string> = {};
   const cdr: Record<string, string> = {};
+  const callUuid: Record<string, string> = {};
   const sales = randomUUID();
   const support = randomUUID();
   const PW = "Scope-Passw0rd!";
@@ -69,6 +70,7 @@ suite("Supervisors scoped by queue (P6-05)", () => {
        VALUES ($1, $2, 'inbound', '+971500000001', '8000', $3, $4, $5, $6, $7, $8, 60)`,
       [acme, uuid, [o.answered_by], o.answered_by, o.queue ?? null, start, answer, end]);
     cdr[key] = r.rows[0]!.id;
+    callUuid[key] = uuid;
   };
   const list = async (who: string) => {
     const r = await c[who]!.get(`/tenants/${acme}/analytics/calls`);
@@ -160,9 +162,43 @@ suite("Supervisors scoped by queue (P6-05)", () => {
   });
 
   it("refuses the areas that cannot be cut down to a queue yet", async () => {
-    expect((await c.sara!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(403);
     expect((await c.sara!.post(`/tenants/${acme}/ask`, { question: "How many calls today?" })).status).toBe(403);
-    expect((await c.boss!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(200);
+  });
+
+  it("lets a limited supervisor coach only their team", async () => {
+    const base = `/tenants/${acme}/coaching`;
+    const m = await dbi.admin.query<{ id: string; call_id: string }>(
+      `INSERT INTO coach_moments (tenant_id, call_id, agent_extension, source, kind, title, occurred_at) VALUES
+         ($1, $2, '1002', 'manual', 'manual', 'Sales moment', now()), ($1, $3, '1003', 'manual', 'manual', 'Support moment', now())
+       RETURNING id::text, call_id`, [acme, callUuid.salesQueue, callUuid.supportQueue]);
+    const moment = Object.fromEntries(m.rows.map((r) => [r.call_id, r.id]));
+    const titles = async (who: string) => (await c[who]!.get(`${base}/moments?status=all`)).body.items.map((i: any) => i.title).sort();
+    expect(await titles("sara")).toEqual(["Sales moment"]);
+    expect(await titles("boss")).toEqual(["Sales moment", "Support moment"]);
+    expect((await c.sara!.post(`${base}/moments/${moment[callUuid.supportQueue!]}/dismiss`, {})).status).toBe(404);
+    // People to coach or share with: their agents and themselves.
+    const people = (await c.sara!.get(`${base}/people`)).body.items.map((p: any) => p.name).sort();
+    expect(people).toEqual(["bob", "sara"]);
+    // Clips only of their team's calls.
+    const clip = (key: string) => c.sara!.post(`${base}/clips`, { call_id: callUuid[key], start_ms: 0, end_ms: 5000, title: `Clip ${key}` });
+    expect((await clip("supportQueue")).status).toBe(422);
+    const k = await clip("salesQueue");
+    expect(k.status).toBe(201);
+    const adminClip = await c.admin!.post(`${base}/clips`, { call_id: callUuid.supportQueue, start_ms: 0, end_ms: 5000, title: "Support clip" });
+    expect(adminClip.status).toBe(201);
+    expect((await c.sara!.get(`${base}/clips`)).body.items.map((i: any) => i.title)).toEqual(["Clip salesQueue"]);
+    expect((await c.sara!.del(`${base}/clips/${adminClip.body.id}`)).status).toBe(404);
+    // Plans only for their agents.
+    const ids = Object.fromEntries((await dbi.admin.query<{ display_name: string; id: string }>(
+      "SELECT display_name, id::text FROM web_users WHERE tenant_id = $1", [acme])).rows.map((r) => [r.display_name, r.id]));
+    const plan = (who: string) => c.sara!.post(`${base}/plans`, { agent_user_id: ids[who], title: `Plan for ${who}`, items: [{ kind: "task", text: "Listen again" }] });
+    expect((await plan("sam")).status).toBe(422);
+    expect((await plan("bob")).status).toBe(201);
+    const bossPlan = await c.boss!.post(`${base}/plans`, { agent_user_id: ids.sam, title: "Plan for sam", items: [{ kind: "task", text: "Read the guide" }] });
+    expect(bossPlan.status).toBe(201);
+    expect((await c.sara!.get(`${base}/plans`)).body.items.map((p: any) => p.title)).toEqual(["Plan for bob"]);
+    expect((await c.sara!.patch(`${base}/plans/${bossPlan.body.id}`, { status: "cancelled" })).status).toBe(404);
+    expect((await c.boss!.get(`${base}/plans`)).body.items).toHaveLength(2);
   });
 
   it("cuts the live snapshot down to their agents", async () => {

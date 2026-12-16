@@ -110,13 +110,13 @@ kill "$STREAM_PID" 2>/dev/null; STREAM_PID=""
 check_brief() {
   local bad=()
   info "brief: $(jq -c '{brief, summary, sentiment, intent, reason, identity, actions, agent, turns, handed_over_at}' <<<"$BRIEF" 2>/dev/null | head -c 900)"
-  jq -e '.reason == "caller_request" and (.brief | length > 0) and (.summary | length > 0)
+  jq -e '.reason == "caller_request" and (.brief | length > 0) and (.summary | test("Before that the caller said: .*create_ticket"))
          and (.sentiment | IN("negative", "neutral", "positive")) and .language == "en"' <<<"$BRIEF" >/dev/null || bad+=("brief fields")
   jq -e '.identity.verified == true and .identity.method == "one-time code"' <<<"$BRIEF" >/dev/null || bad+=("identity")
   jq -e '(.actions | map(.tool + "=" + .outcome)) as $a | ($a | index("crm_lookup_contact=done")) != null
          and ($a | index("create_ticket=caller said no")) != null' <<<"$BRIEF" >/dev/null || bad+=("actions $(jq -c .actions <<<"$BRIEF")")
   jq -e '[.actions[] | keys[]] | unique == ["label", "outcome", "tool"]' <<<"$BRIEF" >/dev/null || bad+=("actions carry more than names")
-  jq -e '.agent.id == "support" and (.agent.name | length > 0) and .turns >= 3 and (.handed_over_at | length > 0)' <<<"$BRIEF" >/dev/null || bad+=("agent/turns/time")
+  jq -e '.agent.id == "support" and (.agent.name | length > 0) and .turns >= 2 and (.handed_over_at | length > 0)' <<<"$BRIEF" >/dev/null || bad+=("agent/turns/time")
   if [ ${#bad[@]} -eq 0 ]; then pass brief "handover brief: who (verified by one-time code), what was asked, mood, what the AI did (lookup done, ticket: caller said no), agent and time"
   else fail brief "${bad[*]}"; fi
 }

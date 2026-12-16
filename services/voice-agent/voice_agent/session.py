@@ -1102,6 +1102,15 @@ class VoiceSession:
         ident = self.facts.get("identity")
         return ident if isinstance(ident, dict) else {"verified": False}
 
+    @staticmethod
+    def _rule_summary(hint: str, caller_lines: list[str]) -> str:
+        """The written summary when the model gives none: the reason for the handover, then what the caller
+        said before it (the last line is usually the request for a person, which the hint already holds)."""
+        earlier = [x for x in caller_lines if x not in hint][-2:]
+        if not hint:
+            return " / ".join(caller_lines[-3:])[:600]
+        return (hint + (" Before that the caller said: " + " / ".join(earlier) if earlier else ""))[:600]
+
     async def build_brief(self, reason: str, hint: str) -> dict[str, Any]:
         """The handoff brief for the human agent: a ~3 second spoken line plus a written summary."""
         caller_lines = [e["text"] for e in self.transcript if e["role"] == "caller"]
@@ -1115,7 +1124,7 @@ class VoiceSession:
         brief = {
             "brief": f"{lang_name}-speaking caller, {'verified' if ident.get('verified') else 'not verified'}, "
                      f"about {topic}.",
-            "summary": hint or (" / ".join(caller_lines[-3:])[:600] if caller_lines else ""),
+            "summary": self._rule_summary(hint, caller_lines),
             "sentiment": self._sentiment(),
             "intent": self.intent,
         }

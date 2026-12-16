@@ -93,6 +93,11 @@ npx tsx e2e/call-intelligence.e2e.ts
 # sections, publish, web page and written article, delete, knowledge set for one AI agent, search as an
 # AI agent, supervisor read-only, axe on page, dialogs and tabs. In-memory conv-intel stand-in.
 npx tsx e2e/knowledge.e2e.ts
+# System page (P6-03/04/09/13): status tiles and services, alerts with acknowledge, channels with a server
+# field error, messages written but not sent, logs search, backups and restore drill, licence in grace
+# (calls never stopped), settings history with revert, export and byte-exact import check/apply, axe.
+# Stubbed ops service.
+npx tsx e2e/system.e2e.ts
 
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then

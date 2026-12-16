@@ -5,7 +5,7 @@ import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Config } from "./config.js";
-import type { Db } from "./lib/db.js";
+import { requestActor, type Db } from "./lib/db.js";
 import type { SessionStore } from "./auth/sessions.js";
 import type { TokenIssuer } from "./auth/jwt.js";
 import type { Bus } from "./events/bus.js";
@@ -104,6 +104,10 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
   // from POST /auth/token instead of the cookie. A bearer request ignores any cookie, and a
   // browser cannot attach that header to a cross-site request without a CORS preflight (which
   // this API never allows), so bearer calls do not need the CSRF header.
+  // Every request runs with its user available to database transactions (settings history, 094).
+  app.addHook("onRequest", (req, _reply, done) => {
+    requestActor.run({ actor: () => req.principal?.id }, done);
+  });
   app.addHook("onRequest", async (req) => {
     if (!req.url.startsWith("/api/")) return;
     const bearer = bearerToken(req.headers.authorization);

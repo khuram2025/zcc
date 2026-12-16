@@ -14,7 +14,8 @@
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "npm run typecheck",
-    "test:design-system": "tsx e2e/design-system.e2e.ts"
+    "test:design-system": "tsx e2e/design-system.e2e.ts",
+    "help-docs": "tsx scripts/help-docs.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

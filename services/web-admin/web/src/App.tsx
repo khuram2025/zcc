@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ComponentType } from "react";
+import { PageHelp } from "@/components/help/PageHelp";
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useMe, homePath, tenantHome, useTenantId, findTenant, rememberTenants, tenantPath, isAppliance, isPlatform } from "@/lib/session";
@@ -9,6 +10,7 @@ import { SetupPage } from "@/pages/SetupPage";
 
 const AppShell = lazy(() => import("@/layout/AppShell").then(m=>({default:m.AppShell})));
 const AccountPage = lazy(() => import("@/pages/AccountPage").then(m=>({default:m.AccountPage})));
+const HelpPage = lazy(() => import("@/pages/HelpPage").then(m=>({default:m.HelpPage})));
 const OverviewPage = lazy(() => import("@/pages/admin/OverviewPage").then(m=>({default:m.OverviewPage})));
 const ExtensionsPage = lazy(() => import("@/pages/admin/ExtensionsPage").then(m=>({default:m.ExtensionsPage})));
 const UsersPage = lazy(() => import("@/pages/admin/UsersPage").then(m=>({default:m.UsersPage})));
@@ -113,6 +115,7 @@ function companyPages() {
     <Route key="team/:cid" path="team/:cid" element={<TeamPage />} />,
     <Route key="phone" path="phone" element={<PhonePage />} />,
     <Route key="meet" path="meet" element={<MeetPage />} />,
+    <Route key="help" path="help" element={<HelpPage />} />,
   ];
 }
 
@@ -192,7 +195,7 @@ function CompanyGate({ me }: { me: Me }) {
     const rest = loc.pathname.split("/").slice(2).join("/");
     return <Navigate to={`${tenantPath(t, rest)}${loc.search}${loc.hash}`} replace />;
   }
-  return <Outlet />;
+  return <><Outlet /><PageHelp base={`/${t.slug}`} /></>;
 }
 
 /**
@@ -202,7 +205,7 @@ function CompanyGate({ me }: { me: Me }) {
 function SiteGate({ me }: { me: Me }) {
   const loc = useLocation();
   if (!me.site?.company_id) return loc.pathname === "/" ? <Navigate to="/account" replace /> : <NotFoundPage />;
-  return <Outlet />;
+  return <><Outlet /><PageHelp base="" /></>;
 }
 
 /**

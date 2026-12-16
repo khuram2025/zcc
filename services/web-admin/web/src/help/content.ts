@@ -1,0 +1,416 @@
+/**
+ * Help content for the console (build plan P6-14): the help on every page and the three guides (administrator,
+ * supervisor, agent). One source: the in-app help reads it, and `npm run help-docs` writes docs/guides/*.md from
+ * it (a unit test keeps those files in step). Plain data only, no imports, so node scripts can read it too.
+ *
+ * Words follow the screens: button and field names are quoted exactly as they appear.
+ */
+
+export type Audience = "admin" | "supervisor" | "agent";
+
+export interface HelpTask {
+  /** Stable id, used as the anchor in the guides (#add-a-user). */
+  id: string;
+  title: string;
+  steps: string[];
+  /** What the reader sees when it worked. */
+  check?: string;
+}
+
+export interface PageHelp {
+  /** The page's path after the company, e.g. "queues" or "ai-agents/knowledge". */
+  path: string;
+  title: string;
+  /** Where the page is in the menu. */
+  menu: string;
+  summary: string;
+  audience: Audience[];
+  /** Tasks done on this page (ids of guide tasks, shown in full in the page's help). */
+  tasks: string[];
+  tips?: string[];
+}
+
+export interface Guide {
+  id: Audience;
+  title: string;
+  intro: string;
+  /** Task ids, in the order the guide gives them. */
+  tasks: string[];
+}
+
+export const TASKS: HelpTask[] = [
+  // ---------- administrator: the ten most common tasks ----------
+  {
+    id: "add-a-user",
+    title: "Add a person who can sign in and take calls",
+    steps: [
+      "Open Administration > Users and press \"Add user\".",
+      "Fill in \"Full name\" and \"Sign-in e-mail\". Pick their role (agent, supervisor or company admin).",
+      "Under \"Extension\" pick a free extension, or leave it empty for someone who never takes calls.",
+      "Give them the \"Temporary password\" shown (or type one). They change it the first time they sign in.",
+      "Press \"Add user\" to save. To let them answer queue calls, also add them to a queue (see \"Create a queue\").",
+    ],
+    check: "The person is in the Users list with their extension, and can sign in.",
+  },
+  {
+    id: "connect-a-phone-line",
+    title: "Connect a phone line from your carrier",
+    steps: [
+      "Open Routing > Voice & chat and press \"Add connection\".",
+      "Pick the carrier's way of connecting: \"Register with the carrier\" (user name and password from the carrier) or \"By IP address\".",
+      "Enter the details the carrier gave you. Leave \"Advanced SIP\" alone unless the carrier asks for a change.",
+      "Save, then open \"Health and log\" on the connection: it shows when the line is up.",
+      "Set the dialling rules once with \"Set up dialling\" (country code, how numbers are read, emergency numbers) and press \"Save dialling settings\".",
+    ],
+    check: "The connection shows as up in \"Health and log\" and a test call out works.",
+  },
+  {
+    id: "route-a-number",
+    title: "Send calls to a phone number where they should go",
+    steps: [
+      "Open Routing > Voice & chat and press \"Add number\".",
+      "Type the number as the carrier delivers it and choose the connection under \"Arrives on\".",
+      "Under \"Answer calls to this number\" choose where calls go: an IVR, a queue, an AI agent or one person's extension.",
+      "If this number should also be shown when people call out, tick \"Use for outgoing calls by default\".",
+      "Save, then call the number from a mobile to check.",
+    ],
+    check: "A call to the number reaches the IVR, queue or person you chose.",
+  },
+  {
+    id: "set-business-hours",
+    title: "Set opening hours and holidays",
+    steps: [
+      "Open Routing > Business hours and press \"New schedule\".",
+      "Give it a \"Name\", pick the \"Time zone\" and set \"Opening hours\" for each day (\"Add a break\" for lunch).",
+      "Press \"Public holidays\" to add your country's holidays, or add your own under \"Holidays and half days\".",
+      "Press \"Save\". Use the schedule in an IVR (a \"Business hours\" step) or on a queue.",
+      "For an unplanned closure, press \"Switch now\" and give a \"Reason\"; \"Back to normal hours\" ends it.",
+    ],
+    check: "Calls outside the hours take the closed path of your IVR.",
+  },
+  {
+    id: "create-a-queue",
+    title: "Create a queue and add agents",
+    steps: [
+      "Open Routing > Queues and press \"New queue\".",
+      "Fill in \"Name\" and a \"Queue number\" (people can transfer callers to it).",
+      "Under \"Agents in this queue\" press \"Add agent\" for each person. \"Who gets the next call\" decides the order (for example, the longest idle).",
+      "Set the \"Service level goal\" and \"Service level time\" (for example 80% answered within 20 seconds) and the \"Abandon limit\".",
+      "Choose the \"Intro, played once\" and the \"Comfort message, repeated\" callers hear while waiting, and where callers go \"After the longest wait\".",
+      "Save. Point a phone number or an IVR option at the queue.",
+    ],
+    check: "The queue appears on the Live wallboard and agents in it get its calls.",
+  },
+  {
+    id: "build-an-ivr",
+    title: "Build a phone menu (IVR)",
+    steps: [
+      "Open Routing > IVRs and press \"New IVR\".",
+      "Choose \"Describe it\" to write what callers should get in plain words and press \"Draft it\", or start \"Blank\".",
+      "In the editor, check each step: the greeting, the keys (1 for sales, 2 for support…), and where each one goes.",
+      "Press \"Save\", then \"Ring this IVR\" to hear it from your own phone.",
+      "Point a phone number at the IVR (see \"Send calls to a phone number\").",
+    ],
+    check: "Calling the number plays your greeting and each key reaches the right place.",
+  },
+  {
+    id: "turn-on-recording",
+    title: "Record calls and choose what AI does with them",
+    steps: [
+      "Open Services > Recording and AI.",
+      "Under \"Call recording\" choose what to \"Record\" (all calls, queues only, or by extension) and \"Keep recordings for (days)\".",
+      "Press \"Save recording policy\".",
+      "Under \"Transcripts, summaries and scoring\" choose whether to \"Analyse calls\" and when the \"Transcript after the call\" is made, then \"Save\".",
+    ],
+    check: "New calls show a recording (and, when analysed, a transcript) in Team call history.",
+  },
+  {
+    id: "add-ai-keys",
+    title: "Give the AI a model to use",
+    steps: [
+      "Open Services > AI models and keys (company admins only) and press \"Add a key\".",
+      "Pick the \"Provider\", paste the \"Key\" and press \"Test\". Keys are stored encrypted and are never shown again.",
+      "For each task (voice agent, copilot, summaries, live translation…) keep the recommended model or pick \"Your choice\".",
+      "Press \"Save\". Without a key the system runs on its offline model: calls work, but AI features say they need a model.",
+    ],
+    check: "\"Now used\" shows your provider for each task.",
+  },
+  {
+    id: "set-up-ai-agent",
+    title: "Set up an AI agent that answers calls or chats",
+    steps: [
+      "Open Contact center > AI agents and press \"New AI agent\".",
+      "Give it a \"Name\" and write its \"Instructions\": what it handles, its tone, what it must never do.",
+      "Under \"Hands over to\" choose the queue that gets the caller when the AI can't help, and list \"Topics that always go to a person\".",
+      "Press \"Knowledge base\" to give it the articles it may answer from (see \"Add knowledge\").",
+      "Press \"Save draft\", try it with a test call, then \"Publish\" and switch \"Taking calls\" on.",
+      "Point a number or an IVR option at the AI agent.",
+    ],
+    check: "A test call gets the AI agent, and asking for a person reaches your queue with a handover brief.",
+  },
+  {
+    id: "add-knowledge",
+    title: "Add knowledge for AI agents and the agent copilot",
+    steps: [
+      "Open AI agents and press \"Knowledge base\" (or go to AI agents > Knowledge).",
+      "Press \"New knowledge set\", name it, and choose who may use it: \"Every AI agent\", certain AI agents, and/or the \"Agent copilot\".",
+      "Press \"Add knowledge\" and choose \"File\" (Word, PDF, HTML, Markdown), \"Web page\" or \"Write\".",
+      "When a document has been read, check its sections, then \"Publish\". Drafts are never used.",
+      "Use \"Search\" with a customer's question to see what the AI would find.",
+    ],
+    check: "Search finds the right article for a typical question, in Arabic and in English.",
+  },
+  {
+    id: "connect-crm",
+    title: "Connect your CRM or business system",
+    steps: [
+      "Open Contact center > Integrations and press \"Connect a system\".",
+      "Pick the system (for example Salesforce or HubSpot) and sign in or paste the details it asks for.",
+      "Press \"Test\". When it passes, calls show the customer's record and AI agents can look things up.",
+      "Under \"Permissions\" choose which actions people and AI may run (read only, needs approval, or allowed).",
+      "Under \"Users\" link each agent to their user in that system, so actions are recorded in their name.",
+    ],
+    check: "An incoming call from a known customer shows their record on the agent desktop.",
+  },
+  {
+    id: "add-messaging-channel",
+    title: "Take web chat, WhatsApp or e-mail",
+    steps: [
+      "Open Services > Messaging channels and press \"Add channel\".",
+      "Choose the kind (web chat, WhatsApp, SMS or e-mail), give it a \"Name *\" and choose the \"Queue\" whose agents get its messages.",
+      "For web chat press \"Copy code\" and paste it into your website. For the others enter the account details from the provider and press \"Check\".",
+      "Reminders (appointments, payments) are set up on the same page once an SMS, WhatsApp or e-mail channel exists.",
+    ],
+    check: "A test message appears in the Inbox of an agent in that queue.",
+  },
+
+  // ---------- supervisor ----------
+  {
+    id: "watch-live",
+    title: "Watch queues and agents live",
+    steps: [
+      "Open Contact center > Live wallboard.",
+      "The top row shows \"Waiting now\", \"Answered today\", \"Abandoned\", \"Service level\" and \"Agents available\"; red means a goal is missed.",
+      "\"Definitions\" explains how each number is counted.",
+      "\"AI alerts\" lists calls that need attention (an angry customer, a risk of escalation, a missed compliance line).",
+    ],
+  },
+  {
+    id: "listen-whisper-barge",
+    title: "Listen to a call, coach the agent or join it",
+    steps: [
+      "On the Live wallboard, find the agent's call under \"Agents\".",
+      "\"Listen\": hear the call without being heard. \"Whisper\": speak to the agent only. \"Barge\": join so everyone hears you.",
+      "The \"Live transcript\" shows what is being said as it happens.",
+    ],
+  },
+  {
+    id: "approve-copilot-action",
+    title: "Approve an action an agent asked for",
+    steps: [
+      "When an agent runs an action that needs approval (for example a refund over the limit), it appears in your approvals card with its fields.",
+      "Approve it to run it in the agent's name, or refuse it with a note the agent sees.",
+      "Requests nobody decides expire after two minutes; nothing runs.",
+    ],
+  },
+  {
+    id: "review-quality",
+    title: "Review quality and coach",
+    steps: [
+      "Open Contact center > Quality. Every analysed call has a score against your scorecard; low ones are flagged for review.",
+      "Open a call to see the transcript, the score per question and the evidence; change an answer if the AI got it wrong.",
+      "\"Find calls by what was said\" searches transcripts in Arabic and English.",
+      "On the \"Coaching\" tab, turn flagged moments into clips and plans for the agent.",
+    ],
+  },
+  {
+    id: "read-reports",
+    title: "Read reports and ask questions",
+    steps: [
+      "Open Contact center > Analytics for the overview, queues, agents and all calls; pick the period at the top.",
+      "Use \"Ask AI\" (or Call intelligence) to ask a question in plain words, such as \"why did abandoned calls go up yesterday?\".",
+      "Open Contact center > Reports for scheduled and exportable reports.",
+    ],
+  },
+  {
+    id: "run-campaign",
+    title: "Run an outbound campaign",
+    steps: [
+      "Open Contact center > Campaigns and press \"New campaign\".",
+      "Add the numbers (\"Choose CSV\" or a list from your business system); do-not-call numbers are left out automatically.",
+      "Choose the \"Dialing\" mode (preview, progressive or an AI agent), the \"Agents\", the \"Calling hours\" and the \"Retries\".",
+      "Set the \"Caller ID number\" and check the \"Caller ID and compliance\" section, then start. \"Pause\" and \"Stop\" are on the campaign.",
+    ],
+  },
+
+  // ---------- agent ----------
+  {
+    id: "take-calls",
+    title: "Take calls on the agent desktop",
+    steps: [
+      "Open Workspace > Agent desktop and press \"Go available\".",
+      "When a call rings press A (or the answer button). H holds and resumes, T transfers, E ends the call.",
+      "The \"Customer\" card shows who is calling and their history; \"AI assist\" suggests what to say next.",
+      "After the call, finish the \"Wrap-up\" (outcome and notes, already drafted for you) and press Ctrl+Enter (⌘+Enter on a Mac) to become available again.",
+    ],
+  },
+  {
+    id: "use-ai-assist",
+    title: "Use AI assist during a call",
+    steps: [
+      "\"Suggested reply\" is written in the customer's language, with the English beneath when they speak Arabic. \"Use reply\" copies it; say it in your own words.",
+      "\"Rephrase\" gives another wording; the thumbs tell us whether it helped.",
+      "\"Detected so far\" lists what the AI picked up: language, order numbers, mood, a request for a person.",
+      "When the AI proposes an action (look up an order, open a ticket), review the fields and run it. Actions that change data need the customer's agreement first.",
+      "With translation on, each line shows beneath it in the other language. \"Translation on/off\" in the transcript header hides it.",
+    ],
+  },
+  {
+    id: "answer-messages",
+    title: "Answer chats, WhatsApp and e-mails",
+    steps: [
+      "Open Collaborate > Inbox. New conversations from your queues arrive here; \"Accept\" one to take it.",
+      "Read the \"AI summary\" when an AI agent handed it over, then reply. An AI draft may be waiting: edit it before you \"Send\".",
+      "\"Transfer\" passes it to a colleague or queue; \"Close conversation\" asks for the outcome.",
+    ],
+  },
+  {
+    id: "phone-and-voicemail",
+    title: "Make calls, use voicemail and find colleagues",
+    steps: [
+      "Open Workspace > Phone & people to call a number or a colleague, see who is free, and start a video call.",
+      "\"My calls\" lists your calls; \"Voicemail\" plays your messages.",
+      "Team chat (Collaborate > Team chat) is for quick questions to colleagues during a call.",
+    ],
+  },
+];
+
+export const GUIDES: Guide[] = [
+  {
+    id: "admin",
+    title: "Administrator guide",
+    intro: "For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging. Each one is done in the console; nothing needs the command line.",
+    tasks: ["add-a-user", "connect-a-phone-line", "route-a-number", "set-business-hours", "create-a-queue", "build-an-ivr", "turn-on-recording", "add-ai-keys", "set-up-ai-agent", "add-knowledge", "connect-crm", "add-messaging-channel"],
+  },
+  {
+    id: "supervisor",
+    title: "Supervisor guide",
+    intro: "For supervisors running the floor: watching queues live, helping agents on calls, approving actions, reviewing quality and running campaigns.",
+    tasks: ["watch-live", "listen-whisper-barge", "approve-copilot-action", "review-quality", "read-reports", "run-campaign"],
+  },
+  {
+    id: "agent",
+    title: "Agent guide",
+    intro: "For agents taking calls and messages: the agent desktop, AI assist, the Inbox and your phone.",
+    tasks: ["take-calls", "use-ai-assist", "answer-messages", "phone-and-voicemail"],
+  },
+];
+
+export const PAGES: PageHelp[] = [
+  { path: "overview", title: "Overview", menu: "Administration > Overview", audience: ["admin", "supervisor"], tasks: [],
+    summary: "The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention." },
+  { path: "extensions", title: "Extensions", menu: "Administration > Extensions", audience: ["admin"], tasks: ["add-a-user"],
+    summary: "Every extension (desk phone, softphone or web phone) with its number, who uses it and its SIP password. Most extensions are made for you when you add a user.",
+    tips: ["\"New extension\" makes one for a shared phone (a reception or meeting room).", "\"Reset password\" gives a phone a new SIP password; the phone must be updated too."] },
+  { path: "lines", title: "Voice & chat", menu: "Routing > Voice & chat", audience: ["admin"], tasks: ["connect-a-phone-line", "route-a-number"],
+    summary: "Your carrier connections (SIP trunks), your phone numbers and where each number's calls go, the dialling rules and emergency calling." },
+  { path: "call-rules", title: "Call rules and costs", menu: "Routing > Call rules and costs", audience: ["admin"], tasks: [],
+    summary: "Who may call where (local, mobile, international), call rates and spending limits, and fraud protection for outgoing calls." },
+  { path: "dial-codes", title: "Dial codes and voicemail", menu: "Routing > Dial codes and voicemail", audience: ["admin"], tasks: [],
+    summary: "The codes people dial on their phone (voicemail, call pickup, conference, status) and the company's voicemail rules." },
+  { path: "users", title: "Users", menu: "Administration > Users", audience: ["admin"], tasks: ["add-a-user"],
+    summary: "Everyone who can sign in, their role and extension. Open a person to change their call handling, voicemail and permissions.",
+    tips: ["\"Import\" adds many people from a CSV file; \"Export\" downloads the list.", "\"Disable sign-in\" keeps the person's history but stops them signing in."] },
+  { path: "departments", title: "Departments and groups", menu: "Administration > Departments and groups", audience: ["admin"], tasks: [],
+    summary: "Departments, ring groups, paging and intercom groups, and call pickup groups." },
+  { path: "queues", title: "Queues", menu: "Routing > Queues", audience: ["admin", "supervisor"], tasks: ["create-a-queue"],
+    summary: "Call queues: who answers, in what order, what callers hear while waiting, service level goals, callbacks and who gets chats and messages." },
+  { path: "ivr", title: "IVRs", menu: "Routing > IVRs", audience: ["admin"], tasks: ["build-an-ivr"],
+    summary: "Phone menus: the greeting callers hear and where each key or spoken choice sends them. Draft one by describing it in plain words." },
+  { path: "receptionist", title: "Digital receptionist", menu: "Routing > Digital receptionist", audience: ["admin"], tasks: ["build-an-ivr"],
+    summary: "A receptionist that callers talk to instead of pressing keys; it routes them by what they say." },
+  { path: "hours", title: "Business hours", menu: "Routing > Business hours", audience: ["admin", "supervisor"], tasks: ["set-business-hours"],
+    summary: "Opening hours, breaks, public holidays and one-off closures, used by IVRs and queues." },
+  { path: "integrations", title: "Integrations", menu: "Contact center > Integrations", audience: ["admin"], tasks: ["connect-crm"],
+    summary: "Connections to your CRM and business systems, the actions people and AI may run there, and the record of every run." },
+  { path: "ai", title: "AI models and keys", menu: "Services > AI models and keys", audience: ["admin"], tasks: ["add-ai-keys"],
+    summary: "The AI providers' keys and which model each AI task uses. Company admins only." },
+  { path: "phones", title: "Desk phones", menu: "Administration > Desk phones", audience: ["admin"], tasks: [],
+    summary: "Desk phones that set themselves up from the system: add a phone by its MAC address and assign it to an extension." },
+  { path: "calls", title: "Team call history", menu: "Contact center > Team call history", audience: ["admin", "supervisor"], tasks: ["turn-on-recording"],
+    summary: "Every call with its path, outcome and recording; open a call to hear it and read its transcript and summary." },
+  { path: "quality", title: "Quality", menu: "Contact center > Quality", audience: ["supervisor", "agent"], tasks: ["review-quality"],
+    summary: "Scores for every analysed call, topics and reasons for calling, transcript search and coaching. Agents see their own calls and coaching." },
+  { path: "recording", title: "Recording and AI", menu: "Services > Recording and AI", audience: ["admin"], tasks: ["turn-on-recording"],
+    summary: "Which calls are recorded and for how long, and whether calls get transcripts, summaries, scores and trackers." },
+  { path: "audit", title: "Audit log", menu: "Services > Audit log", audience: ["admin"], tasks: [],
+    summary: "Who changed what and when, including every AI action. The log is chained, so a removed or edited row shows up." },
+  { path: "audit/system", title: "System", menu: "Audit log > System", audience: ["admin"], tasks: [],
+    summary: "The health of the services, backups, the licence and the history of settings changes." },
+  { path: "system", title: "System", menu: "Audit log > System", audience: ["admin"], tasks: [],
+    summary: "The health of the services, backups, the licence and the history of settings changes." },
+  { path: "audit/privacy", title: "Customer data", menu: "Audit log > Customer data", audience: ["admin"], tasks: [],
+    summary: "Erase one customer's data on request. A dry run shows what would go; only a salted fingerprint of the request is kept." },
+  { path: "wallboard", title: "Live wallboard", menu: "Contact center > Live wallboard", audience: ["supervisor"], tasks: ["watch-live", "listen-whisper-barge", "approve-copilot-action"],
+    summary: "Queues, agents and AI agents live: waiting callers, service level, sentiment and alerts. Listen, whisper or barge from here." },
+  { path: "ai-agents", title: "AI agents", menu: "Contact center > AI agents", audience: ["admin", "supervisor"], tasks: ["set-up-ai-agent"],
+    summary: "The AI agents that answer calls and chats: their instructions, versions, who they hand over to, and their live calls." },
+  { path: "ai-agents/knowledge", title: "Knowledge", menu: "AI agents > Knowledge base", audience: ["admin", "supervisor"], tasks: ["add-knowledge"],
+    summary: "The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience." },
+  { path: "reports", title: "Reports", menu: "Contact center > Reports", audience: ["supervisor"], tasks: ["read-reports"],
+    summary: "Standard and scheduled reports with exports." },
+  { path: "analytics", title: "Analytics", menu: "Contact center > Analytics", audience: ["supervisor"], tasks: ["read-reports"],
+    summary: "Calls, queues, agents and conversations over any period, and Ask AI for questions in plain words." },
+  { path: "intelligence", title: "Call intelligence", menu: "Contact center > Call intelligence", audience: ["supervisor"], tasks: ["read-reports"],
+    summary: "What customers call about and why it changes: topics, trends, AI-handled calls and questions to your data." },
+  { path: "inbox", title: "Inbox", menu: "Collaborate > Inbox", audience: ["agent", "supervisor"], tasks: ["answer-messages"],
+    summary: "Chats, WhatsApp, SMS and e-mails from your queues, with AI summaries and drafts." },
+  { path: "campaigns", title: "Campaigns", menu: "Contact center > Campaigns", audience: ["supervisor"], tasks: ["run-campaign"],
+    summary: "Outbound calling campaigns run by agents or AI agents, with lists, calling hours, retries and results." },
+  { path: "channels", title: "Messaging channels", menu: "Services > Messaging channels", audience: ["admin"], tasks: ["add-messaging-channel"],
+    summary: "Web chat, WhatsApp, SMS and e-mail accounts, the queue each one feeds, and reminders." },
+  { path: "agent", title: "Agent desktop", menu: "Workspace > Agent desktop", audience: ["agent"], tasks: ["take-calls", "use-ai-assist"],
+    summary: "Where agents take queue calls: the caller, the live transcript, AI assist and the wrap-up.",
+    tips: ["Shortcuts: A answer, H hold or resume, T transfer, E end, Ctrl+Enter (⌘+Enter) finish the wrap-up."] },
+  { path: "team", title: "Team chat", menu: "Collaborate > Team chat", audience: ["agent", "supervisor", "admin"], tasks: ["phone-and-voicemail"],
+    summary: "Chat with colleagues and groups; see who is available." },
+  { path: "phone", title: "Phone & people", menu: "Workspace > Phone & people", audience: ["agent", "supervisor", "admin"], tasks: ["phone-and-voicemail"],
+    summary: "Your phone: call anyone, your call history, voicemail and the company directory with presence." },
+  { path: "meet", title: "Meet", menu: "Collaborate > Meet", audience: ["agent", "supervisor", "admin"], tasks: [],
+    summary: "Video meetings inside ZenConnect: start one, share the link, and join from a phone by dialling in." },
+  { path: "help", title: "Help", menu: "Help", audience: ["admin", "supervisor", "agent"], tasks: [],
+    summary: "The guides for administrators, supervisors and agents. Press ? on any page for that page's help." },
+];
+
+export const taskById = (id: string) => TASKS.find((t) => t.id === id);
+
+/** The help for a path after the company ("queues", "users/123", "ai-agents/knowledge"). */
+export function helpFor(path: string): PageHelp | undefined {
+  const p = path.replace(/^\/+|\/+$/g, "");
+  let best: PageHelp | undefined;
+  for (const h of PAGES) {
+    if ((p === h.path || p.startsWith(h.path + "/")) && (!best || h.path.length > best.path.length)) best = h;
+  }
+  return best;
+}
+
+/** A guide as Markdown (docs/guides/<id>.md). */
+export function guideMarkdown(g: Guide): string {
+  const out = [`# ${g.title}`, "", `<!-- Generated from services/web-admin/web/src/help/content.ts by npm run help-docs. Edit that file, not this one. -->`, "", g.intro, ""];
+  out.push("## Contents", "");
+  g.tasks.forEach((id, i) => out.push(`${i + 1}. [${taskById(id)!.title}](#${id})`));
+  out.push("");
+  for (const id of g.tasks) {
+    const t = taskById(id)!;
+    out.push(`<a id="${id}"></a>`, `## ${t.title}`, "");
+    t.steps.forEach((s, i) => out.push(`${i + 1}. ${s}`));
+    if (t.check) out.push("", `**Done when:** ${t.check}`);
+    out.push("");
+  }
+  out.push("## Pages", "");
+  for (const p of PAGES.filter((x) => x.audience.includes(g.id) && x.path !== "help" && x.path !== "system")) {
+    out.push(`- **${p.title}** (${p.menu}): ${p.summary}`);
+  }
+  out.push("");
+  return out.join("\n");
+}

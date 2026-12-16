@@ -1,0 +1,179 @@
+# Administrator guide
+
+<!-- Generated from services/web-admin/web/src/help/content.ts by npm run help-docs. Edit that file, not this one. -->
+
+For company admins setting up ZenConnect. These are the ten most common tasks in the order a new system needs them, plus messaging. Each one is done in the console; nothing needs the command line.
+
+## Contents
+
+1. [Add a person who can sign in and take calls](#add-a-user)
+2. [Connect a phone line from your carrier](#connect-a-phone-line)
+3. [Send calls to a phone number where they should go](#route-a-number)
+4. [Set opening hours and holidays](#set-business-hours)
+5. [Create a queue and add agents](#create-a-queue)
+6. [Build a phone menu (IVR)](#build-an-ivr)
+7. [Record calls and choose what AI does with them](#turn-on-recording)
+8. [Give the AI a model to use](#add-ai-keys)
+9. [Set up an AI agent that answers calls or chats](#set-up-ai-agent)
+10. [Add knowledge for AI agents and the agent copilot](#add-knowledge)
+11. [Connect your CRM or business system](#connect-crm)
+12. [Take web chat, WhatsApp or e-mail](#add-messaging-channel)
+
+<a id="add-a-user"></a>
+## Add a person who can sign in and take calls
+
+1. Open Administration > Users and press "Add user".
+2. Fill in "Full name" and "Sign-in e-mail". Pick their role (agent, supervisor or company admin).
+3. Under "Extension" pick a free extension, or leave it empty for someone who never takes calls.
+4. Give them the "Temporary password" shown (or type one). They change it the first time they sign in.
+5. Press "Add user" to save. To let them answer queue calls, also add them to a queue (see "Create a queue").
+
+**Done when:** The person is in the Users list with their extension, and can sign in.
+
+<a id="connect-a-phone-line"></a>
+## Connect a phone line from your carrier
+
+1. Open Routing > Voice & chat and press "Add connection".
+2. Pick the carrier's way of connecting: "Register with the carrier" (user name and password from the carrier) or "By IP address".
+3. Enter the details the carrier gave you. Leave "Advanced SIP" alone unless the carrier asks for a change.
+4. Save, then open "Health and log" on the connection: it shows when the line is up.
+5. Set the dialling rules once with "Set up dialling" (country code, how numbers are read, emergency numbers) and press "Save dialling settings".
+
+**Done when:** The connection shows as up in "Health and log" and a test call out works.
+
+<a id="route-a-number"></a>
+## Send calls to a phone number where they should go
+
+1. Open Routing > Voice & chat and press "Add number".
+2. Type the number as the carrier delivers it and choose the connection under "Arrives on".
+3. Under "Answer calls to this number" choose where calls go: an IVR, a queue, an AI agent or one person's extension.
+4. If this number should also be shown when people call out, tick "Use for outgoing calls by default".
+5. Save, then call the number from a mobile to check.
+
+**Done when:** A call to the number reaches the IVR, queue or person you chose.
+
+<a id="set-business-hours"></a>
+## Set opening hours and holidays
+
+1. Open Routing > Business hours and press "New schedule".
+2. Give it a "Name", pick the "Time zone" and set "Opening hours" for each day ("Add a break" for lunch).
+3. Press "Public holidays" to add your country's holidays, or add your own under "Holidays and half days".
+4. Press "Save". Use the schedule in an IVR (a "Business hours" step) or on a queue.
+5. For an unplanned closure, press "Switch now" and give a "Reason"; "Back to normal hours" ends it.
+
+**Done when:** Calls outside the hours take the closed path of your IVR.
+
+<a id="create-a-queue"></a>
+## Create a queue and add agents
+
+1. Open Routing > Queues and press "New queue".
+2. Fill in "Name" and a "Queue number" (people can transfer callers to it).
+3. Under "Agents in this queue" press "Add agent" for each person. "Who gets the next call" decides the order (for example, the longest idle).
+4. Set the "Service level goal" and "Service level time" (for example 80% answered within 20 seconds) and the "Abandon limit".
+5. Choose the "Intro, played once" and the "Comfort message, repeated" callers hear while waiting, and where callers go "After the longest wait".
+6. Save. Point a phone number or an IVR option at the queue.
+
+**Done when:** The queue appears on the Live wallboard and agents in it get its calls.
+
+<a id="build-an-ivr"></a>
+## Build a phone menu (IVR)
+
+1. Open Routing > IVRs and press "New IVR".
+2. Choose "Describe it" to write what callers should get in plain words and press "Draft it", or start "Blank".
+3. In the editor, check each step: the greeting, the keys (1 for sales, 2 for support…), and where each one goes.
+4. Press "Save", then "Ring this IVR" to hear it from your own phone.
+5. Point a phone number at the IVR (see "Send calls to a phone number").
+
+**Done when:** Calling the number plays your greeting and each key reaches the right place.
+
+<a id="turn-on-recording"></a>
+## Record calls and choose what AI does with them
+
+1. Open Services > Recording and AI.
+2. Under "Call recording" choose what to "Record" (all calls, queues only, or by extension) and "Keep recordings for (days)".
+3. Press "Save recording policy".
+4. Under "Transcripts, summaries and scoring" choose whether to "Analyse calls" and when the "Transcript after the call" is made, then "Save".
+
+**Done when:** New calls show a recording (and, when analysed, a transcript) in Team call history.
+
+<a id="add-ai-keys"></a>
+## Give the AI a model to use
+
+1. Open Services > AI models and keys (company admins only) and press "Add a key".
+2. Pick the "Provider", paste the "Key" and press "Test". Keys are stored encrypted and are never shown again.
+3. For each task (voice agent, copilot, summaries, live translation…) keep the recommended model or pick "Your choice".
+4. Press "Save". Without a key the system runs on its offline model: calls work, but AI features say they need a model.
+
+**Done when:** "Now used" shows your provider for each task.
+
+<a id="set-up-ai-agent"></a>
+## Set up an AI agent that answers calls or chats
+
+1. Open Contact center > AI agents and press "New AI agent".
+2. Give it a "Name" and write its "Instructions": what it handles, its tone, what it must never do.
+3. Under "Hands over to" choose the queue that gets the caller when the AI can't help, and list "Topics that always go to a person".
+4. Press "Knowledge base" to give it the articles it may answer from (see "Add knowledge").
+5. Press "Save draft", try it with a test call, then "Publish" and switch "Taking calls" on.
+6. Point a number or an IVR option at the AI agent.
+
+**Done when:** A test call gets the AI agent, and asking for a person reaches your queue with a handover brief.
+
+<a id="add-knowledge"></a>
+## Add knowledge for AI agents and the agent copilot
+
+1. Open AI agents and press "Knowledge base" (or go to AI agents > Knowledge).
+2. Press "New knowledge set", name it, and choose who may use it: "Every AI agent", certain AI agents, and/or the "Agent copilot".
+3. Press "Add knowledge" and choose "File" (Word, PDF, HTML, Markdown), "Web page" or "Write".
+4. When a document has been read, check its sections, then "Publish". Drafts are never used.
+5. Use "Search" with a customer's question to see what the AI would find.
+
+**Done when:** Search finds the right article for a typical question, in Arabic and in English.
+
+<a id="connect-crm"></a>
+## Connect your CRM or business system
+
+1. Open Contact center > Integrations and press "Connect a system".
+2. Pick the system (for example Salesforce or HubSpot) and sign in or paste the details it asks for.
+3. Press "Test". When it passes, calls show the customer's record and AI agents can look things up.
+4. Under "Permissions" choose which actions people and AI may run (read only, needs approval, or allowed).
+5. Under "Users" link each agent to their user in that system, so actions are recorded in their name.
+
+**Done when:** An incoming call from a known customer shows their record on the agent desktop.
+
+<a id="add-messaging-channel"></a>
+## Take web chat, WhatsApp or e-mail
+
+1. Open Services > Messaging channels and press "Add channel".
+2. Choose the kind (web chat, WhatsApp, SMS or e-mail), give it a "Name *" and choose the "Queue" whose agents get its messages.
+3. For web chat press "Copy code" and paste it into your website. For the others enter the account details from the provider and press "Check".
+4. Reminders (appointments, payments) are set up on the same page once an SMS, WhatsApp or e-mail channel exists.
+
+**Done when:** A test message appears in the Inbox of an agent in that queue.
+
+## Pages
+
+- **Overview** (Administration > Overview): The state of the system at a glance: lines, extensions, queues, recent calls and anything that needs attention.
+- **Extensions** (Administration > Extensions): Every extension (desk phone, softphone or web phone) with its number, who uses it and its SIP password. Most extensions are made for you when you add a user.
+- **Voice & chat** (Routing > Voice & chat): Your carrier connections (SIP trunks), your phone numbers and where each number's calls go, the dialling rules and emergency calling.
+- **Call rules and costs** (Routing > Call rules and costs): Who may call where (local, mobile, international), call rates and spending limits, and fraud protection for outgoing calls.
+- **Dial codes and voicemail** (Routing > Dial codes and voicemail): The codes people dial on their phone (voicemail, call pickup, conference, status) and the company's voicemail rules.
+- **Users** (Administration > Users): Everyone who can sign in, their role and extension. Open a person to change their call handling, voicemail and permissions.
+- **Departments and groups** (Administration > Departments and groups): Departments, ring groups, paging and intercom groups, and call pickup groups.
+- **Queues** (Routing > Queues): Call queues: who answers, in what order, what callers hear while waiting, service level goals, callbacks and who gets chats and messages.
+- **IVRs** (Routing > IVRs): Phone menus: the greeting callers hear and where each key or spoken choice sends them. Draft one by describing it in plain words.
+- **Digital receptionist** (Routing > Digital receptionist): A receptionist that callers talk to instead of pressing keys; it routes them by what they say.
+- **Business hours** (Routing > Business hours): Opening hours, breaks, public holidays and one-off closures, used by IVRs and queues.
+- **Integrations** (Contact center > Integrations): Connections to your CRM and business systems, the actions people and AI may run there, and the record of every run.
+- **AI models and keys** (Services > AI models and keys): The AI providers' keys and which model each AI task uses. Company admins only.
+- **Desk phones** (Administration > Desk phones): Desk phones that set themselves up from the system: add a phone by its MAC address and assign it to an extension.
+- **Team call history** (Contact center > Team call history): Every call with its path, outcome and recording; open a call to hear it and read its transcript and summary.
+- **Recording and AI** (Services > Recording and AI): Which calls are recorded and for how long, and whether calls get transcripts, summaries, scores and trackers.
+- **Audit log** (Services > Audit log): Who changed what and when, including every AI action. The log is chained, so a removed or edited row shows up.
+- **System** (Audit log > System): The health of the services, backups, the licence and the history of settings changes.
+- **Customer data** (Audit log > Customer data): Erase one customer's data on request. A dry run shows what would go; only a salted fingerprint of the request is kept.
+- **AI agents** (Contact center > AI agents): The AI agents that answer calls and chats: their instructions, versions, who they hand over to, and their live calls.
+- **Knowledge** (AI agents > Knowledge base): The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience.
+- **Messaging channels** (Services > Messaging channels): Web chat, WhatsApp, SMS and e-mail accounts, the queue each one feeds, and reminders.
+- **Team chat** (Collaborate > Team chat): Chat with colleagues and groups; see who is available.
+- **Phone & people** (Workspace > Phone & people): Your phone: call anyone, your call history, voicemail and the company directory with presence.
+- **Meet** (Collaborate > Meet): Video meetings inside ZenConnect: start one, share the link, and join from a phone by dialling in.

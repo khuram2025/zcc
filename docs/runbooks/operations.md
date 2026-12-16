@@ -1,0 +1,81 @@
+# Operating a ZenConnect appliance
+
+For the person who runs the appliance day to day. Build plan task P6-14. Commands run as root on the
+appliance; `zenctl` is in `/usr/local/sbin`, the stack in `/opt/zenconnect/stack` (see
+[deploy/appliance/README.md](../../deploy/appliance/README.md)). Company settings are changed in the console;
+the guides for that are [administrator](../guides/admin.md), [supervisor](../guides/supervisor.md) and
+[agent](../guides/agent.md).
+
+## Daily check (2 minutes)
+
+1. Open the console as a company admin: **Audit log > System** shows each service, the database, the event bus,
+   disk, certificates, the last backup and the licence. Everything should be green.
+2. **System > Alerts** lists open alerts ([what each rule means](../ops/alerts.md)). Acknowledge the ones you
+   are working on.
+3. `zenctl status` on the appliance shows the installed version and whether the last update or backup failed.
+
+## Start, stop, restart
+
+| Need | Command |
+|------|---------|
+| Is everything up? | `zenctl status` |
+| Stop everything (calls drop) | `zenctl stop` |
+| Start everything | `zenctl start` |
+| Restart one service | `cd /opt/zenconnect/stack && docker compose restart <service>` |
+| See a service's recent log | `cd /opt/zenconnect/stack && docker compose logs --since 30m <service>` |
+
+Services: `postgres`, `valkey`, `nats` (data); `kamailio`, `freeswitch`, `rtpengine`, `pbx-provisioner`,
+`pbx-control`, `media-gateway` (telephony); `acd`, `dialer`, `ivr-studio`, `device-provisioning` (routing);
+`ai-gateway`, `voice-agent`, `conv-intel`, `recordings`, `channels`, `integrations` (AI, messaging,
+connections); `web-admin`, `collab`, `reporting`, `ops`, `livekit`, `webphone`, `call-export`.
+
+Restarting `web-admin` signs nobody out. Restarting a telephony service drops the calls it carries;
+do it outside opening hours. `voice-agent` hands live AI calls to a person when it is restarted.
+
+## Updates
+
+```sh
+zenctl verify zenconnect-<version>.zcb    # signature and every file; nothing changes if this fails
+zenctl update zenconnect-<version>.zcb    # backup, switch, migrations, health checks; exit 3 = rolled back
+```
+
+An update that fails puts the previous release and its database back by itself. Plan updates outside
+opening hours: calls in progress end when the stack restarts.
+
+## Backups
+
+Set up once and check monthly: [backup-restore.md](backup-restore.md). The daily backup runs at 02:30 and
+the restore drill on the first Sunday of the month; both report to **System**.
+
+## Logs and what they never contain
+
+Services log to Docker's json-file driver, rotated by size. No log holds a password, key, token or
+`.env` value (tests/phase6d checks this). Customer words appear only where a service must log them for a
+failed request; call transcripts live in the database, not in logs.
+
+## Common incidents
+
+| What people notice | First look | Usual fix |
+|--------------------|------------|-----------|
+| No calls in or out | **System**: trunk alert; Routing > Voice & chat > "Health and log" | carrier credentials or IP changed; the carrier's status page |
+| Calls connect with no audio | `rtpengine` and `media-gateway` in `zenctl status`; firewall for the RTP port range | open the RTP range; set `SIP_IP` to the address phones reach |
+| Agents get no queue calls | Live wallboard: are agents "Available" and in the queue? | add them to the queue; check the queue's business hours |
+| AI features say they need a model | Services > AI models and keys | add a key and press "Test"; the offline mock never answers for real |
+| AI agent hands every call over | **System > Alerts**: AI provider or budget alert | provider outage (falls back to people by design) or a used-up budget in AI usage |
+| Console slow | **System**: database and disk | free disk (never delete recordings or backups by hand); `docker compose logs web-admin` |
+| Disk filling up | **System > Alerts** disk rule | shorten recording retention in Recording and AI; move backups to their own disk |
+
+## Keys and secrets
+
+- Secrets live only in `/opt/zenconnect/stack/.env` and `stack/secrets/` (mode 600) and in backups
+  (encrypted). Never copy them into tickets, chats or e-mail.
+- Service signing keys: `deploy/compose/service-keys.sh` makes new ones; restart the services named in
+  its output afterwards.
+- AI provider keys are entered in the console and stored encrypted by the AI gateway; they are never shown
+  back.
+
+## Escalating to support
+
+Send: `zenctl status` output, the alert names from **System > Alerts**, the time it started, and
+`docker compose logs --since 1h <service>` for the service involved. Never send `.env`, `secrets/`,
+backups or recordings.

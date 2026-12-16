@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { toast } from "sonner";
@@ -153,8 +154,10 @@ function IntegrityCard({ tid }: { tid: string }) {
 
 export function AuditPage() {
   const tid = useTenantId();
-  const [text, setText] = useState("");
-  const [search, setSearch] = useState("");
+  // ?q= opens the log filtered, e.g. from the Inbox's "What the AI used and did" (conversation/<id>).
+  const [sp] = useSearchParams();
+  const [text, setText] = useState(sp.get("q") ?? "");
+  const [search, setSearch] = useState(sp.get("q") ?? "");
   const [category, setCategory] = useState("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

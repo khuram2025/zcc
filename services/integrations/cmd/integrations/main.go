@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -110,6 +111,20 @@ func run(log *slog.Logger) error {
 		keys = k
 	} else {
 		keys = &auth.RemoteJWKS{URL: env("AUTH_JWKS_URL", "http://127.0.0.1:8090/api/v1/auth/jwks.json")}
+	}
+	// Services that sign their own tokens (ADR 0025), e.g. channels' AI agent:
+	// INTEGRATIONS_CALLER_KEYS=channels=/keys/callers/channels.json; each key signs only for service:<name>.
+	if v := os.Getenv("INTEGRATIONS_CALLER_KEYS"); v != "" {
+		files, err := auth.ParseCallerFiles(v)
+		if err != nil {
+			return fmt.Errorf("INTEGRATIONS_CALLER_KEYS: %w", err)
+		}
+		for _, f := range files {
+			if _, err := f.Keys(ctx); err != nil {
+				log.Warn("caller keys unreadable: that service is refused until the file is readable", "service", f.Service, "err", err)
+			}
+		}
+		keys = auth.Callers{Shared: keys, Files: files}
 	}
 
 	var bus events.Bus = &events.LogBus{Log: log}

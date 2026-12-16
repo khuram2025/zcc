@@ -52,18 +52,6 @@ func (e *PermanentError) Unwrap() error { return e.Err }
 // Permanent wraps err as permanent.
 func Permanent(err error) error { return &PermanentError{Err: err} }
 
-// Bot answers customers before a person does (ai-gateway client).
-type Bot interface {
-	Reply(ctx context.Context, tenantID string, cfg model.BotConfig, conv model.Conversation, history []model.Message) (BotResult, error)
-}
-
-// BotResult is one bot turn.
-type BotResult struct {
-	Text     string
-	Handover bool   // hand the conversation to a person
-	Reason   string // why (tool, fallback, error, max_turns)
-}
-
 // Service is the conversation engine.
 type Service struct {
 	Store    *store.Store
@@ -71,7 +59,11 @@ type Service struct {
 	Box      *secrets.Box
 	Adapters map[string]Adapter // by channel
 	Bot      Bot                // nil: bots disabled
-	Log      *slog.Logger
+	// Agents are the companies' published AI agents (ADR 0026); nil: only the plain bot.
+	Agents AgentLookup
+	// AIPause: how long the AI stays paused after a person's last keystroke (0: AIPause).
+	AIPause time.Duration
+	Log     *slog.Logger
 
 	// DeliveryTTL is how long an outbound message is retried (default 24 h).
 	DeliveryTTL time.Duration
@@ -83,6 +75,7 @@ type Service struct {
 	Now func() time.Time
 
 	locks keyedMutex
+	turns turnCancels // AI turns in flight, by conversation
 	wg    sync.WaitGroup
 	bg    context.Context
 }
@@ -266,7 +259,7 @@ func (s *Service) messageStatusEvent(ctx context.Context, c model.Conversation, 
 func (s *Service) endedEvent(ctx context.Context, c model.Conversation, reason string) {
 	s.publish(ctx, c.TenantID, "ended", c, map[string]any{
 		"conversation_id": c.ID, "contact_id": nullable(c.ContactID), "queue_id": nullable(c.QueueID),
-		"channel": c.Channel, "reason": reason, "agent_id": nullable(c.AgentID),
+		"channel": c.Channel, "reason": reason, "agent_id": nullable(c.AgentID), "resolved_by": nullable(c.ResolvedBy),
 	})
 }
 
@@ -476,8 +469,15 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 		r.GreetingText = *in.Greeting
 	}
 	if c.Status == model.StatusBot {
-		if r.GreetingText != "" && res.Created {
-			_, _ = s.systemMessage(ctx, tid, c.ID, "bot", r.GreetingText)
+		greeting := r.GreetingText
+		if greeting == "" && res.Created && r.Bot != nil && c.Channel != model.ChannelEmail {
+			// The AI agent's own greeting (registry), in the customer's language.
+			if ag, ok := s.agentFor(tid, *r.Bot); ok && ag.ID != LegacyAgentID {
+				greeting = ag.Text(ag.Def.Greeting, answerLanguage(ag, c, in.Text))
+			}
+		}
+		if greeting != "" && res.Created {
+			_, _ = s.systemMessage(ctx, tid, c.ID, "bot", greeting)
 		}
 		s.goBG(func(ctx context.Context) { s.botTurn(ctx, tid, c.ID) })
 		return res, nil
@@ -1084,6 +1084,8 @@ type ReplyRequest struct {
 	Subject string   `json:"subject,omitempty"`
 	Cc      []string `json:"cc,omitempty"`
 	AgentID string   `json:"-"`
+	// aiDraftID: the AI draft this message sends (ApproveDraft).
+	aiDraftID string
 }
 
 // WhatsAppWindow is Meta's customer service window: free-form replies are allowed
@@ -1106,6 +1108,8 @@ func (s *Service) Reply(ctx context.Context, tid, convID string, a Actor, req Re
 	}
 	var msg model.Message
 	var c model.Conversation
+	var sess model.AISession
+	var tookOver, hadAI bool
 	err := s.Store.InTenant(ctx, tid, func(tx *store.Tx) error {
 		var err error
 		c, err = tx.LockConversation(ctx, convID)
@@ -1117,6 +1121,19 @@ func (s *Service) Reply(ctx context.Context, tid, convID string, a Actor, req Re
 		}
 		if c.Status == model.StatusClosed && c.Channel == model.ChannelChat {
 			return ErrState
+		}
+		if c.Status == model.StatusBot && a.UserID != "" {
+			// A person writing in a conversation the AI is handling takes it over (P4-03).
+			if sess, hadAI, err = s.takeOverTx(ctx, tx, &c, a); err != nil {
+				return err
+			}
+			tookOver = true
+		}
+		if req.aiDraftID == "" {
+			// The person answered themselves: an AI draft waiting here is no longer needed.
+			if err := tx.SupersedeAIDrafts(ctx, c.ID); err != nil {
+				return err
+			}
 		}
 		now := s.now()
 		content := model.MessageContent{}
@@ -1150,6 +1167,9 @@ func (s *Service) Reply(ctx context.Context, tid, convID string, a Actor, req Re
 			Status: model.MsgQueued, NextAttemptAt: tp(now), CreatedAt: now,
 		}
 		msg.Content, _ = json.Marshal(content)
+		if req.aiDraftID != "" {
+			msg.Content = mergeContent(msg.Content, map[string]any{"ai_draft_id": req.aiDraftID})
+		}
 		if _, err := tx.InsertMessage(ctx, msg); err != nil {
 			return err
 		}
@@ -1162,10 +1182,26 @@ func (s *Service) Reply(ctx context.Context, tid, convID string, a Actor, req Re
 	if err != nil {
 		return msg, err
 	}
+	if tookOver {
+		s.afterTakeOver(ctx, tid, c, sess, hadAI, a)
+	}
 	s.messageEvent(ctx, c, msg)
 	id := msg.ID
 	s.goBG(func(ctx context.Context) { s.Deliver(ctx, tid, id) })
 	return msg, nil
+}
+
+// mergeContent adds fields to a message's content object.
+func mergeContent(raw json.RawMessage, extra map[string]any) json.RawMessage {
+	m := map[string]any{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &m)
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
+	return b
 }
 
 // CloseRequest closes a conversation.
@@ -1225,6 +1261,9 @@ func (s *Service) closeConv(ctx context.Context, tid, convID, reason string, che
 		if req.Note != "" {
 			c.Note = req.Note
 		}
+		if err := s.finishAISession(ctx, tx, &c, reason); err != nil {
+			return err
+		}
 		return tx.SaveConversation(ctx, c)
 	})
 	if errors.Is(err, errAlready) {
@@ -1233,6 +1272,7 @@ func (s *Service) closeConv(ctx context.Context, tid, convID, reason string, che
 	if err != nil {
 		return c, err
 	}
+	s.turns.cancel(c.ID)
 	s.endedEvent(ctx, c, reason)
 	s.statusChanged(ctx, c, prev)
 	if r := Routing(acct); r.ClosedText != "" && reason != model.ClosedByCustomer && c.Channel != model.ChannelEmail {
@@ -1290,6 +1330,11 @@ func (s *Service) Transfer(ctx context.Context, tid, convID string, a Actor, req
 
 // systemMessage sends an automatic message (greeting, queued, offline, closed) or a bot reply.
 func (s *Service) systemMessage(ctx context.Context, tid, convID, author, text string) (model.Message, error) {
+	return s.systemMessageContent(ctx, tid, convID, author, text, nil)
+}
+
+// systemMessageContent is systemMessage with extra content fields (an AI agent's answer carries "ai").
+func (s *Service) systemMessageContent(ctx context.Context, tid, convID, author, text string, extra map[string]any) (model.Message, error) {
 	var msg model.Message
 	var c model.Conversation
 	err := s.Store.InTenant(ctx, tid, func(tx *store.Tx) error {
@@ -1308,6 +1353,9 @@ func (s *Service) systemMessage(ctx context.Context, tid, convID, author, text s
 		}
 		if c.Channel == model.ChannelEmail {
 			msg.Content, _ = json.Marshal(model.MessageContent{Subject: c.Subject})
+		}
+		if len(extra) > 0 {
+			msg.Content = mergeContent(msg.Content, extra)
 		}
 		if _, err := tx.InsertMessage(ctx, msg); err != nil {
 			return err

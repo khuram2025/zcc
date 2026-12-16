@@ -74,6 +74,11 @@ npx tsx e2e/integrations-overview.e2e.ts
 npx tsx e2e/analytics-satisfaction.e2e.ts
 npx tsx e2e/customer-card.e2e.ts
 
+# Inbox with AI agents (P4-03/04/05/07): header numbers, tabs and chips, AI pill, tool chips, what the AI used and
+# did with audit links, step-in typing pauses within 1 s, take over, live stream row within 1 s, draft edit and
+# send, axe. Stubbed channels.
+npx tsx e2e/inbox.e2e.ts
+
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts

@@ -63,6 +63,8 @@ func newPublicKey() string {
 }
 
 // ValidateConfig checks an account's config for its kind.
+var aiAgentIDRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
+
 func ValidateConfig(kind string, raw json.RawMessage) error {
 	if _, ok := Specs[kind]; !ok {
 		return &FieldError{"kind", kindList}
@@ -91,6 +93,9 @@ func ValidateConfig(kind string, raw json.RawMessage) error {
 	}
 	if r.Bot != nil && (r.Bot.MaxTurns < 0 || r.Bot.MaxTurns > 50 || len(r.Bot.SystemPrompt) > 8000) {
 		return &FieldError{"config.bot", "max_turns 0-50, system_prompt at most 8000 characters"}
+	}
+	if r.Bot != nil && r.Bot.AgentID != "" && !aiAgentIDRe.MatchString(r.Bot.AgentID) {
+		return &FieldError{"config.bot.agent_id", "an AI agent id from AI agents, like billing_helper"}
 	}
 	if sv := r.Survey; sv != nil {
 		if sv.AnswerHours < 0 || sv.AnswerHours > 168 {

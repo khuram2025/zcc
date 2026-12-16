@@ -47,6 +47,8 @@ type Server struct {
 	// PublicURL is how customers and Meta reach this service (for webhook and embed hints).
 	PublicURL string
 	Ready     func(ctx context.Context) error
+	// Inbox feeds the live inbox stream (ADR 0030); nil turns the stream off.
+	Inbox *InboxHub
 }
 
 // Handler returns the routes.
@@ -67,6 +69,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/conversations/{id}/close", s.authed(s.closeConversation, agents))
 	mux.HandleFunc("POST "+t+"/conversations/{id}/transfer", s.authed(s.transfer, agents))
 	mux.HandleFunc("POST "+t+"/conversations/{id}/typing", s.authed(s.typing, agents))
+
+	// Inbox and the AI agent in conversations (ADR 0030).
+	mux.HandleFunc("GET "+t+"/inbox", s.authed(s.inbox, agents))
+	mux.HandleFunc("GET "+t+"/inbox/stats", s.authed(s.inboxStats, agents))
+	mux.HandleFunc("GET "+t+"/inbox/stream", s.authed(s.inboxStream, agents))
+	mux.HandleFunc("GET "+t+"/conversations/{id}/ai", s.authed(s.conversationAI, agents))
+	mux.HandleFunc("POST "+t+"/conversations/{id}/takeover", s.authed(s.takeOver, supervisors))
+	mux.HandleFunc("POST "+t+"/conversations/{id}/release", s.authed(s.releaseToAI, agents))
+	mux.HandleFunc("POST "+t+"/conversations/{id}/drafts/{did}/approve", s.authed(s.approveDraft, agents))
+	mux.HandleFunc("POST "+t+"/conversations/{id}/drafts/{did}/discard", s.authed(s.discardDraft, agents))
 
 	mux.HandleFunc("GET "+t+"/customers", s.authed(s.searchCustomers, agents))
 	mux.HandleFunc("GET "+t+"/customers/{id}", s.authed(s.getCustomer, agents))
@@ -562,6 +574,11 @@ func (s *Server) typing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// A person typing in a conversation the AI is answering pauses the AI at once (ADR 0030 s3).
+	if _, err := s.Svc.PauseAI(r.Context(), r.PathValue("tenant_id"), id, actor(claimsOf(r))); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	s.Svc.Bus.Publish(r.Context(), r.PathValue("tenant_id"), "conversation.typing", id, "conversation/"+id,
 		map[string]any{"conversation_id": id, "author": "agent", "channel": ch})
 	w.WriteHeader(204)

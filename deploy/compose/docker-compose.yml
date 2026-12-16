@@ -538,9 +538,13 @@ services:
       INTEGRATIONS_ALLOW_PRIVATE_NETWORKS: ${INTEGRATIONS_ALLOW_PRIVATE_NETWORKS:-1}
       # In-memory sandbox connector (synthetic orders/bookings/cases) for P3 action tests; 0 hides it.
       INTEGRATIONS_SANDBOX: ${INTEGRATIONS_SANDBOX:-1}
+      # Services that sign their own tokens (ADR 0025, ADR 0030): channels' AI agent reads the tool catalogue
+      # and runs actions; its key signs only for service:channels.
+      INTEGRATIONS_CALLER_KEYS: channels=/keys/callers/channels.json
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
       - ./secrets/action-grant-jwks.json:/keys/grant-jwks.json:ro
+      - ./secrets/ai-gateway-callers:/keys/callers:ro
     ports:
       - "127.0.0.1:8095:8095"
     mem_limit: 64m
@@ -573,6 +577,8 @@ services:
       AUTH_JWKS_FILE: /keys/jwks.json
       # Chat bots (only where a routing rule turns one on) call the AI gateway with channels' own tokens.
       AI_GATEWAY_URL: http://ai-gateway:8091
+      # AI agents' business actions (ADR 0030): integrations' tool catalogue and invoke, with the same key.
+      CHANNELS_INTEGRATIONS_URL: http://integrations:8095
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
     ports:

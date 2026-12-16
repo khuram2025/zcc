@@ -208,9 +208,127 @@ paths:
   /api/v1/tenants/{tenant_id}/conversations/{id}/typing:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
     post:
-      summary: Show "agent is typing" to a web chat visitor
+      summary: Show "agent is typing" to a web chat visitor, and pause the AI agent (ADR 0030 s3)
+      description: >
+        In a conversation the AI agent is answering, the first keystroke pauses it at once: a turn in flight is
+        stopped and its reply withheld. The AI resumes AIPause (30 s) after the last keystroke if the person sent nothing.
       responses:
         "204": { description: Sent }
+
+  # ---------------------------------------------------------------- inbox and the AI agent (ADR 0030)
+  /api/v1/tenants/{tenant_id}/inbox:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: The inbox list across channels, newest activity first, with one status chip per conversation
+      description: Agents get only conversations offered or assigned to them, in every view.
+      parameters:
+        - { name: view, in: query, schema: { enum: [all, needs_person, mine, closed], default: all } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Rows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/InboxItem" } }
+                  next_cursor: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/inbox/stats:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Header numbers (open, need a person, mine, with AI, closed and resolved by AI today, median first reply)
+      parameters:
+        - { name: tz, in: query, description: "IANA time zone for 'today' (default UTC)", schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: Numbers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  open: { type: integer }
+                  needs_person: { type: integer }
+                  mine: { type: integer }
+                  with_ai: { type: integer }
+                  closed_today: { type: integer }
+                  ai_resolved_today: { type: integer }
+                  ai_resolved_pct: { type: [number, "null"] }
+                  first_reply_seconds: { type: [number, "null"], description: "median, conversations started today" }
+                  day_start: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/inbox/stream:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Live inbox events (server-sent events, 20 s pings, closes after 30 min)
+      description: >
+        Supervisors get {type, conversation_id, status?, channel?, author?, state?, kind?} for every conversation event
+        of the company; agents get {"type":"refresh"} hints only. The console refetches on each event.
+      responses:
+        "200": { description: text/event-stream }
+  /api/v1/tenants/{tenant_id}/conversations/{id}/ai:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    get:
+      summary: What the AI used and did (P4-07) - session, steps with their audit row ids, email drafts
+      responses:
+        "200":
+          description: Panel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resolved_by: { type: string, enum: ["", ai, agent, none] }
+                  session: { oneOf: [{ $ref: "#/components/schemas/AISession" }, { type: "null" }] }
+                  steps: { type: array, items: { $ref: "#/components/schemas/AIStep" } }
+                  drafts: { type: array, items: { $ref: "#/components/schemas/AIDraft" } }
+                  chip: { $ref: "#/components/schemas/Chip" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/conversations/{id}/takeover:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: A supervisor takes a conversation from the AI agent (assigned to them; the AI stops at once)
+      responses:
+        "200": { description: Taken over, content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/conversations/{id}/release:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: The person who holds the conversation gives it back to the account's AI agent
+      responses:
+        "200": { description: Back with the AI, content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/conversations/{id}/drafts/{did}/approve:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }, { name: did, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Send an AI email draft as the approving person's reply (P4-05), optionally edited
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, maxLength: 65536 }
+                subject: { type: string, maxLength: 300 }
+      responses:
+        "200": { description: Sent, content: { application/json: { schema: { type: object, properties: { draft: { $ref: "#/components/schemas/AIDraft" }, message: { $ref: "#/components/schemas/Message" } } } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/conversations/{id}/drafts/{did}/discard:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }, { name: did, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Discard an AI email draft
+      responses:
+        "200": { description: Discarded, content: { application/json: { schema: { $ref: "#/components/schemas/AIDraft" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
 
   # ---------------------------------------------------------------- customers
   /api/v1/tenants/{tenant_id}/customers:
@@ -815,6 +933,68 @@ components:
         name: { type: string }
         language: { type: string, example: en }
         params: { type: array, items: { type: string }, description: "Body parameters {{1}}, {{2}}, ..." }
+    Chip:
+      type: object
+      description: "The one chip rule (ADR 0030 s4): ai_replying | ai_handling | ai_paused | ai_resolved | resolved | closed | draft_ready | needs_person | offered | with_person"
+      properties:
+        kind: { type: string }
+        label: { type: string }
+        tone: { enum: [ai, good, warn, blue, neutral] }
+    InboxItem:
+      allOf:
+        - { $ref: "#/components/schemas/Conversation" }
+        - type: object
+          properties:
+            preview: { type: [object, "null"], properties: { text: { type: string }, author: { type: string }, direction: { type: string }, at: { type: string, format: date-time } } }
+            ai: { type: [object, "null"], properties: { agent_id: { type: string }, agent_name: { type: string }, state: { type: string }, outcome: { type: string }, turns: { type: integer }, tool_calls: { type: integer } } }
+            draft_ready: { type: boolean }
+            chip: { $ref: "#/components/schemas/Chip" }
+            mine: { type: boolean }
+    AISession:
+      type: object
+      properties:
+        agent_id: { type: string }
+        agent_version: { type: [integer, "null"] }
+        agent_name: { type: string }
+        state: { enum: [active, paused, taken_over, handed_over, ended] }
+        paused_until: { type: [string, "null"], format: date-time }
+        taken_over_by: { type: string }
+        language: { type: string }
+        turns: { type: integer }
+        tool_calls: { type: integer }
+        outcome: { enum: [resolved, handed_over, taken_over, abandoned, failed] }
+        handover_reason: { type: string }
+        summary: { type: string }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+    AIStep:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        turn: { type: integer }
+        kind: { enum: [source, action, control] }
+        tool: { type: string }
+        label: { type: string }
+        system: { enum: [crm, records, knowledge, history, test_data, zenconnect] }
+        status: { enum: [done, failed, denied, declined, needs_confirmation, confirmed, needs_approval, simulated, discarded] }
+        summary: { type: string }
+        grant_id: { type: string }
+        run_id: { type: string }
+        args_sha256: { type: string }
+        audit_id: { type: integer, description: "audit_log row (ai.chat.source_used | ai.chat.action_taken | ai.chat.control)" }
+        ms: { type: [integer, "null"] }
+        created_at: { type: string, format: date-time }
+    AIDraft:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        subject: { type: string }
+        text: { type: string }
+        status: { enum: [ready, sent, discarded, superseded] }
+        edited: { type: boolean }
+        decided_by: { type: string }
+        decided_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
     Conversation:
       type: object
       properties:
@@ -846,6 +1026,7 @@ components:
         disposition: { type: string }
         note: { type: string }
         bot_turns: { type: integer }
+        resolved_by: { enum: [ai, agent, none], description: "who resolved it, set when it closes (ADR 0030 s4)" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         customer: { $ref: "#/components/schemas/Customer" }

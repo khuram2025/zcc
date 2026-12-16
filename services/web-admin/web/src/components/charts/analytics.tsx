@@ -119,8 +119,10 @@ export interface StackSeries { key: string; label: string; values: Array<number 
 export interface GhostSeries { key: string; label: string; values: Array<number | null> }
 export const GHOST_COLOR = "hsl(var(--muted-fg) / 0.28)";
 
-export function Columns({ labels, longLabels, series, height = 220, unit, stacked = true, totalLabel = "Total", ghost }: {
+export function Columns({ labels, longLabels, series, height = 220, unit, stacked = true, totalLabel = "Total", ghost, marker }: {
   labels: string[]; longLabels?: string[]; series: StackSeries[]; height?: number; unit?: string; stacked?: boolean; totalLabel?: string; ghost?: GhostSeries;
+  /** A dashed vertical line after column `after` (e.g. "Now" on today's hours). */
+  marker?: { after: number; label: string };
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const n = Math.max(1, labels.length);
@@ -157,6 +159,11 @@ export function Columns({ labels, longLabels, series, height = 220, unit, stacke
             </div>
           ))}
         </div>
+        {marker && marker.after >= 0 && marker.after < n && (
+          <div data-marker className="pointer-events-none absolute -top-2 bottom-0 border-l border-dashed border-fg/70" style={{ left: `${((marker.after + 1) / n) * 100}%` }}>
+            <span className="absolute left-1 top-0 whitespace-nowrap text-[10.5px] font-medium text-fg">{marker.label}</span>
+          </div>
+        )}
         <div className="absolute inset-0 flex" onMouseLeave={() => setHover(null)}>
           {labels.map((l, j) => (
             <div key={j} className="relative h-full flex-1" onMouseEnter={() => setHover(j)}>

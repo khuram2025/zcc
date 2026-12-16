@@ -78,6 +78,11 @@ npx tsx e2e/customer-card.e2e.ts
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts
 
+# Campaigns page (P4-13): five tiles, campaign table with Active/Scheduled/Finished, selected campaign's
+# funnel, calls per hour with the Now marker and pacing, calling hours from the pack, launch of an AI agent
+# campaign in three steps with the start warning acknowledged, supervisor without launch, axe. Stubbed dialer.
+npx tsx e2e/campaigns.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

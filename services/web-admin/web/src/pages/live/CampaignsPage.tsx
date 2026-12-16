@@ -5,12 +5,13 @@ import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type React
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  AlertTriangle, ArrowLeft, Ban, CheckCircle2, Flag, Megaphone, MoreHorizontal, Pause, Pencil, Play, Plus, ShieldCheck, Trash2, Upload, X,
+  AlertTriangle, ArrowLeft, Ban, CheckCircle2, Clock, Flag, Megaphone, MoreHorizontal, Pause, Pencil, Play, Plus, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
 import { ApiError, errorText } from "@/lib/api";
 import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import type { Page } from "@/lib/types";
 import { PilotBanner, PilotTools, pilotQueue, pilotDid, svc } from "./CampaignPilot";
+import { CampaignsOverview, useCallingHours, useOverview } from "./CampaignsOverview";
 import { ServiceGate } from "@/lib/svc";
 import { dateTime, relative } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -28,7 +29,7 @@ import { EmptyState, PageHeader, Skeleton, Table, Td, Th } from "@/components/ui
 
 // ---- dialer service shapes (services/dialer/openapi.yaml) ----
 type Status = "draft" | "running" | "paused" | "completed" | "archived";
-type Mode = "preview" | "progressive" | "power" | "predictive";
+type Mode = "preview" | "progressive" | "power" | "predictive" | "ai_agent";
 interface Disposition { code: string; label: string; final?: boolean; success?: boolean; callback?: boolean; dnc?: boolean; retry_as?: string }
 interface RetryRule { after_minutes?: number; max?: number }
 interface Campaign {
@@ -38,6 +39,8 @@ interface Campaign {
   pacing?: { lines_per_agent?: number; max_lines?: number; target_abandon_pct?: number; wrap_seconds?: number };
   max_attempts?: number; retry?: Record<string, RetryRule>; dispositions?: Disposition[]; dnc_lists?: string[];
   preview_seconds?: number; preview_auto_dial?: boolean; created_at: string; updated_at: string;
+  ai_agent_id?: string; ai?: { max_concurrent?: number; language?: string; brief?: string }; best_time?: { enabled?: boolean; holdout_pct?: number };
+  results_to_crm?: boolean; start_at?: string; source?: string;
 }
 interface Stats {
   records?: Record<string, number>;
@@ -55,6 +58,8 @@ interface Rec {
 interface Attempt {
   id: string; phone: string; attempt_no: number; created_at: string; outcome?: string; agent_extension?: string; talk_seconds?: number;
   disposition?: string; disposition_note?: string; amd_result?: string; block_reason?: string; abandoned?: boolean;
+  ai_outcome?: "contained" | "handoff" | "abandoned" | "error"; ai_flow_outcome?: string; ai_disclosed?: boolean; ai_summary?: string;
+  best_time_group?: string; crm_status?: "pending" | "written" | "failed" | "skipped"; crm_ref?: string;
 }
 interface List { id: string; name: string; source: string; added: number; rejected: number; created_at: string }
 interface Decision { ok: boolean; reason?: string; retry_at?: string }
@@ -73,6 +78,13 @@ const MODE: Record<Mode, { label: string; help: string }> = {
   progressive: { label: "Progressive", help: "One call per free agent. Nobody waits on a silent line." },
   power: { label: "Power", help: "A fixed number of lines per agent." },
   predictive: { label: "Predictive", help: "Dials ahead of agents from answer rates, within the abandon limit." },
+  ai_agent: { label: "AI agent", help: "An AI agent takes every answered call and hands over to a person when needed." },
+};
+/** Modes people pick in the campaign dialog; AI agent campaigns are launched from the wizard. */
+const PEOPLE_MODES: Mode[] = ["preview", "progressive", "power", "predictive"];
+const AI_OUTCOME: Record<string, string> = { contained: "AI finished the call", handoff: "AI handed over to a person", abandoned: "Customer hung up on the AI", error: "AI call failed" };
+const CRM: Record<string, { label: string; tone: "neutral" | "success" | "warning" | "danger" }> = {
+  pending: { label: "CRM pending", tone: "neutral" }, written: { label: "In CRM", tone: "success" }, failed: { label: "CRM failed", tone: "danger" }, skipped: { label: "CRM skipped", tone: "neutral" },
 };
 const OUTCOME: Record<string, string> = {
   connected: "Connected", abandoned: "Abandoned", no_answer: "No answer", busy: "Busy", machine: "Answering machine", invalid_number: "Invalid number",
@@ -104,6 +116,22 @@ export function CampaignsPage() {
   const startNew=()=>voiceAccess?build("type"):setEditing({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ campaign?: Campaign } | null>(null);
+  // Outside the pilot the campaigns tab is the overview of the sales deck (P4-13): tiles, table, funnel,
+  // calls per hour and the three-step launch. "New campaign" jumps to that launch.
+  const wizardRef = useRef<HTMLDivElement>(null);
+  const [hoursOpen, setHoursOpen] = useState(false);
+  const newCampaign = () => {
+    if (publicPilot) return startNew();
+    if (tab !== "campaigns") setTab("campaigns");
+    requestAnimationFrame(() => { wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); wizardRef.current?.querySelector<HTMLElement>("input:not([disabled]),textarea:not([disabled]),button:not([disabled])")?.focus({ preventScroll: true }); });
+  };
+  const headerActions = publicPilot
+    ? isAdmin && tab !== "dnc" && <Button onClick={startNew}><Plus className="h-4 w-4" />New campaign</Button>
+    : <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={() => setTab("dnc")}><Ban className="h-4 w-4" />Do-not-call list</Button>
+        <Button variant="secondary" onClick={() => setHoursOpen(true)}><Clock className="h-4 w-4" />Calling hours</Button>
+        {isAdmin && <Button onClick={newCampaign}><Plus className="h-4 w-4" />New campaign</Button>}
+      </div>;
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
@@ -116,19 +144,57 @@ export function CampaignsPage() {
           <PageHeader
             title="Outbound campaigns"
             description={publicPilot?"Manage automated test calls, watch outcomes and review bilingual AI recommendations.":"Call lists of customers with preview, progressive, power or predictive dialing. Do-not-call lists, calling hours and abandon limits are checked before every dial."}
-            actions={isAdmin && tab !== "dnc" && <Button onClick={startNew}><Plus className="h-4 w-4" />New campaign</Button>}
+            actions={headerActions}
           />
           <ServiceGate service="dialer">
             {publicPilot && tab==="campaigns" && <PilotBanner/>}
             <div className="overflow-x-auto"><Tabs<"campaigns"|"voice"|"dnc"> value={tab} onChange={setTab} tabs={[{ id: "campaigns", label: "Campaigns" }, ...(voiceAccess?[{id:"voice" as const,label:"Voice announcements"}]:[]), { id: "dnc", label: "Do not call" }]} /></div>
-            {tab === "campaigns" ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={startNew} /> : tab==="voice" && voiceAccess ? <VoiceList tid={tid}/> : <DncTab tid={tid} isAdmin={isAdmin} />}
+            {tab === "campaigns" ? (publicPilot ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={startNew} /> : <CampaignsOverview tid={tid} isAdmin={isAdmin} onOpen={setOpenId} wizardRef={wizardRef} />) : tab==="voice" && voiceAccess ? <VoiceList tid={tid}/> : <DncTab tid={tid} isAdmin={isAdmin} />}
           </ServiceGate>
         </>
       )}
       {voiceAccess && builder==="type" && <NewCampaignChoice close={()=>build(null)} voice={()=>build("voice")} agent={()=>{build(null);setTab("campaigns");setEditing({})}}/>}
       {voiceAccess && builder==="voice" && <VoiceBuilder tid={tid} close={()=>build(null)} done={()=>{build(null);setTab("voice")}}/>}
+      {hoursOpen && <CallingHoursDialog tid={tid} onClose={() => setHoursOpen(false)} />}
       {editing && <CampaignDialog tid={tid} campaign={editing.campaign} onClose={(c) => { setEditing(null); if (c && !editing.campaign) setOpenId(c.id); }} />}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- calling hours
+
+const DAY_LABEL: Record<string, string> = { sun: "Sun", mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat" };
+const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/** The calling hours of every country the campaigns call, from the compliance packs the dialer checks before each dial. */
+function CallingHoursDialog({ tid, onClose }: { tid: string; onClose: () => void }) {
+  const overview = useOverview(tid);
+  const countries = useMemo(() => (overview.data?.campaigns ?? []).map((c) => c.default_country ?? "").filter(Boolean), [overview.data]);
+  const packs = useCallingHours(tid, countries.length ? countries : ["SA"]);
+  const rows = packs.data ?? [];
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()} title="Calling hours" description="The dialer never calls outside these hours, in the customer's local time. Each country's rules come from its compliance pack."
+      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      {packs.isLoading || overview.isLoading ? <Skeleton className="h-32" /> : rows.length === 0 ? <EmptyState title="No country rules loaded" /> : (
+        <div className="space-y-4">
+          {rows.map(({ cc, pack }) => (
+            <div key={cc} data-testid={`hours-${cc}`}>
+              <div className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold">{pack?.name ?? cc} <Badge tone={pack?.status === "reviewed" ? "success" : "warning"}>{pack?.status === "reviewed" ? "Reviewed" : "Draft rules"}</Badge></div>
+              {!pack ? <p className="text-[12.5px] text-muted-fg">No rules for {cc}: calls there are blocked.</p> : (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px]">
+                  {DAY_ORDER.map((d) => (
+                    <div key={d} className="contents">
+                      <dt className="text-muted-fg">{DAY_LABEL[d]}</dt>
+                      <dd className="tabular">{pack.calling_hours?.[d]?.length ? pack.calling_hours[d].map((w) => `${w.start}–${w.end}`).join(", ") : "No calls"}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -253,7 +319,7 @@ function CampaignView({ tid, id, isAdmin, onBack, onEdit }: { tid: string; id: s
             <Badge tone={STATUS[k.status].tone}>{STATUS[k.status].label}</Badge>
           </div>
           <p className="mt-1 text-[13px] text-muted-fg">
-            {MODE[k.mode].label} dialing{queue ? ` into ${queue.display_name}` : ""}{k.caller_id_number ? ` · shows ${k.caller_id_number}` : ""}{k.default_country ? ` · ${k.default_country}` : ""}
+            {k.mode === "ai_agent" ? `AI agent ${k.ai_agent_id ?? ""} answers` : `${MODE[k.mode]?.label ?? k.mode} dialing`}{queue ? ` into ${queue.display_name}` : ""}{k.caller_id_number ? ` · shows ${k.caller_id_number}` : ""}{k.default_country ? ` · ${k.default_country}` : ""}
             {k.status_reason && !/^by [0-9a-f-]{36}$/i.test(k.status_reason) ? ` · ${k.status_reason}` : ""}
           </p>
         </div>
@@ -372,7 +438,7 @@ function AttemptsTab({ tid, c }: { tid: string; c: Campaign }) {
     <TableCard loading={q.isLoading} empty={q.error ? <EmptyState title="Attempts could not be loaded" description={errorText(q.error)} /> : rows.length === 0 ? <EmptyState title="No calls yet" description="Attempts show here once the campaign dials." /> : null}>
       <div className="overflow-x-auto scroll-thin">
         <Table>
-          <thead><tr><Th>When</Th><Th>Number</Th><Th className="text-right">#</Th><Th>Outcome</Th><Th>Agent</Th><Th className="text-right">Talk</Th><Th>Disposition</Th></tr></thead>
+          <thead><tr><Th>When</Th><Th>Number</Th><Th className="text-right">#</Th><Th>Outcome</Th><Th>Agent</Th><Th className="text-right">Talk</Th><Th>Disposition</Th>{c.results_to_crm && <Th>CRM</Th>}</tr></thead>
           <tbody>
             {rows.map((a) => (
               <tr key={a.id}>
@@ -380,9 +446,10 @@ function AttemptsTab({ tid, c }: { tid: string; c: Campaign }) {
                 <Td className="font-mono tabular">{a.phone}</Td>
                 <Td className="text-right tabular">{a.attempt_no}</Td>
                 <Td>{a.outcome ? <span className={cn(a.abandoned && "text-danger")}>{OUTCOME[a.outcome] ?? a.outcome}</span> : <span className="text-muted-fg">In progress</span>}{a.block_reason && <div className="text-[11.5px] text-muted-fg">{REASON[a.block_reason] ?? a.block_reason}</div>}</Td>
-                <Td>{a.agent_extension ?? "–"}</Td>
+                <Td>{a.ai_outcome ? <span title={a.ai_summary}><Badge tone="info">AI</Badge>{a.agent_extension ? ` then ${a.agent_extension}` : ""}<div className="text-[11.5px] text-muted-fg">{AI_OUTCOME[a.ai_outcome] ?? a.ai_outcome}</div></span> : a.agent_extension ?? "–"}</Td>
                 <Td className="text-right tabular">{a.talk_seconds ? `${Math.floor(a.talk_seconds / 60)}:${String(a.talk_seconds % 60).padStart(2, "0")}` : "–"}</Td>
                 <Td>{a.disposition ? label(a.disposition) : "–"}{a.disposition_note && <div className="max-w-xs truncate text-[11.5px] text-muted-fg">{a.disposition_note}</div>}</Td>
+                {c.results_to_crm && <Td>{a.crm_status ? <Badge tone={CRM[a.crm_status]?.tone ?? "neutral"}>{CRM[a.crm_status]?.label ?? a.crm_status}</Badge> : "–"}{a.crm_ref && <div className="font-mono text-[11.5px] text-muted-fg">{a.crm_ref}</div>}</Td>}
               </tr>
             ))}
           </tbody>
@@ -603,7 +670,7 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
         <section className="border-t border-border pt-4">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-muted-fg">Dialing</h3>
           <div className="grid gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Dialing mode">
-            {(Object.keys(MODE) as Mode[]).map((m) => (
+            {(f.mode === "ai_agent" ? [...PEOPLE_MODES, "ai_agent" as Mode] : PEOPLE_MODES).map((m) => (
               <button key={m} type="button" role="radio" aria-checked={f.mode === m} disabled={running||(publicPilot&&m!=="progressive")} onClick={() => set("mode", m)}
                 className={cn("rounded-lg border p-3 text-left transition-colors disabled:opacity-60", f.mode === m ? "border-primary bg-primary/5 ring-1 ring-primary/30" : "border-border hover:bg-muted/50")}>
                 <div className="text-[13px] font-semibold">{MODE[m].label}</div>

@@ -6,6 +6,7 @@ import { api, errorText } from "@/lib/api";
 import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import type { Extension, Page } from "@/lib/types";
 import { svc, ServiceGate } from "@/lib/svc";
+import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 import { relative, dateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { ConfirmDelete, TableCard, Tabs, fe } from "@/components/admin";
@@ -106,6 +107,7 @@ export function IntegrationsPage() {
         title="Integrations"
         description="Connect your CRM, Microsoft Teams and other systems so agents see who is calling, and every call is logged where your team already works."
       />
+      <ApprovalsPanel tid={tid} />
       <ServiceGate service="integrations">
         <Tabs
           value={tab}

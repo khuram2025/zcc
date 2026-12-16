@@ -50,6 +50,15 @@ const push = (type: string, data: unknown) => {
   for (const s of streams) s.write(`data: ${JSON.stringify(env)}\n\n`);
 };
 
+// P3-04: one AI call waiting for a supervisor's approval (the voice agent's GET /voice/sessions shape).
+let pendingApproval = true;
+const decisions: unknown[] = [];
+const approvalSession = () => ({
+  session_id: "sess-9", call_id: "call-9", agent_name: "Noor", caller_number: "+971500000009", language: "en", state: "listening",
+  pending_approvals: pendingApproval ? [{ approval_id: "t-77", tool: "issue_refund", arguments: { amount: 250, currency: "AED" },
+    reasons: ["Refunds over 100 AED need a supervisor"], approver_roles: ["supervisor"], requested_at: new Date(Date.now() - 20_000).toISOString(), timeout_s: 90 }] : [],
+});
+
 function serve(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(DIST, "index.html"))) throw new Error("dist/web is missing: run npm run build first");
   const srv = createServer((req, res) => {
@@ -57,6 +66,14 @@ function serve(): Promise<{ url: string; close: () => void }> {
     if (path.startsWith("/api/")) {
       const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (path === "/api/v1/auth/session") return json(200, session);
+      if (path === "/api/v1/services") return json(200, { items: [{ name: "voice-agent", available: true }, { name: "reporting", available: true }] });
+      if (path === `/api/v1/svc/voice-agent/tenants/${TID}/voice/sessions`) return json(200, { items: [approvalSession()], next_cursor: null });
+      if (path === `/api/v1/svc/voice-agent/tenants/${TID}/voice/sessions/sess-9/approvals/t-77` && req.method === "POST") {
+        let b = "";
+        req.on("data", (c) => { b += c; });
+        req.on("end", () => { decisions.push({ by_header: req.headers["x-requested-with"] ?? null, ...JSON.parse(b || "{}") }); pendingApproval = false; json(200, { ok: true }); });
+        return;
+      }
       if (path === `/api/v1/tenants/${TID}/ai-agents/live`) return json(200, { live: 4, source: "voice-agent", agents: [{ id: "noor", name: "Noor", languages: ["en"], live: 4 }] });
       if (path === `/api/v1/svc/reporting/tenants/${TID}/reporting/query/batch`) {
         const day = new Date().toISOString().slice(0, 10);
@@ -133,6 +150,19 @@ try {
     check(dv.length === 0, "axe: Definitions dialog", dv);
     await page.keyboard.press("Escape");
     check(await page.getByRole("button", { name: "Full screen" }).isVisible(), "full-screen button for a wall display");
+
+    // P3-04: the approval waits on the wallboard with its details and a countdown; Approve answers the voice agent.
+    const ap = page.getByTestId("approvals");
+    await ap.waitFor({ timeout: 8000 });
+    const apText = (await ap.innerText()).replace(/\s+/g, " ");
+    check(apText.includes("An AI agent is waiting for your approval") && apText.includes("Noor wants to issue refund for caller +971500000009")
+      && apText.includes("amount: 250 · currency: AED") && apText.includes("Refunds over 100 AED need a supervisor") && /\b(6\d|70) s left, then a person takes the call/.test(apText),
+      "approval card: agent, action, caller, details, reason and time left before a person takes over", apText);
+    await ap.getByRole("button", { name: /^Approve issue refund/ }).click();
+    await ap.waitFor({ state: "detached", timeout: 6000 }).catch(() => {});
+    check(JSON.stringify(decisions) === JSON.stringify([{ by_header: "zenconnect", approved: true }]), "Approve sends approved=true to the voice agent", decisions);
+    check(!(await page.getByTestId("approvals").count()), "the card goes once nothing waits");
+    pendingApproval = true;
     check(errors.length === 0, "no page errors", errors);
     await ctx.close();
   }
@@ -156,6 +186,7 @@ try {
       const page = await ctx.newPage();
       await page.goto(url + "/wallboard");
       await page.getByTestId("target-banner").waitFor({ timeout: 8000 });
+      await page.getByTestId("approvals").waitFor({ timeout: 8000 });
       await page.waitForTimeout(400);
       await page.addScriptTag({ content: AXE });
       const v = await page.evaluate(async () => {

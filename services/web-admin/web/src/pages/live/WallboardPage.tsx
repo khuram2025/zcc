@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { duration, phone, shortDuration, time } from "@/lib/format";
 import { bucketLabel, num, useBatch, type Spec } from "@/lib/analytics";
 import { useAiAgentsLive } from "@/lib/aiAgents";
+import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 import { Columns, color } from "@/components/charts/analytics";
 
 /** Today's figures the live feed does not carry (reporting, refreshed every minute): AI resolution and calls by hour. */
@@ -113,6 +114,7 @@ export function WallboardPage() {
         </div>
       </div>
 
+      <ApprovalsPanel tid={tid} />
       {belowTarget.length > 0 && <TargetBanner items={belowTarget} />}
 
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">

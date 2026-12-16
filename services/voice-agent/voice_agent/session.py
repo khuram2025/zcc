@@ -56,6 +56,9 @@ from .transport import AudioIn, AudioTransport, Dtmf, MarkPlayed, Paused, Resume
 from .turns import EndOfTurnPolicy, asks_for_human, fold, is_backchannel, is_emergency, yes_no
 from .vad import VAD, EnergyVAD, VadEvent
 
+# How long the AI keeps the caller waiting for a supervisor's approval before a person takes over (P3-04).
+APPROVAL_TIMEOUT_S = 90.0
+
 log = logging.getLogger("voice_agent.session")
 
 LANG_NAMES = {"en": "English", "ar": "Arabic"}
@@ -879,6 +882,8 @@ class VoiceSession:
             elif decision == "needs_approval" and not approvals:
                 ok, approval = await self._supervisor_approval(call, policy)
                 if not ok:
+                    if approval.get("expired"):
+                        return {"error": "not_approved", "reasons": ["no supervisor answered in time"], "status": "transferring"}
                     return {"error": "not_approved", "reasons": policy.get("reasons", [])}
                 approvals = [approval]
             # Binding check with the current, trusted context.
@@ -971,23 +976,35 @@ class VoiceSession:
         return False
 
     async def _supervisor_approval(self, call: ToolCall, policy: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        """Asks a supervisor (P3-04). The request shows in the console's approvals list (GET /sessions and
+        the approval_requested event); a decision is published as approval_decided. With no decision in
+        APPROVAL_TIMEOUT_S the action does not run and a person takes the conversation (approval_expired)."""
         approval_id = call.id
         fut: asyncio.Future[tuple[bool, dict[str, Any]]] = asyncio.get_running_loop().create_future()
         self._approval_futs[approval_id] = fut
         req = {"approval_id": approval_id, "tool": call.name, "arguments": call.arguments,
-               "approver_roles": policy.get("approver_roles") or ["supervisor"], "reasons": policy.get("reasons", [])}
+               "approver_roles": policy.get("approver_roles") or ["supervisor"], "reasons": policy.get("reasons", []),
+               "requested_at": now_iso(), "timeout_s": APPROVAL_TIMEOUT_S}
         self.pending_approvals[approval_id] = req
+        t0 = time.monotonic()
         await self._publish("approval_requested", req)
         wait = {"en": "I need a supervisor to approve this. Please hold for a moment.",
                 "ar": "أحتاج إلى موافقة المشرف على ذلك. يرجى الانتظار لحظة."}
         self._say(self.agent.text(wait, self.lang))
         try:
-            return await asyncio.wait_for(fut, self._scaled(90.0))
+            ok, approval = await asyncio.wait_for(fut, self._scaled(APPROVAL_TIMEOUT_S))
         except TimeoutError:
-            return False, {}
+            waited = int((time.monotonic() - t0) * 1000 * self.d.speed)
+            await self._publish("approval_expired", {"approval_id": approval_id, "tool": call.name, "waited_ms": waited})
+            self._pending_handoff = ("policy", f"No supervisor approved {call.name} in time; the caller is waiting for it.")
+            return False, {"expired": True}
         finally:
             self._approval_futs.pop(approval_id, None)
             self.pending_approvals.pop(approval_id, None)
+        waited = int((time.monotonic() - t0) * 1000 * self.d.speed)
+        await self._publish("approval_decided", {"approval_id": approval_id, "tool": call.name, "approved": ok,
+                                                 "by": approval.get("by"), "role": approval.get("role"), "waited_ms": waited})
+        return ok, approval
 
     async def _collect_digits(self, max_digits: int) -> str:
         fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()

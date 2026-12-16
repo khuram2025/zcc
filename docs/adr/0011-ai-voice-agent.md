@@ -93,7 +93,9 @@ Events, in the CloudEvents envelope of ADR 0003:
 |-------|------|
 | `voice.started` | the stream connected and the agent is about to speak |
 | `voice.utterance` | each final caller or agent sentence (`role`, `text`, `language`, `interrupted`) |
-| `voice.approval_requested` | a tool needs a supervisor's approval |
+| `voice.approval_requested` | a tool needs a supervisor's approval (`approval_id, tool, arguments, approver_roles, reasons, requested_at, timeout_s`) |
+| `voice.approval_decided` | a supervisor approved or refused it (`approval_id, tool, approved, by, role, waited_ms`; P3-04) |
+| `voice.approval_expired` | nobody decided within 90 s: the action does not run and the caller goes to a person (handoff reason `policy`; P3-04) |
 | `voice.handoff_requested` | the brief for the human agent (section 5) |
 | `voice.taken_over` | a supervisor took the call |
 | `voice.tool_denied`, `voice.tool_failed`, `voice.provider_failed` | for reporting and alerts |

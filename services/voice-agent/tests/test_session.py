@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
 from tests.harness import REFUND_TOOL, make_agent, make_call
+from voice_agent import session as session_mod
 from voice_agent.agents import Handoff, ToolSpec
 from voice_agent.brain import BrainEvent, BrainUnavailable, Reply, ScriptedBrain, ToolCall
 from voice_agent.events import RecordingCallControl
@@ -178,6 +180,44 @@ async def test_refund_over_limit_needs_supervisor_approval():
         await c.caller.wait_until(lambda: "Done." in c.spoken())
         _, ctx, decision = c.brain.authorizations[-1]
         assert ctx["approvals"] == [{"role": "supervisor", "by": "user:sup-1"}] and decision["decision"] == "allow"
+        d = c.events.of("approval_decided")[0]["data"]
+        assert d["approved"] is True and d["by"] == "user:sup-1" and d["tool"] == "issue_refund" and d["waited_ms"] >= 0
+        assert req["requested_at"] and req["timeout_s"] == session_mod.APPROVAL_TIMEOUT_S
+        assert c.session.snapshot()["pending_approvals"] == []
+    finally:
+        await c.close()
+
+
+async def test_refund_denied_by_supervisor_is_not_run():
+    c = make_call(agent=make_agent(tools=[REFUND_TOOL]), brain=refund_brain(250),
+                  facts={"identity": {"verified": True}})
+    try:
+        await greeted(c)
+        await c.caller.say("I want a refund please")
+        await c.caller.wait_until(lambda: c.events.of("approval_requested"))
+        assert c.session.approve("t1", False, by="user:sup-1", role="supervisor") == {"ok": True}
+        await c.caller.wait_until(lambda: "I could not do that." in c.spoken())
+        assert c.events.of("approval_decided")[0]["data"]["approved"] is False
+        assert c.session.tools_called == 0
+        assert c.session.approve("t1", True, by="user:sup-1", role="supervisor")["code"] == "unknown_approval"
+    finally:
+        await c.close()
+
+
+async def test_unanswered_approval_hands_the_caller_to_a_person(monkeypatch):
+    monkeypatch.setattr(session_mod, "APPROVAL_TIMEOUT_S", 2.0)
+    c = make_call(agent=make_agent(tools=[REFUND_TOOL]), brain=refund_brain(250),
+                  facts={"identity": {"verified": True}})
+    try:
+        await greeted(c)
+        await c.caller.say("I want a refund please")
+        r = await c.result()
+        assert (r.outcome, r.handoff_reason) == ("handoff", "policy")
+        assert c.events.of("approval_expired")[0]["data"]["tool"] == "issue_refund"
+        assert not c.events.of("approval_decided") and c.session.tools_called == 0
+        assert c.calls.commands[-1]["target"] == {"type": "queue", "value": "support"}
+        assert "No supervisor approved issue_refund in time" in c.events.of("handoff_requested")[0]["data"]["brief"] \
+            or "issue_refund" in json.dumps(c.events.of("handoff_requested")[0]["data"])
     finally:
         await c.close()
 

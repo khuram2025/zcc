@@ -448,6 +448,7 @@ paths:
     get:
       summary: Agent scorecards (QA per agent over a period; agents get only their own row)
       parameters:
+        - { name: language, in: query, schema: { type: string }, description: "Only conversations in this language (en, ar); all when empty" }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: Default 30 days before to }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: Default now }
         - { name: agent_extension, in: query, schema: { type: string }, description: Supervisors only }
@@ -538,6 +539,7 @@ paths:
         with the count in the period before of the same length. signal: new_spike (at least 20 and new or doubled, or an
         hourly surge raised in the period), rising (+20% or more), falling (-20% or more), opportunity (kind), steady.
       parameters:
+        - { name: language, in: query, schema: { type: string }, description: "Only conversations in this language (en, ar); all when empty" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
       responses:
@@ -575,6 +577,7 @@ paths:
     get:
       summary: Customer mood per local day (supervisors) - share of conversations with a positive (>= 0.25) or negative (<= -0.25) customer sentiment
       parameters:
+        - { name: language, in: query, schema: { type: string }, description: "Only conversations in this language (en, ar); all when empty" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
         - { name: time_zone, in: query, schema: { type: string, default: UTC }, description: IANA time zone for the days }

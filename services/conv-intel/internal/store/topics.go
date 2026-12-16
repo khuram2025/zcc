@@ -189,7 +189,7 @@ const foldSQL = `left(lower(btrim(regexp_replace(x, '\s+', ' ', 'g'))), 60)`
 
 // TopicCounts counts found topics per folded key in [from, to) and in the equally long period before,
 // the conversations with insights in [from, to), and the company's first conversation (nil: none).
-func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time) ([]RawTopicCount, int, *time.Time, error) {
+func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time, lang string) ([]RawTopicCount, int, *time.Time, error) {
 	prevFrom := from.Add(-to.Sub(from))
 	out := []RawTopicCount{}
 	var convs int
@@ -201,9 +201,9 @@ func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time)
 			    FROM insight_conversations c
 			    JOIN insight_call_insights i ON i.conversation_id = c.id
 			    CROSS JOIN LATERAL unnest(i.topics) x
-			   WHERE c.started_at >= $1 AND c.started_at < $3 AND btrim(x) <> '')
+			   WHERE c.started_at >= $1 AND c.started_at < $3 AND btrim(x) <> '' AND ($4::text = '' OR c.language = $4))
 			SELECT k, mode() WITHIN GROUP (ORDER BY label), count(*) FILTER (WHERE cur), count(*) FILTER (WHERE NOT cur)
-			  FROM t GROUP BY k`, prevFrom, from, to)
+			  FROM t GROUP BY k`, prevFrom, from, to, lang)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (s *Store) TopicCounts(ctx context.Context, tid string, from, to time.Time)
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT count(*) FROM insight_conversations c JOIN insight_call_insights i ON i.conversation_id = c.id
-			 WHERE c.started_at >= $1 AND c.started_at < $2`, from, to).Scan(&convs)
+			 WHERE c.started_at >= $1 AND c.started_at < $2 AND ($3::text = '' OR c.language = $3)`, from, to, lang).Scan(&convs)
 	})
 	return out, convs, first, mapErr(err)
 }
@@ -298,7 +298,7 @@ type MoodDay struct {
 }
 
 // Mood is the daily customer mood in [from, to), days in time zone tz.
-func (s *Store) Mood(ctx context.Context, tid string, from, to time.Time, tz string) ([]MoodDay, error) {
+func (s *Store) Mood(ctx context.Context, tid string, from, to time.Time, tz, lang string) ([]MoodDay, error) {
 	out := []MoodDay{}
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -306,8 +306,8 @@ func (s *Store) Mood(ctx context.Context, tid string, from, to time.Time, tz str
 			       round(100.0 * count(*) FILTER (WHERE c.customer_sentiment >= 0.25) / nullif(count(c.customer_sentiment), 0), 1)::float8,
 			       round(100.0 * count(*) FILTER (WHERE c.customer_sentiment <= -0.25) / nullif(count(c.customer_sentiment), 0), 1)::float8
 			  FROM insight_conversations c
-			 WHERE c.started_at >= $1 AND c.started_at < $2
-			 GROUP BY 1 ORDER BY 1`, from, to, tz)
+			 WHERE c.started_at >= $1 AND c.started_at < $2 AND ($4::text = '' OR c.language = $4)
+			 GROUP BY 1 ORDER BY 1`, from, to, tz, lang)
 		if err != nil {
 			return err
 		}

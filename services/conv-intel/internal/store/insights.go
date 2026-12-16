@@ -253,7 +253,8 @@ type AgentScore struct {
 }
 
 // AgentScores aggregates evaluations per agent extension between from and to.
-func (s *Store) AgentScores(ctx context.Context, tid string, from, to time.Time, exts []string) ([]AgentScore, error) {
+// lang ("" for all) keeps evaluations of conversations in that language.
+func (s *Store) AgentScores(ctx context.Context, tid string, from, to time.Time, exts []string, lang string) ([]AgentScore, error) {
 	out := []AgentScore{}
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -263,10 +264,12 @@ func (s *Store) AgentScores(ctx context.Context, tid string, from, to time.Time,
 			    FROM insight_evaluations e
 			    LEFT JOIN insight_call_insights i ON i.conversation_id = e.conversation_id
 			   WHERE e.agent_extension IS NOT NULL AND e.evaluated_at >= $1 AND e.evaluated_at < $2
-			     AND ($3::text[] IS NULL OR e.agent_extension = ANY($3))),
+			     AND ($3::text[] IS NULL OR e.agent_extension = ANY($3))
+			     AND ($4::text = '' OR EXISTS (SELECT 1 FROM insight_conversations c WHERE c.id = e.conversation_id AND c.language = $4))),
 			prev AS (
-			  SELECT agent_extension, avg(score_pct) AS p FROM insight_evaluations
+			  SELECT agent_extension, avg(score_pct) AS p FROM insight_evaluations p
 			   WHERE agent_extension IS NOT NULL AND evaluated_at >= $1 - ($2 - $1) AND evaluated_at < $1
+			     AND ($4::text = '' OR EXISTS (SELECT 1 FROM insight_conversations c WHERE c.id = p.conversation_id AND c.language = $4))
 			   GROUP BY agent_extension),
 			sec AS (
 			  SELECT ev.agent_extension, s->>'name' AS name, avg((s->>'score_pct')::float8) AS pct
@@ -276,7 +279,7 @@ func (s *Store) AgentScores(ctx context.Context, tid string, from, to time.Time,
 			       sum((status = 'disputed')::int), avg(customer_sentiment), avg(agent_talk_ratio),
 			       (SELECT coalesce(jsonb_object_agg(name, round(pct::numeric, 1)), '{}') FROM sec WHERE sec.agent_extension = ev.agent_extension),
 			       (SELECT p FROM prev WHERE prev.agent_extension = ev.agent_extension)
-			  FROM ev GROUP BY ev.agent_extension ORDER BY avg(score_pct) DESC`, from, to, exts)
+			  FROM ev GROUP BY ev.agent_extension ORDER BY avg(score_pct) DESC`, from, to, exts, lang)
 		if err != nil {
 			return err
 		}

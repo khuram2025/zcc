@@ -128,6 +128,20 @@ func TestQualityCoverage(t *testing.T) {
 		if body["target_seconds"] != float64(600) {
 			t.Errorf("target %v", body["target_seconds"])
 		}
+		// The language filter of the Call intelligence page.
+		for lang, n := range map[string]float64{"ar": 1, "en": 2, "": 3} {
+			_, ag := e.do("GET", base+"/quality/agents"+q+"&language="+lang, supA, nil)
+			items, _ := ag["items"].([]any)
+			if len(items) != 1 || items[0].(map[string]any)["evaluations"] != n {
+				t.Errorf("agents language %q = %v, want %v evaluations", lang, ag, n)
+			}
+		}
+		if code, _ := e.do("GET", base+"/quality/agents"+q+"&language="+url.QueryEscape("en drop"), supA, nil); code != 400 {
+			t.Errorf("bad language: %d", code)
+		}
+		if _, m := e.do("GET", base+"/insights/mood"+q+"&language=ar", supA, nil); len(m["days"].([]any)) != 1 || m["days"].([]any)[0].(map[string]any)["conversations"] != float64(1) {
+			t.Errorf("arabic mood %v", m)
+		}
 		if code, _ := e.do("GET", base+"/quality/coverage"+q, agentA, nil); code != 403 {
 			t.Errorf("agent reads coverage: %d", code)
 		}

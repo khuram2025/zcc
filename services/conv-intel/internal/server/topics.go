@@ -19,8 +19,12 @@ func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	lang, ok := language(w, r)
+	if !ok {
+		return
+	}
 	tid := r.PathValue("tenant_id")
-	raw, convs, first, err := s.Store.TopicCounts(r.Context(), tid, from, to)
+	raw, convs, first, err := s.Store.TopicCounts(r.Context(), tid, from, to, lang)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -74,7 +78,11 @@ func (s *Server) mood(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "invalid", "time_zone must be an IANA time zone", "")
 		return
 	}
-	days, err := s.Store.Mood(r.Context(), r.PathValue("tenant_id"), from, to, tz)
+	lang, ok := language(w, r)
+	if !ok {
+		return
+	}
+	days, err := s.Store.Mood(r.Context(), r.PathValue("tenant_id"), from, to, tz, lang)
 	s.respond(w, 200, map[string]any{"from": from, "to": to, "time_zone": tz, "days": days}, err)
 }
 

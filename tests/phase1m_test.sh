@@ -206,14 +206,15 @@ check_audit() {
          and .detail.caller_confirmed == true and .detail.effect == "confirm" and .detail.conversation_id == $c
          and (.detail.args_sha256 | length) == 64)' -s "$WORK/audit.jsonl" >/dev/null || bad+=("no executed write row for the call")
   [ "$(jq -s '[.[] | select(.action == "ai.action.executed" and .detail.tool == "create_ticket")] | length' "$WORK/audit.jsonl")" = 2 ] || bad+=("executed create_ticket rows != 2")
-  [ "$(jq -s '[.[] | select(.action == "ai.action.refused")] | length' "$WORK/audit.jsonl")" = 4 ] || bad+=("refused rows != 4")
+  [ "$(jq -s '[.[] | select(.action == "ai.action.refused")] | length' "$WORK/audit.jsonl")" = 3 ] || bad+=("refused rows != 3")
+  [ "$(jq -s '[.[] | select(.action == "ai.action.replayed" and .detail.tool == "create_ticket")] | length' "$WORK/audit.jsonl")" = 1 ] || bad+=("replayed rows != 1")
   grep -q '"arguments"' "$WORK/audit.jsonl" && bad+=("arguments stored in audit_log")
   grep -qi 'printer' "$WORK/audit.jsonl" && bad+=("argument text stored in audit_log")
   zc collect ZC_INTEGRATION "$S_INT" > "$WORK/int.jsonl"
   local ev; ev=$(jq -r 'select(.event.type | startswith("zc.integration.action.")) | .event.type' "$WORK/int.jsonl" | sort | uniq -c | tr '\n' ' ')
   info "integration events: $ev"
   [[ "$ev" == *"zc.integration.action.executed"* && "$ev" == *"zc.integration.action.refused"* ]] || bad+=("no integration.action events")
-  if [ ${#bad[@]} -eq 0 ]; then pass audit "audit_log has one row per attempt (3 executed, 4 refused) with grant id, who confirmed and the args hash, no arguments; same on zc.<tid>.integration.action.*"
+  if [ ${#bad[@]} -eq 0 ]; then pass audit "audit_log has one row per attempt (3 executed, 3 refused, 1 replayed) with grant id, who confirmed and the args hash, no arguments; same on zc.<tid>.integration.action.*"
   else fail audit "${bad[*]}"; fi
 }
 

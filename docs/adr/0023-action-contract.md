@@ -140,7 +140,7 @@ made (`ref`), the result (at most 16 KB) and an undo plan.
   is `409 in_progress`. A failed run, or a run left `running` for more than five minutes, can be claimed
   again. Three retries of one booking make one booking.
 - **Dry run.** `"dry_run": true` checks the arguments, picks the connection and returns what would be done
-  (`would`) without a grant and without changing anything. It is audited as `ai.action.dry_run`.
+  (`would`) without a grant and without changing anything. It is audited as `ai.action.checked`; a replayed retry as `ai.action.replayed`.
 - **Undo.** Actions that can be reversed store an undo plan (`create_booking` -> set status `cancelled`;
   `update_case` -> restore the earlier field values) and an undo window (default 24 h). The undo is a
   version-guarded update: if the record changed after the action, the undo is refused with

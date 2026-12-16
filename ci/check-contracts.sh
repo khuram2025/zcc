@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contract checks across services (build plan P0-09). Run from anywhere:   ci/check-contracts.sh
-#   openapi     every services/*/openapi.yaml is a valid OpenAPI document (Redocly, minimal rules:
+#   openapi     every services/*/openapi.yaml (and openapi-*.json, such as the public API) is a valid OpenAPI document (Redocly, minimal rules:
 #               errors fail, style warnings do not). Unquoted commas in YAML flow maps silently turn a
 #               description into extra keys; this catches that and every other structural error.
 #   migrations  deploy/compose/migrations/NNN_name.sql, each number used once, drafts in
@@ -18,7 +18,8 @@ bad() { echo "::error::$1"; echo "FAIL  $1"; failed=1; }
 
 # --- openapi ---------------------------------------------------------------------------------
 n=0
-for f in services/*/openapi.yaml; do
+for f in services/*/openapi.yaml services/*/openapi-*.json; do
+  [ -e "$f" ] || continue
   n=$((n + 1))
   out=$(npx --yes "$REDOCLY" lint "$f" --extends=minimal --format=stylish 2>&1)
   errs=$(grep -cE '^\s+[0-9]+:[0-9]+\s+error' <<<"$out" || true)

@@ -136,6 +136,12 @@ type Store interface {
 	// ActionRuns: write actions keyed by idempotency key, with what undo needs (migration 072).
 	ActionRuns
 	Activity
+	// CustomActions: no-code REST actions and the egress allow-list (migration 083).
+	CustomActions
+	// WriteQueue: writes kept while a system is down (migration 084).
+	WriteQueue
+	// Webhooks: outbound webhook subscriptions and deliveries (migration 085).
+	Webhooks
 
 	Ping(ctx context.Context) error
 	Close()

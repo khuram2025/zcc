@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connector"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/customaction"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/engine"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/grant"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/store"
@@ -59,6 +60,8 @@ type invocation struct {
 	DryRun bool
 	// By names who asked (a service subject or a person's user id), for undo records.
 	By string
+	// Queued: the write queue is sending a kept write again (P3-14); it is not queued a second time.
+	Queued bool
 }
 
 // outcome is what one run produced.
@@ -312,6 +315,10 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		run = &got
 	}
 	o, err := act.run(s, ctx, tid, req.Arguments, ic)
+	var q *queueable
+	if run != nil && errors.As(err, &q) && s.queueWrite(w, r, tid, act, detail, req.Arguments, ic, *run, g, o, q) {
+		return
+	}
 	s.finishInvoke(w, r, tid, act, detail, o, err, g, run)
 }
 
@@ -322,17 +329,7 @@ func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string
 		detail[k] = v
 	}
 	if run != nil {
-		f := store.RunFinish{Status: store.RunSucceeded, ConnectionID: o.ConnectionID, Connector: o.Connector, Ref: o.Ref}
-		if err != nil {
-			f.Status, f.Error = store.RunFailed, err.Error()
-		} else {
-			f.Result, _ = json.Marshal(trimForModel(o.Result))
-			if o.Undo != nil && act.UndoWindowSeconds > 0 {
-				f.Undo, _ = json.Marshal(o.Undo)
-				until := time.Now().Add(time.Duration(act.UndoWindowSeconds) * time.Second).UTC()
-				f.UndoUntil = &until
-			}
-		}
+		f := runFinish(act, o, err)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		if ferr := s.Store.FinishActionRun(ctx, tid, run.ID, f); ferr != nil {
 			s.Log.Error("finish action run", "tool", act.Name, "run", run.ID, "err", ferr)
@@ -373,6 +370,16 @@ func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string
 		detail["outcome"], detail["error"] = "refused", "not a phone number"
 		s.auditAction(r, tid, "ai.action.refused", act.Name, detail)
 		problem(w, 422, "validation_failed", "Invalid phone", "", connector.FieldError{Field: "arguments.phone", Message: "not a phone number"})
+	case errors.Is(err, customaction.ErrInput):
+		detail["outcome"], detail["error"] = "refused", "invalid input"
+		s.auditAction(r, tid, "ai.action.refused", act.Name, detail)
+		var ie *customaction.InputError
+		errors.As(err, &ie)
+		problem(w, 422, "validation_failed", "Invalid input for this action", "", ie.Errors...)
+	case errors.Is(err, errNoCustomAction):
+		detail["outcome"], detail["error"] = "refused", err.Error()
+		s.auditAction(r, tid, "ai.action.refused", act.Name, detail)
+		problem(w, 404, "unknown_action", "No enabled custom action with this name", "")
 	case errors.Is(err, engine.ErrNoTicketConnection), errors.Is(err, engine.ErrNoRecordConnection):
 		detail["outcome"], detail["error"] = "failed", err.Error()
 		s.auditAction(r, tid, "ai.action.failed", act.Name, detail)
@@ -391,11 +398,37 @@ func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string
 		detail["outcome"], detail["error"] = "failed", truncate(err.Error(), 300)
 		s.auditAction(r, tid, "ai.action.failed", act.Name, detail)
 		if k := connector.KindOf(err); k != "" {
-			problem(w, 502, string(k), "The connected system did not complete the action", truncate(err.Error(), 300))
+			label, say := "system", ""
+			var q *queueable
+			if errors.As(err, &q) {
+				label, say = q.label, q.say
+			}
+			if say == "" {
+				say = unavailableSay(label, false)
+			}
+			problemExt(w, 502, string(k), "The connected system did not complete the action", truncate(err.Error(), 300), map[string]any{
+				"customer_message": say, "offer_person": connector.Retryable(err) || k == connector.KindAuth || k == connector.KindConfig,
+			})
 			return
 		}
 		s.internal(w, r, err)
 	}
+}
+
+// runFinish is what a run's row records for an outcome.
+func runFinish(act Action, o outcome, err error) store.RunFinish {
+	f := store.RunFinish{Status: store.RunSucceeded, ConnectionID: o.ConnectionID, Connector: o.Connector, Ref: o.Ref}
+	if err != nil {
+		f.Status, f.Error = store.RunFailed, err.Error()
+		return f
+	}
+	f.Result, _ = json.Marshal(trimForModel(o.Result))
+	if o.Undo != nil && act.UndoWindowSeconds > 0 {
+		f.Undo, _ = json.Marshal(o.Undo)
+		until := time.Now().Add(time.Duration(act.UndoWindowSeconds) * time.Second).UTC()
+		f.UndoUntil = &until
+	}
+	return f
 }
 
 // countInvoke adds the call to the hourly activity counters behind the
@@ -420,7 +453,8 @@ func (s *Server) countInvoke(tid string, act Action, detail map[string]any, o ou
 		if g != nil && len(g.Approvals) > 0 {
 			s.Engine.Count(tid, o.ConnectionID, store.ActApproved, actor)
 		}
-	case errors.Is(err, errArgs), errors.Is(err, engine.ErrBadPhone), errors.Is(err, errUndo):
+	case errors.Is(err, errArgs), errors.Is(err, engine.ErrBadPhone), errors.Is(err, errUndo), errors.Is(err, customaction.ErrInput),
+		errors.Is(err, errNoCustomAction):
 	default:
 		s.Engine.Count(tid, o.ConnectionID, store.ActFailed, actor)
 	}
@@ -443,6 +477,9 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, tid string, act 
 	out := map[string]any{"result": result, "run_id": run.ID, "replayed": true}
 	if g != nil {
 		out["grant_id"] = g.ID
+	}
+	if run.Status == store.RunQueued {
+		out["queued"] = true
 	}
 	if run.Status == store.RunUndone {
 		out["undone"] = true

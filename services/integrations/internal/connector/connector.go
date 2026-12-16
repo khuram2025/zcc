@@ -41,6 +41,8 @@ const (
 	CapMissedCallNotify Capability = "missed_call_notify"
 	// CapTicketCreate opens a ticket or case (the create_ticket AI action, ADR 0023).
 	CapTicketCreate Capability = "ticket_create"
+	// CapCustomAction runs a company's no-code REST action (build plan P3-10); no connector declares it.
+	CapCustomAction Capability = "custom_action"
 )
 
 // FieldType is the type of a config or secret field.

@@ -10,6 +10,8 @@ import { svc, ServiceGate } from "@/lib/svc";
 import { AiPermissionsTab } from "@/components/AiPermissionsTab";
 import { IntegrationsOverview } from "@/components/IntegrationsOverview";
 import { ApprovalsPanel } from "@/components/ApprovalsPanel";
+import { ActionsTab } from "@/components/integrations/ActionsTab";
+import { DevelopersTab } from "@/components/integrations/DevelopersTab";
 import { relative, dateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { ConfirmDelete, TableCard, Tabs, fe } from "@/components/admin";
@@ -83,12 +85,13 @@ function ConnectorMark({ id, name, size = 40 }: { id: string; name: string; size
   );
 }
 
-type Tab = "overview" | "connected" | "catalogue" | "log" | "permissions";
+type Tab = "overview" | "connected" | "catalogue" | "actions" | "developers" | "log" | "permissions";
 
 export function IntegrationsPage() {
   const tid = useTenantId();
   const { data: me } = useMe();
   const isAdmin = rolesIn(me).has("tenant_admin");
+  const isDeveloper = isAdmin || rolesIn(me).has("developer");
   const [tab, setTab] = useState<Tab>("overview");
   const navigate = useNavigate();
   const catalogue = useQuery({
@@ -131,11 +134,15 @@ export function IntegrationsPage() {
                   { id: "catalogue" as const, label: "Add integration" },
                 ]
               : []),
+            { id: "actions" as const, label: "Actions" },
+            ...(isDeveloper ? [{ id: "developers" as const, label: "API & webhooks" }] : []),
             { id: "log" as const, label: "Call logging" },
             { id: "permissions" as const, label: "AI permissions" },
           ]}
         />
         {tab === "overview" && <IntegrationsOverview tid={tid} canConnect={isAdmin} onConnect={() => setTab("catalogue")} />}
+        {tab === "actions" && <ActionsTab tid={tid} isAdmin={isAdmin} />}
+        {tab === "developers" && isDeveloper && <DevelopersTab tid={tid} isAdmin={isAdmin} />}
         {tab === "connected" && (
           <ConnectedTab
             tid={tid}

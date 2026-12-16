@@ -15,6 +15,7 @@ import { AccessReportCard } from "@/components/AccessReport";
 import { SsoCard } from "@/components/SsoSettings";
 import { SignInRulesCard } from "@/components/SignInRules";
 import { SupervisorScopeCard } from "@/components/SupervisorScope";
+import { DirectorySyncCard } from "@/components/DirectorySync";
 import { MfaOn } from "@/components/TwoStep";
 
 // Sign-in and access (build plan P6-05, ADR 0035). The company's rule for two-step sign-in (migration 111), who of
@@ -112,6 +113,7 @@ export function SecurityPage() {
       <SsoCard tid={tid} readOnly={readOnly} />
 
       <SupervisorScopeCard tid={tid} readOnly={readOnly} />
+      <DirectorySyncCard tid={tid} readOnly={readOnly} />
 
       <AccessReportCard tid={tid} />
 

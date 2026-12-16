@@ -19,6 +19,7 @@ const TOUCH_MS = 60_000;
 export const SCOPES: Record<string, string> = {
   "callbacks:read": "Read callback requests",
   "callbacks:write": "Create and cancel callback requests",
+  "directory:write": "Directory sync (SCIM 2.0): create, change and disable people and groups",
 };
 
 export function hasScope(scopes: readonly string[], need: string): boolean {

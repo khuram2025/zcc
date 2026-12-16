@@ -23,6 +23,8 @@ export interface Capability {
 export const CAPABILITIES: Capability[] = [
   { key: "people_and_security", label: "Add people, give roles, set sign-in rules", roles: ["tenant_admin"],
     probe: { method: "PUT", url: "/tenants/:tid/security", body: {} } },
+  { key: "directory_sync", label: "Set directory sync rules (groups to roles)", roles: ["tenant_admin"],
+    probe: { method: "PUT", url: "/tenants/:tid/directory-sync", body: {} } },
   { key: "security_review", label: "Read sign-in rules, single sign-on and this report", roles: ["tenant_admin", "auditor"],
     probe: { method: "GET", url: "/tenants/:tid/access-report" } },
   { key: "phone_system", label: "Change extensions, lines, routing and IVRs", roles: ["tenant_admin"],

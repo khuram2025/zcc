@@ -5,6 +5,7 @@ import { isUuid, type Tx } from "../lib/db.js";
 import { Problem, conflict, notFound } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
 import { renderDocs } from "./docs.js";
+import { scimRoutes } from "./scim.js";
 import { hasScope, type ApiKeyAuth, type ApiKeyPrincipal } from "./keys.js";
 import { PUBLIC_SPEC } from "./spec.gen.js";
 
@@ -66,6 +67,28 @@ export async function publicApiRoutes(app: FastifyInstance, ctx: Ctx & { apiKeys
   app.get("/docs", async (_req, reply) => reply.type("text/html; charset=utf-8").send(docs));
   app.get("/v1/openapi.json", async () => PUBLIC_SPEC);
 
+  /** API-key authentication and the per-key rate limit, for /v1 and /scim/v2. */
+  const keyAuth = async (req: FastifyRequest, reply: FastifyReply) => {
+    reply.header("WWW-Authenticate", 'Bearer realm="zenconnect"');
+    const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
+    if (!m) throw unauthorized("Send Authorization: Bearer <API key>");
+    const v = await ctx.apiKeys.verify(m[1]!);
+    if (!v.ok) {
+      throw unauthorized(v.reason === "revoked" ? "This API key was revoked" : v.reason === "expired" ? "This API key has expired" : "This API key is not valid");
+    }
+    reply.removeHeader("WWW-Authenticate");
+    const t = ctx.apiKeys.take(v.key);
+    reply.header("X-RateLimit-Limit", String(v.key.rate_per_minute));
+    if (!t.ok) {
+      reply.header("X-RateLimit-Remaining", "0").header("X-RateLimit-Reset", String(t.retryAfter)).header("Retry-After", String(t.retryAfter));
+      throw new Problem(429, "rate_limited", "Too many requests", `This key allows ${v.key.rate_per_minute} requests a minute`);
+    }
+    reply.header("X-RateLimit-Remaining", String(t.remaining)).header("X-RateLimit-Reset", String(t.reset));
+    req.apiKey = v.key;
+  };
+
+  await app.register(async (scim) => scimRoutes(scim, ctx, keyAuth), { prefix: "/scim/v2" });
+
   await app.register(async (v1) => {
     v1.addHook("onRoute", (r) => {
       const methods = Array.isArray(r.method) ? r.method : [r.method];
@@ -75,24 +98,7 @@ export async function publicApiRoutes(app: FastifyInstance, ctx: Ctx & { apiKeys
         if (!REGISTERED.some((x) => x.method === m.toLowerCase() && x.path === path)) REGISTERED.push({ method: m.toLowerCase(), path });
       }
     });
-    v1.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
-      reply.header("WWW-Authenticate", 'Bearer realm="zenconnect"');
-      const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
-      if (!m) throw unauthorized("Send Authorization: Bearer <API key>");
-      const v = await ctx.apiKeys.verify(m[1]!);
-      if (!v.ok) {
-        throw unauthorized(v.reason === "revoked" ? "This API key was revoked" : v.reason === "expired" ? "This API key has expired" : "This API key is not valid");
-      }
-      reply.removeHeader("WWW-Authenticate");
-      const t = ctx.apiKeys.take(v.key);
-      reply.header("X-RateLimit-Limit", String(v.key.rate_per_minute));
-      if (!t.ok) {
-        reply.header("X-RateLimit-Remaining", "0").header("X-RateLimit-Reset", String(t.retryAfter)).header("Retry-After", String(t.retryAfter));
-        throw new Problem(429, "rate_limited", "Too many requests", `This key allows ${v.key.rate_per_minute} requests a minute`);
-      }
-      reply.header("X-RateLimit-Remaining", String(t.remaining)).header("X-RateLimit-Reset", String(t.reset));
-      req.apiKey = v.key;
-    });
+    v1.addHook("onRequest", keyAuth);
 
     const need = (req: FastifyRequest, scope: string): ApiKeyPrincipal => {
       const k = req.apiKey!;

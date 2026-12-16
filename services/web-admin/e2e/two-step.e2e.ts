@@ -46,6 +46,11 @@ let policy = { min_length: 5, require_mix: false, block_common: false, history_c
 let mfa = { enrolled: false, required: false, setup_started: false, recovery_codes_left: 0 };
 let required = false;
 let supervisorsSee = "company";
+let dirSync: Record<string, any> = {
+  manage_roles: false, role_map: [], default_roles: ["agent"], updated_at: null, people: 12, people_disabled: 1,
+  groups: [{ display_name: "ZC Supervisors", external_id: "5f2c0000-0000-4000-8000-000000000001", members: 3 }],
+  last_change_at: null, scim_path: "/api/public/scim/v2", scope: "directory:write", keys_with_scope: 0,
+};
 const scopeView = () => ({
   supervisors_see: supervisorsSee, updated_at: null, queues_without_supervisor: ["Billing"],
   limited: ["the wallboard and live calls", "call details and listening in", "team call history", "call recordings"],
@@ -106,6 +111,10 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (p === `/tenants/${TID}/access-policy`) {
         if (req.method === "PUT") supervisorsSee = body.supervisors_see;
         return json(200, scopeView());
+      }
+      if (p === `/tenants/${TID}/directory-sync`) {
+        if (req.method === "PUT") dirSync = { ...dirSync, ...body };
+        return json(200, dirSync);
       }
       if (p.endsWith("/unlock")) { policy = { ...policy, locked: [] }; return res.writeHead(204).end(); }
       if (p === "/auth/password-rules") return json(200, { min_length: 12, rules: ["At least 12 characters", "Not one of your last 3 passwords"] });
@@ -304,6 +313,22 @@ try {
     check(posted.filter((x) => x.path.endsWith("/access-policy")).at(-1)?.body?.supervisors_see === "own_queues", "Save sends own_queues");
     v = await axe(page);
     check(v.length === 0, "axe with the scope card limited: no violations", v);
+
+    // Directory sync.
+    const dir = page.getByTestId("directory-sync");
+    const dt = norm(await dir.innerText());
+    check(dt.includes("/api/public/scim/v2") && dt.includes("No API key can sync yet") && dt.includes("manages 12 people (1 disabled)") && dt.includes("ZC Supervisors"),
+      "the directory card shows the address, that no key can sync, what it manages and its groups", dt);
+    await dir.getByLabel(/Groups set roles/).check();
+    await dir.getByLabel("Directory group 1", { exact: true }).fill("ZC Supervisors");
+    await dir.getByRole("checkbox", { name: "Supervisor" }).first().check();
+    await dir.getByRole("button", { name: "Save" }).click();
+    await page.getByText("now have the roles of their groups").waitFor();
+    const dput = posted.filter((x) => x.path.endsWith("/directory-sync")).at(-1)?.body;
+    check(dput?.manage_roles === true && dput.role_map?.[0]?.group === "ZC Supervisors" && dput.role_map[0].roles.includes("supervisor") && dput.default_roles?.[0] === "agent",
+      "Save sends the group rules", dput);
+    v = await axe(page);
+    check(v.length === 0, "axe with the directory card open: no violations", v);
 
     // Account: the company's rules as the hint, and sign out everywhere else.
     await page.goto(url + "/account");

@@ -365,6 +365,14 @@ paths:
     put:
       summary: "Body {supervisors_see: company|own_queues}. Answers like GET. Audited security.access_policy_changed; kept in the settings history. Applies to each supervisor's next request (an open wallboard stream keeps its scope until reloaded)."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/directory-sync:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Directory sync rules (tenant admins and auditors; P6-05, migration 117): {manage_roles, role_map: [{group, roles}], default_roles, updated_at, people, people_disabled, groups: [{display_name, external_id, members}], last_change_at, scim_path (/api/public/scim/v2), scope (directory:write), keys_with_scope}. The directory itself uses SCIM 2.0 at scim_path with an API key holding the scope (docs/api.md)."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    put:
+      summary: "Body {manage_roles, role_map: [{group (name or directory id), roles}] (at most 50), default_roles (at least one)}. Tenant admins. With manage_roles, every person the directory manages gets the roles of their groups at once (the company's last enabled administrator keeps tenant_admin; directory.roles_changed / directory.roles_kept). Audited security.directory_sync_changed; kept in the settings history."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/users/{uid}/unlock:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
     post:

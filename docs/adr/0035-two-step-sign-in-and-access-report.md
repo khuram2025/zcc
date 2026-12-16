@@ -211,11 +211,33 @@ them; SAML is left for a customer that has only SAML.
 - People to coach or share with are their agents (and themselves). A clip of another queue's call or a plan
   for someone outside the team is refused (422); another team's moments, clips and plans answer 404.
 
+### 13. Directory sync (SCIM 2.0, migration 117)
+
+- A company's directory (Microsoft Entra ID, Okta, any SCIM 2.0 client) adds, changes and disables people at
+  `/api/public/scim/v2` (Users, Groups, ServiceProviderConfig, ResourceTypes, Schemas). It authenticates with an
+  API key (migration 085) holding `directory:write`, so keys keep one place to be made, limited and revoked.
+  Errors are SCIM errors (`application/scim+json`, `scimType`). Filters: `attr eq "value"` only; no bulk, sort or
+  ETags. Entra ID's capitalised ops and "True"/"False" strings are accepted.
+- People: the e-mail is the work e-mail or `userName`; names from `displayName`/`name`. New people get the default
+  roles and an unusable password (they sign in through single sign-on, section 6). `active=false` disables and signs
+  out everywhere (`session_epoch`); `DELETE` disables and ends the directory's hold on them (nobody is erased, so
+  the audit trail stays whole). Someone who already exists with that e-mail is matched by the `userName` filter
+  and taken over at the directory's first change (`directory.user_taken_over`); people it never touched are not
+  in its plain list. An e-mail another company uses is a 409 `uniqueness`.
+- Groups and members are kept as the directory sends them (`dir_groups`, `dir_group_members`). With the company's
+  rule "groups set roles" (`dir_settings.manage_roles`, default off), every managed person's roles are the roles of
+  the rules whose group matches one of their groups by name (case-insensitive) or by the directory's id for it,
+  else the default roles; they are worked out again when a group or its members change, and for everyone when an
+  administrator saves the rules. The company's last enabled administrator is never demoted, disabled or removed
+  by the directory (`directory.roles_kept`, 409).
+- Every change is in the audit log with the API key's id (`directory.*`, no person as actor); the rules are in the
+  settings history. Directory sync settings: Sign-in and access > "Directory sync" (read-only for auditors).
+
 ## Consequences
 
 - No outside service, no new dependency (Node's crypto; the QR encoder is about 200 lines in the console).
 - Losing both the phone and the recovery codes needs an administrator's reset; losing the only administrator's
   phone and codes needs a platform admin (or, on an appliance, the operations runbook).
 - Not in this part: SAML (OIDC is section 6; Microsoft Entra ID needs the customer's tenant, so its acceptance is
-  external), directory sync, a list of one's sessions by device (section 7 ends them all instead), and roles
+  external), a list of one's sessions by device (section 7 ends them all instead), and roles
   scoped to queues (the report states that supervisors see every queue of the company).

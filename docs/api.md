@@ -13,6 +13,16 @@ Build plan task P6-14. Two kinds of API:
 - **Stability**: within v1 fields and endpoints are only added; a breaking change becomes `/v2` and v1 stays
   for at least 12 months. Every answer carries `ZenConnect-Api-Version: 1`.
 
+## Directory sync (SCIM 2.0)
+
+- **What**: `/api/public/scim/v2` on the console's address: Microsoft Entra ID, Okta or another SCIM 2.0 client
+  adds, changes and disables people (`/Users`) and keeps groups (`/Groups`); groups can set roles. Discovery at
+  `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`.
+- **Auth**: `Authorization: Bearer <API key>` with the scope `directory:write` (Developers > API keys); the key's
+  per-minute limit applies. In Entra ID: tenant URL = that address, secret token = the key.
+- **Rules**: Sign-in and access > "Directory sync" (`GET/PUT /api/v1/tenants/{tid}/directory-sync`). Behaviour,
+  limits and safety rules: ADR 0035 section 13.
+
 ## Service APIs (between ZenConnect's own services)
 
 Each service describes its REST API in OpenAPI 3.1. These are internal: they take short-lived service or

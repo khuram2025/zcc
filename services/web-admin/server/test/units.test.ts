@@ -281,6 +281,20 @@ describe("live projection", () => {
     agent: { id: "front-desk", name: "Front desk" }, handed_over_at: new Date(at).toISOString(),
   }, at);
 
+  it("carries a reply's language, English line and citations, and the detected chips into call detail (P2-09)", () => {
+    const t = new TenantLive();
+    const t0 = Date.now() - 10_000;
+    t.apply(ev("zc.call.started", { call_uuid: "c9", queue: "Support" }, t0));
+    t.apply(ev("zc.insight.suggestion_made", { call_id: "c9", suggestion_id: "s1", kind: "reply", source: "model", title: "Suggested reply", text: "مرحبا",
+      language: "ar", english: "Hello", citations: [{ article_id: "a1", title: "Orders" }] }, t0 + 1000));
+    t.apply(ev("zc.insight.detected_updated", { call_id: "c9", chips: [{ kind: "language", label: "Arabic", value: "ar" }] }, t0 + 1100));
+    const d = t.callDetail("c9")!;
+    expect(d.suggestions[0]).toMatchObject({ id: "s1", kind: "reply", language: "ar", english: "Hello", citations: [{ article_id: "a1", title: "Orders" }] });
+    expect(d.detected).toEqual([{ kind: "language", label: "Arabic", value: "ar" }]);
+    t.apply(ev("zc.insight.suggestion_made", { call_id: "c9", suggestion_id: "s2", kind: "next_action", title: "Check", text: "x" }, t0 + 1200));
+    expect(t.callDetail("c9")!.suggestions[0]).not.toHaveProperty("language");
+  });
+
   it("keeps an AI agent's handover brief with the call and shows it only through call detail (P2-06)", () => {
     const t = new TenantLive();
     const t0 = Date.now() - 60_000;

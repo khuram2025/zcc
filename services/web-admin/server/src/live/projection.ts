@@ -131,7 +131,14 @@ export function queueTargets(q: QueueStat): QueueTargets {
 }
 
 export interface Segment { at: number; speaker: "customer" | "agent" | "ai"; text: string; lang: string }
-export interface Suggestion { id: string; at: number; kind: string; title: string; text: string }
+export interface Suggestion {
+  id: string; at: number; kind: string; title: string; text: string;
+  /** P2-09 replies: rule, knowledge or model; the customer's language; the reply in English when that is not en. */
+  source?: string; language?: string; english?: string; rephrase_of?: string;
+  citations?: Array<{ article_id: string; title: string }>;
+}
+/** A "detected so far" chip on a live call (P2-09, insight.detected_updated). */
+export interface DetectedChip { kind: string; label: string; value: string }
 /** What an AI agent tells the person taking over its call (P2-06, voice.handoff_requested). */
 export interface AiBrief {
   at: number;
@@ -209,7 +216,22 @@ export function suggestionFrom(env: Envelope): { callId: string; sug: Suggestion
   const d = env.data as Record<string, any>;
   const callId = callIdOf(env);
   if (!callId) return null;
-  return { callId, sug: { id: d.suggestion_id ?? env.id, at: Date.parse(env.time) || Date.now(), kind: d.kind, title: d.title, text: d.text } };
+  const sug: Suggestion = { id: d.suggestion_id ?? env.id, at: Date.parse(env.time) || Date.now(), kind: d.kind, title: d.title, text: d.text };
+  if (typeof d.source === "string") sug.source = d.source;
+  if (typeof d.language === "string" && d.language) sug.language = d.language;
+  if (typeof d.english === "string" && d.english) sug.english = d.english;
+  if (typeof d.rephrase_of === "string" && d.rephrase_of) sug.rephrase_of = d.rephrase_of;
+  if (Array.isArray(d.citations) && d.citations.length) sug.citations = d.citations.map((c: any) => ({ article_id: String(c?.article_id ?? ""), title: String(c?.title ?? "") }));
+  return { callId, sug };
+}
+
+/** The "detected so far" chips carried by insight.detected_updated (P2-09). */
+export function detectedFrom(env: Envelope): { callId: string; chips: DetectedChip[] } | null {
+  if (env.type !== "zc.insight.detected_updated") return null;
+  const d = env.data as Record<string, any>;
+  const callId = callIdOf(env);
+  if (!callId || !Array.isArray(d.chips)) return null;
+  return { callId, chips: d.chips.slice(0, 12).map((c: any) => ({ kind: String(c?.kind ?? ""), label: String(c?.label ?? ""), value: String(c?.value ?? "") })) };
 }
 
 const SLA_SECONDS = 20;
@@ -222,6 +244,8 @@ export class TenantLive {
   alerts: Alert[] = [];
   transcripts = new Map<string, Segment[]>();
   suggestions = new Map<string, Suggestion[]>();
+  /** "Detected so far" chips by call id (P2-09). */
+  detected = new Map<string, DetectedChip[]>();
   /** AI handover briefs by call id (P2-06); kept with the call, served only through callDetail. */
   briefs = new Map<string, AiBrief>();
   /** ACD queue id -> queue name shown on screens. */
@@ -624,6 +648,11 @@ export class TenantLive {
         this.suggestions.set(s.callId, list);
         break;
       }
+      case "zc.insight.detected_updated": {
+        const x = detectedFrom(env);
+        if (x) this.detected.set(x.callId, x.chips);
+        break;
+      }
       case "zc.insight.alert_raised":
       case "zc.ai.alert_raised": {
         const alertId = d.alert_id ?? env.id;
@@ -692,6 +721,7 @@ export class TenantLive {
         this.calls.delete(id);
         this.transcripts.delete(id);
         this.suggestions.delete(id);
+        this.detected.delete(id);
         this.briefs.delete(id);
         if (c.contact_id) this.contacts.delete(c.contact_id);
       }
@@ -732,6 +762,6 @@ export class TenantLive {
   callDetail(uuid: string) {
     const call = this.calls.get(uuid);
     if (!call) return null;
-    return { call, transcript: this.transcripts.get(uuid) ?? [], suggestions: this.suggestions.get(uuid) ?? [], brief: this.briefs.get(uuid) ?? null };
+    return { call, transcript: this.transcripts.get(uuid) ?? [], suggestions: this.suggestions.get(uuid) ?? [], detected: this.detected.get(uuid) ?? [], brief: this.briefs.get(uuid) ?? null };
   }
 }

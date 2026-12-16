@@ -11,7 +11,8 @@ import { useCallSummary } from "@/lib/call-history";
 import { useMe, useTenantId, rolesIn, tenantPath } from "@/lib/session";
 import { useLive, useNow, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
 import { useAiFeature } from "@/lib/ai-features";
-import { segmentFrom, suggestionFrom, type AiBrief } from "@server/live/projection";
+import { detectedFrom, segmentFrom, suggestionFrom, type AiBrief, type DetectedChip } from "@server/live/projection";
+import { CopilotReply, DetectedChips, isLanguageReply, useDetected } from "@/components/CopilotReply";
 import { AiBriefCard } from "@/components/AiBriefCard";
 import { Customer360Card } from "@/components/Customer360Card";
 import { WrapUpPanel, type WrapUpHandle } from "@/components/WrapUpPanel";
@@ -241,6 +242,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const [notes, setNotes] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const uuid = call?.call_uuid;
+  const [chips, setChips] = useDetected(tid, uuid, !publicPilot && !simulated);
 
   const handoffAt = call?.ai_handoff_at ?? null;
   useEffect(() => {
@@ -254,12 +256,17 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   useEffect(() => {
     if (!uuid) return;
     if(publicPilot)return;
-    api<{ transcript: Segment[]; suggestions: Suggestion[] }>(`/tenants/${tid}/live/calls/${uuid}`).then((d) => { setSegs(d.transcript); setSugs(d.suggestions); }).catch(() => {});
+    api<{ transcript: Segment[]; suggestions: Suggestion[]; detected?: DetectedChip[] }>(`/tenants/${tid}/live/calls/${uuid}`).then((d) => {
+      setSegs(d.transcript); setSugs(d.suggestions);
+      if (d.detected?.length) setChips(d.detected);
+    }).catch(() => {});
     return onEvent((e) => {
       const seg = segmentFrom(e);
       if (seg?.callId === uuid) setSegs((s) => [...s, seg.seg]);
       const sug = suggestionFrom(e);
       if (sug?.callId === uuid) setSugs((s) => [sug.sug, ...s.filter((x) => x.id !== sug.sug.id)]);
+      const det = detectedFrom(e);
+      if (det?.callId === uuid) setChips(det.chips);
     });
   }, [uuid, tid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -286,7 +293,9 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
     const runs: Array<{ at: number; run: ActionRun }> = (acts.view?.runs ?? []).map((r) => ({ at: Date.parse(r.created_at), run: r }));
     return [...segs.map((seg, i) => ({ at: seg.at, seg, i })), ...runs].sort((a, b) => a.at - b.at);
   }, [segs, acts.view]);
-  const tips = sugs.filter((x) => x.kind !== "action");
+  // P2-09: the newest reply in the customer's language gets its own block; older ones and their rewordings drop out.
+  const reply = sugs.find(isLanguageReply);
+  const tips = sugs.filter((x) => x.kind !== "action" && !isLanguageReply(x));
 
   // Keyboard: A answer, H hold/resume, E end, T transfer, Ctrl/⌘+Enter finish wrap-up.
   useEffect(() => {
@@ -421,6 +430,12 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
             )}
             {brief && !wrapping && <div className="px-5 pt-3"><AiBriefCard brief={brief} now={now} compact /></div>}
             {!wrapping && <div className="border-b border-border px-5 py-3 xl:hidden" data-testid="c360-narrow"><Customer360Card tid={tid} number={call.caller_id_number} compact /></div>}
+            {!publicPilot && !wrapping && uuid && (reply || chips.length > 0) && (
+              <div className="space-y-2 border-b border-border px-5 py-2.5 xl:hidden" data-testid="reply-narrow">
+                <CopilotReply tid={tid} callId={uuid} reply={reply} live={call.state !== "ended"} onNew={(g) => setSugs((s) => [g, ...s.filter((x) => x.id !== g.id)])} />
+                <DetectedChips chips={chips} />
+              </div>
+            )}
             {!wrapping && acts.view?.available && <div className="border-b border-border px-5 py-2.5 xl:hidden"><CopilotActionsPanel view={acts.view} run={acts.run} compact /></div>}
             <div className="flex items-center justify-between px-5 pb-1 pt-3">
               <span className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">{publicPilot?"Local speech assistance":"Live transcript"}</span>
@@ -475,7 +490,10 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
           <CardHeader title="AI assist" description="Next best actions and knowledge for this call." action={<Sparkles className="h-4 w-4 text-primary" />} />
           <CardBody className="space-y-2.5">
             {publicPilot && <Guide queue={call.queue ?? ""} />}
-            {!publicPilot && tips.length === 0 && !acts.view?.proposals.length && (
+            {!publicPilot && uuid && <CopilotReply tid={tid} callId={uuid} reply={reply} live={call.state !== "ended" && !wrapping}
+              onNew={(g) => setSugs((s) => [g, ...s.filter((x) => x.id !== g.id)])} />}
+            {!publicPilot && <DetectedChips chips={chips} />}
+            {!publicPilot && !reply && tips.length === 0 && !acts.view?.proposals.length && (
               <p className="py-4 text-center text-[12.5px] text-muted-fg">
                 {assist.state === "off" ? "AI assist is turned off. The call works as usual."
                   : assist.state === "unavailable" ? "AI assist is not available right now. The call works as usual."

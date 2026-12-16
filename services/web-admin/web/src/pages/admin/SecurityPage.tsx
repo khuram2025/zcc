@@ -14,6 +14,7 @@ import { PageHeader, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { AccessReportCard } from "@/components/AccessReport";
 import { SsoCard } from "@/components/SsoSettings";
 import { SignInRulesCard } from "@/components/SignInRules";
+import { SupervisorScopeCard } from "@/components/SupervisorScope";
 import { MfaOn } from "@/components/TwoStep";
 
 // Sign-in and access (build plan P6-05, ADR 0035). The company's rule for two-step sign-in (migration 111), who of
@@ -104,6 +105,8 @@ export function SecurityPage() {
       <SignInRulesCard tid={tid} />
 
       <SsoCard tid={tid} />
+
+      <SupervisorScopeCard tid={tid} />
 
       <AccessReportCard tid={tid} />
 

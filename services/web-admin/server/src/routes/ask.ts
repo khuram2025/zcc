@@ -2,9 +2,10 @@ import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
-import { Problem } from "../lib/problem.js";
+import { Problem, forbidden } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
 import { serviceUrl } from "./services.js";
+import { supervisorScope } from "../auth/scope.js";
 
 // Ask your contact center (build plan P2-16). One question box for supervisors and admins on Call intelligence
 // and behind "Ask AI" on Analytics. "What" questions (a number, a list, a trend) go to reporting, which answers
@@ -62,6 +63,8 @@ export async function askRoutes(api: FastifyInstance, ctx: Ctx) {
   api.post<{ Params: { tid: string } }>("/tenants/:tid/ask", async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, ["supervisor", "tenant_admin"]);
+    // Answers come from every queue's data: not for a supervisor limited to their own queues (migration 115).
+    if (await supervisorScope(ctx.db, tid, principal)) throw forbidden("Questions about the data cover every queue, so they are not available to supervisors limited to their own queues");
     const b = parse(Ask, req.body);
     const started = Date.now();
     const c = classify(b.question);

@@ -1,5 +1,5 @@
 import { open } from "node:fs/promises";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
 import { isPlatformAdmin, requireTenant, type Principal, type Role } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
@@ -8,6 +8,7 @@ import { badRequest, forbidden, notFound, Problem } from "../lib/problem.js";
 import { recordedSql } from "../lib/recording-status.js";
 import { parse, z } from "../lib/validate.js";
 import { locateRecording, parseRange } from "./recordings.js";
+import { supervisorScope } from "../auth/scope.js";
 
 /**
  * Coaching (build plan P2-17, migration 096). Moments are flagged from conversation scoring (P2-13): an
@@ -187,12 +188,21 @@ async function playbackAllowed(c: Tx, p: Principal): Promise<boolean> {
 
 export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   const base = "/tenants/:tid/coaching";
+  /**
+   * Coaches: administrators and supervisors. A supervisor limited to their own queues (migration 115) is not a
+   * coach yet (coaching lists every agent of the company); they keep their own clips and plans like an agent.
+   */
+  const requireCoach = async (req: FastifyRequest, tid: string) => {
+    const r = await requireTenant(req, ctx.db, tid, COACHES);
+    if (await supervisorScope(ctx.db, tid, r.principal)) throw forbidden("Coaching covers every agent of the company, so it is not available to supervisors limited to their own queues yet");
+    return r;
+  };
   const lastFlag = new Map<string, number>();
   const played = new Map<string, number>();
 
   api.get<P>(`${base}/moments`, async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, COACHES);
+    await requireCoach(req, tid);
     const days = Math.min(90, Math.max(1, Number(req.query.days) || 30));
     const status = ["open", "clipped", "dismissed", "all"].includes(req.query.status ?? "") ? req.query.status! : "open";
     return ctx.db.tenant(tid, async (c) => {
@@ -218,7 +228,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/moments/:id/dismiss`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Moment");
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query("UPDATE coach_moments SET status = 'dismissed', updated_at = now() WHERE id = $1 RETURNING id, status, call_id", [id]);
@@ -230,7 +240,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>(`${base}/people`, async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, COACHES);
+    await requireCoach(req, tid);
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
         `SELECT w.id, w.display_name AS name, w.roles, s.username AS extension
@@ -243,7 +253,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>(`${base}/clips`, async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
-    const coach = isCoach(roles);
+    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
         `SELECT ${clipCols}, (k.agent_user_id = $2) AS about_me FROM ${clipFrom}
@@ -256,7 +266,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/clips`, async (req, reply) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     const b = parse(NewClip, req.body);
     const out = await ctx.db.tenant(tid, async (c) => {
       const cdr = await c.query<{ secs: number; recorded: boolean }>(
@@ -291,7 +301,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.delete<P>(`${base}/clips/:id`, async (req, reply) => {
     const { tid, id } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Clip");
     await ctx.db.tenant(tid, async (c) => {
       const r = await c.query("DELETE FROM coach_clips WHERE id = $1 RETURNING call_id", [id]);
@@ -303,7 +313,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/clips/:id/shares`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Clip");
     const b = parse(Share, req.body);
     return ctx.db.tenant(tid, async (c) => {
@@ -325,7 +335,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
     const { tid, id } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
     if (!isUuid(id)) throw notFound("Clip");
-    const coach = isCoach(roles);
+    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
     const row = await ctx.db.tenant(tid, async (c) => {
       if (!(await playbackAllowed(c, principal))) throw forbidden("Recording playback is disabled for this user");
       const k = await c.query<{ call_id: string; start_ms: number; end_ms: number; visible: boolean }>(
@@ -373,7 +383,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>(`${base}/plans`, async (req) => {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, PEOPLE);
-    const coach = isCoach(roles);
+    const coach = (isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal)));
     const agent = req.query.agent_user_id && isUuid(req.query.agent_user_id) ? req.query.agent_user_id : null;
     return ctx.db.tenant(tid, async (c) => {
       const r = await c.query(
@@ -385,7 +395,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.post<P>(`${base}/plans`, async (req, reply) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     const b = parse(NewPlan, req.body);
     const out = await ctx.db.tenant(tid, async (c) => {
       if (!(await c.query("SELECT 1 FROM web_users WHERE id = $1 AND NOT disabled", [b.agent_user_id])).rowCount) {
@@ -417,7 +427,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.patch<P>(`${base}/plans/:id`, async (req) => {
     const { tid, id } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, COACHES);
+    const { principal } = await requireCoach(req, tid);
     if (!isUuid(id)) throw notFound("Plan");
     const b = parse(PatchPlan, req.body);
     return ctx.db.tenant(tid, async (c) => {
@@ -443,7 +453,7 @@ export async function coachingRoutes(api: FastifyInstance, ctx: Ctx) {
     return ctx.db.tenant(tid, async (c) => {
       const p = await c.query<{ agent_user_id: string; status: string }>("SELECT agent_user_id, status FROM coach_plans WHERE id = $1", [id]);
       const plan = p.rows[0];
-      if (!plan || (!isCoach(roles) && plan.agent_user_id !== principal.id)) throw notFound("Plan");
+      if (!plan || (!(isCoach(roles) && !(await supervisorScope(ctx.db, tid, principal))) && plan.agent_user_id !== principal.id)) throw notFound("Plan");
       if (plan.status !== "active") throw new Problem(409, "plan_closed", "Conflict", "This plan is no longer active.");
       const r = await c.query(
         `UPDATE coach_plan_items SET done_at = CASE WHEN $3 THEN coalesce(done_at, now()) END, done_by = CASE WHEN $3 THEN coalesce(done_by, $4::uuid) END

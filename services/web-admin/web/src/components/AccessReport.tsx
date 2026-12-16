@@ -15,7 +15,7 @@ interface Report {
   capabilities: { key: string; label: string; roles: Role[] }[];
   people: {
     id: string; email: string; display_name: string; roles: Role[]; disabled: boolean; last_login_at: string | null; extension: string | null;
-    mfa_enabled: boolean; sso?: boolean; recording_playback: boolean; recording_delete: boolean; member_of: string[]; supervisor_of: string[]; can: string[];
+    mfa_enabled: boolean; sso?: boolean; recording_playback: boolean; recording_delete: boolean; member_of: string[]; supervisor_of: string[]; sees?: "company" | "own_queues"; can: string[];
   }[];
   api_keys: { name: string; scopes: string[]; created_by: string | null; last_used_at: string | null; revoked_at: string | null; expires_at: string | null }[];
   notes: string[];
@@ -59,6 +59,7 @@ export function AccessReportCard({ tid }: { tid: string }) {
                     <Td className="text-[12.5px]">
                       {p.member_of.length ? <div>Answers: {p.member_of.join(", ")}</div> : null}
                       {p.supervisor_of.length ? <div>Supervises: {p.supervisor_of.join(", ")}</div> : null}
+                      {p.sees === "own_queues" && <div className="font-medium">Sees only the queues they supervise</div>}
                       {!p.member_of.length && !p.supervisor_of.length && <span className="text-muted-fg">None</span>}
                     </Td>
                   </tr>

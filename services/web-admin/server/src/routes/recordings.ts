@@ -8,6 +8,7 @@ import { isPlatformAdmin, requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
 import { Problem, forbidden, notFound } from "../lib/problem.js";
 import { isMyCall } from "./call-history.js";
+import { supervisorScope } from "../auth/scope.js";
 
 /**
  * Call recording playback (ADR 0004 §7). FreeSWITCH writes recordings to the zc_recordings
@@ -95,6 +96,8 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
   async function serve(req: FastifyRequest<P>, reply: FastifyReply, by: { id: string } | { uuid: string }) {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "agent"]);
+    // A supervisor limited to their own queues (migration 115) hears only those queues' calls and their agents'.
+    const scope = await supervisorScope(ctx.db, tid, principal);
 
     const row = await ctx.db.tenant(tid, async (c) => {
       // Check before looking up a call, including ranged requests and downloads.
@@ -102,11 +105,11 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
         const access = await c.query("SELECT recording_playback_allowed FROM web_users WHERE id = $1 AND NOT disabled", [principal.id]);
         if (access.rows[0]?.recording_playback_allowed !== true) throw forbidden("Recording playback is disabled for this user");
       }
-      const r = await c.query<{ id: string; recording_path: string | null; caller_id_number: string | null; destination_number: string | null; sip_domain: string }>(
+      const r = await c.query<{ id: string; call_uuid: string | null; recording_path: string | null; caller_id_number: string | null; destination_number: string | null; sip_domain: string }>(
         "id" in by
-          ? `SELECT c.id::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
+          ? `SELECT c.id::text, c.call_uuid::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
                FROM cdrs c JOIN tenants t ON t.id = c.tenant_id WHERE c.id = $1`
-          : `SELECT c.id::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
+          : `SELECT c.id::text, c.call_uuid::text, CASE WHEN ${recordedSql} THEN c.recording_path END AS recording_path, c.caller_id_number, c.destination_number, t.sip_domain
                FROM cdrs c JOIN tenants t ON t.id = c.tenant_id WHERE c.call_uuid = $1
               ORDER BY ${recordedSql} DESC, c.id DESC LIMIT 1`,
         ["id" in by ? by.id : by.uuid],
@@ -120,10 +123,14 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
       }
       // Same rule as the person's own call history (placed, dialled, rang, answered, or their DID).
       const mine = !!ext && (await isMyCall(c, cdr.id, ext));
-      return { ...cdr, ext, mine };
+      const inScope = !scope || (!!cdr.call_uuid && (await c.query(
+        `SELECT EXISTS (SELECT 1 FROM rpt_calls r WHERE r.call_id = $1
+                          AND (r.queue_id = ANY ($2::uuid[]) OR r.answered_by_extension = ANY ($3::text[]) OR r.extensions && $3::text[])) AS ok`,
+        [cdr.call_uuid, [...scope.queueIds], [...scope.extensions]])).rows[0]?.ok === true);
+      return { ...cdr, ext, mine, inScope };
     });
     if (!row) throw notFound("Call");
-    const privileged = roles.includes("tenant_admin") || roles.includes("supervisor");
+    const privileged = roles.includes("tenant_admin") || (roles.includes("supervisor") && row.inScope);
     if (!privileged && !row.mine) {
       throw forbidden("You can only play recordings of your own calls");
     }

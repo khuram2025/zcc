@@ -2,6 +2,7 @@ import { recordedSql } from "../lib/recording-status.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
+import { supervisorScope, type SupervisorScope } from "../auth/scope.js";
 import { audit, limitOf } from "../lib/audit.js";
 import { Problem } from "../lib/problem.js";
 
@@ -164,10 +165,14 @@ function decodeKey(c: unknown): { sk: string; id: string } | null {
 
 const bad = (detail: string) => new Problem(422, "invalid", "Invalid filter", detail);
 
-/** Filters shared by the list, the totals and the export. Parameters are appended to args. */
-function filters(qs: Q["Querystring"], args: unknown[]): string[] {
+/**
+ * Filters shared by the list, the totals and the export. Parameters are appended to args. A supervisor limited to
+ * their own queues (migration 115) sees calls through those queues or answered by their agents.
+ */
+function filters(qs: Q["Querystring"], args: unknown[], scope: SupervisorScope | null = null): string[] {
   const where: string[] = [];
   const arg = (v: unknown) => { args.push(v); return `$${args.length}`; };
+  if (scope) where.push(`(queue_id = ANY (${arg([...scope.queueIds])}::uuid[]) OR answered_by_extension = ANY (${arg([...scope.extensions])}::text[]))`);
   for (const [k, op] of [["from", ">="], ["to", "<"]] as const) {
     const v = qs[k];
     if (!v) continue;
@@ -250,7 +255,7 @@ export async function analyticsCallRoutes(api: FastifyInstance, ctx: Ctx) {
     const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
     const qs = req.query;
     const args: unknown[] = [];
-    const where = filters(qs, args);
+    const where = filters(qs, args, await supervisorScope(ctx.db, tid, principal));
     const arg = (v: unknown) => { args.push(v); return `$${args.length}`; };
     const asc = qs.order === "oldest";
     if (qs.order && !["newest", "oldest"].includes(qs.order)) throw bad("order is newest or oldest");
@@ -285,9 +290,10 @@ export async function analyticsCallRoutes(api: FastifyInstance, ctx: Ctx) {
   // Totals for the same filters (the cards above the list).
   api.get<P & Q>("/tenants/:tid/analytics/calls/summary", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
     const args: unknown[] = [];
-    const where = filters(req.query, args);
+    const scope = await supervisorScope(ctx.db, tid, principal);
+    const where = filters(req.query, args, scope);
     return ctx.db.tenant(tid, async (c) => {
       const t = await c.query<Record<string, unknown>>(
         `SELECT count(*)::int AS total,
@@ -312,7 +318,7 @@ export async function analyticsCallRoutes(api: FastifyInstance, ctx: Ctx) {
       );
       // Calls per dialled-number type, for the type tabs (the type filter itself is left out so every tab keeps its count).
       const args2: unknown[] = [];
-      const where2 = filters({ ...req.query, call_class: undefined }, args2);
+      const where2 = filters({ ...req.query, call_class: undefined }, args2, scope);
       const k = await c.query<{ cls: string; n: number }>(
         `SELECT coalesce(nullif(call_class, ''), 'none') AS cls, count(*)::int AS n FROM (${allCallsSql(where2, "")}) z GROUP BY 1`,
         args2,

@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# ZenConnect Phase 6i: supervisors limited to their own queues (build plan P6-05 "roles scoped by queue", ADR 0035 s8,
+# migration 115) on a running stack, in a throwaway company (zz-p6i-*) that the test creates and deletes. Never
+# touches acme, globex or the demo companies, and never changes the rule of any other company.
+#   defaults   a company without the rule: a supervisor sees every call in team call history, coaching and reports
+#   rule       only an administrator sets "own queues" (supervisors 403, a wrong value 422); audited and in the
+#              settings history
+#   calls      a limited supervisor sees only calls through their queue or answered by its agents (list and totals);
+#              a supervisor with no queue sees none; an administrator who is also a supervisor sees all
+#   live       the live snapshot holds only their queue and its agents
+#   refused    reports (through the reporting service), coaching and Ask refuse them; out-of-scope recordings 403
+#   report     the access report marks who is limited
+#   back       back to "the whole company": everything returns at their next request
+#   tests/phase6i_test.sh            all checks (they build on each other: run them together)
+# Signs in as the platform admin from secrets/web-admin-logins.txt (read by the script, never printed).
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+COMPOSE_DIR="$ROOT/deploy/compose"
+DC=(docker compose -f "$COMPOSE_DIR/docker-compose.yml")
+WORK=$(mktemp -d /tmp/zen_p6i.XXXXXX)
+set -a; . "$COMPOSE_DIR/.env"; set +a
+LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
+WA=http://127.0.0.1:8090/api/v1
+
+ALL=(defaults rule calls live refused report back)
+CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
+declare -a SUMMARY=(); FAILED=0
+pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
+fail() { SUMMARY+=("FAIL ($1) $2"); echo "FAIL ($1) $2"; FAILED=1; }
+info() { echo "     $*"; }
+q() { "${DC[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -qtAX -c "$1" </dev/null; }
+
+T=$(python3 -c 'import uuid; print(uuid.uuid4())')
+TAG="p6i$(date +%s)"
+DOM="zz-p6i.test"
+PW="Sc$(python3 -c 'import secrets; print(secrets.token_urlsafe(14))')-5k"
+SALES=$(python3 -c 'import uuid; print(uuid.uuid4())'); SUPPORT=$(python3 -c 'import uuid; print(uuid.uuid4())')
+
+# Sign-ins are limited to 10 a minute per address: pace them (count kept in a file; logins run inside $(...)).
+PACE="$WORK/pace"; echo "0 $(date +%s)" > "$PACE"
+pace() {
+  local n t0; read -r n t0 < "$PACE"
+  if [ "$n" -ge 8 ]; then
+    local wait=$(( 62 - ($(date +%s) - t0) )); [ $wait -gt 0 ] && { info "(waiting ${wait}s for the sign-in limit)" >&2; sleep $wait; }
+    n=0; t0=$(date +%s)
+  fi
+  [ "$n" -eq 0 ] && t0=$(date +%s)
+  echo "$((n + 1)) $t0" > "$PACE"
+}
+http() {  # jar method path [json] -> body in $WORK/out, prints the status
+  curl -s -m 60 -X "$2" -b "$WORK/$1.jar" -c "$WORK/$1.jar" ${4:+-H 'Content-Type: application/json'} -H 'X-Requested-With: zenconnect' \
+    -o "$WORK/out" -w '%{http_code}' ${4:+--data-binary "$4"} "$WA$3"
+}
+login() {  # jar email password -> status
+  pace
+  rm -f "$WORK/$1.jar"
+  http "$1" POST /auth/login "$(jq -nc --arg e "$2" --arg p "$3" '{email: $e, password: $p}')"
+}
+calls() {  # jar -> "count total" of team call history
+  local l s n t
+  l=$(http "$1" GET "/tenants/$T/analytics/calls?limit=100"); n=$(jq '.items | length' "$WORK/out" 2>/dev/null)
+  s=$(http "$1" GET "/tenants/$T/analytics/calls/summary"); t=$(jq '.total' "$WORK/out" 2>/dev/null)
+  [ "$l" = 200 ] && [ "$s" = 200 ] && echo "$n $t" || echo "status $l/$s"
+}
+reports() { http "$1" GET "/svc/reporting/tenants/$T/reporting/catalog"; }
+
+cleanup() {
+  q "DELETE FROM web_users WHERE tenant_id = '$T'" >/dev/null
+  q "DELETE FROM tenants WHERE id = '$T' AND slug LIKE 'zz-p6i-%'" >/dev/null || echo "could not delete test company $T"
+  local left; left=$(q "SELECT count(*) FROM tenants WHERE id = '$T'")
+  [ "$left" = 0 ] && echo "     test company removed" || echo "     WARNING: test company left"
+  unset PW
+  local n t0; read -r n t0 < "$PACE"
+  local wait=$(( 62 - ($(date +%s) - t0) )); [ "$n" -gt 0 ] && [ $wait -gt 0 ] && { echo "     waiting ${wait}s so the next script's sign-ins are not limited"; sleep $wait; }
+  [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+pw=$(awk -v e="admin@zenconnect.local" '{for (i = 1; i < NF; i++) if ($i == e) print $(i + 1)}' "$LOGINS" 2>/dev/null | head -1)
+[ -n "$pw" ] || { echo "no platform admin login in $LOGINS"; exit 1; }
+ROOTC=$(login root admin@zenconnect.local "$pw")
+unset pw
+[ "$ROOTC" = 200 ] || { echo "platform admin sign-in failed ($ROOTC)"; exit 1; }
+
+# --- the throwaway company: extensions, people, two queues (Sales supervised by Sara, Support by nobody) ----------
+q "INSERT INTO tenants (id, slug, name, sip_domain) VALUES ('$T', 'zz-p6i-${T:0:8}', 'Scope test', 'zz-p6i-${T:0:8}.test')" >/dev/null
+declare -A EXT=()
+for e in 1001 1002 1003 1005 1006; do
+  c=$(http root POST "/tenants/$T/extensions" "$(jq -nc --arg e "$e" '{extension: $e, display_name: ("Scope " + $e)}')")
+  [ "$c" = 201 ] || { echo "could not create extension $e ($c)"; exit 1; }
+  EXT[$e]=$(jq -r .id "$WORK/out")
+done
+for who in admin:tenant_admin:- sara:supervisor:1005 sam:supervisor:1006 boss:tenant_admin,supervisor:1001 bob:agent:1002; do
+  IFS=: read -r n r e <<<"$who"
+  body=$(jq -nc --arg m "$n.$TAG@$DOM" --arg n "Scope $n" --arg r "$r" --arg p "$PW" --arg s "${EXT[$e]:-}" \
+    '{email: $m, display_name: $n, roles: ($r | split(",")), password: $p} + (if $s == "" then {} else {sip_subscriber_id: $s} end)')
+  c=$(http root POST "/tenants/$T/users" "$body")
+  [ "$c" = 201 ] || { echo "could not create $n ($c)"; exit 1; }
+done
+q "INSERT INTO acd_queues (id, tenant_id, name, display_name, number, supervisor_extensions) VALUES
+     ('$SALES', '$T', 'sales', 'Sales', '8000', '{1005}'), ('$SUPPORT', '$T', 'support', 'Support', '8001', '{}');
+   WITH a AS (INSERT INTO acd_agents (tenant_id, sip_subscriber_id, display_name) VALUES ('$T', ${EXT[1002]}, 'Bob') RETURNING id)
+   INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id, position) SELECT '$T', '$SALES', id, 1 FROM a" >/dev/null ||
+  { echo "could not create the queues"; exit 1; }
+# Four answered calls: through Sales (Bob), Bob direct, through Support (1003), Sara's own.
+declare -A CDR=()
+i=0
+while IFS='|' read -r key ans queue; do
+  id=$(python3 -c 'import uuid; print(uuid.uuid4())'); i=$((i + 1))
+  qv=NULL; [ "$queue" != - ] && qv="'$queue'"
+  CDR[$key]=$(q "INSERT INTO cdrs (tenant_id, call_uuid, caller_id_number, destination_number, context, start_stamp, answer_stamp, end_stamp, duration, billsec, hangup_cause, recording_path)
+       VALUES ('$T', '$id', '+15550100', '8000', 'default', now() - interval '$((60 - i)) minutes', now() - interval '$((60 - i)) minutes' + interval '5 seconds',
+               now() - interval '$((59 - i)) minutes', 65, 60, 'NORMAL_CLEARING', '/var/lib/freeswitch/recordings/zz-p6i.test/$id.wav') RETURNING id")
+  q "INSERT INTO rpt_calls (tenant_id, call_id, direction, caller_id_number, destination_number, extensions, answered_by_extension, queue_id, started_at, answered_at, ended_at, billsec)
+       VALUES ('$T', '$id', 'inbound', '+15550100', '8000', '{$ans}', '$ans', $qv, now() - interval '$((60 - i)) minutes',
+               now() - interval '$((60 - i)) minutes' + interval '5 seconds', now() - interval '$((59 - i)) minutes', 60)" >/dev/null
+done <<EOF
+sales|1002|$SALES
+direct|1002|-
+support|1003|$SUPPORT
+own|1005|-
+EOF
+[ "${#CDR[@]}" = 4 ] || { echo "could not seed calls"; exit 1; }
+for n in admin sara sam boss; do [ "$(login "$n" "$n.$TAG@$DOM" "$PW")" = 200 ] || { echo "$n sign-in failed"; exit 1; }; done
+
+check_defaults() {
+  local s co rp g gb
+  s=$(calls sara); co=$(http sara GET "/tenants/$T/coaching/moments"); rp=$(reports sara)
+  g=$(http admin GET "/tenants/$T/access-policy"); gb=$(jq -c '{supervisors_see, s: [.supervisors[] | [.display_name, (.queues | join("+"))]], q: .queues_without_supervisor}' "$WORK/out")
+  info "no rule: Sara's team call history $s, coaching $co, reports $rp; policy $g $gb"
+  [ "$s" = "4 4" ] && [ "$co" = 200 ] && [ "$rp" = 200 ] && [ "$g" = 200 ] &&
+    [ "$gb" = '{"supervisors_see":"company","s":[["Scope sam",""],["Scope sara","Sales"]],"q":["Support"]}' ] &&
+    pass defaults "no rule yet: a supervisor sees every call, coaching and reports, as before" ||
+    fail defaults "calls $s coaching $co reports $rp policy $g $gb"
+}
+
+check_rule() {
+  local sup bad put a h
+  sup=$(http sara PUT "/tenants/$T/access-policy" '{"supervisors_see": "own_queues"}')
+  bad=$(http admin PUT "/tenants/$T/access-policy" '{"supervisors_see": "teams"}')
+  put=$(http admin PUT "/tenants/$T/access-policy" '{"supervisors_see": "own_queues"}'); local pb; pb=$(jq -r .supervisors_see "$WORK/out")
+  http admin PUT "/tenants/$T/access-policy" '{"supervisors_see": "own_queues"}' >/dev/null
+  a=$(q "SELECT string_agg(detail::text, ';') FROM audit_log WHERE tenant_id = '$T' AND action = 'security.access_policy_changed'")
+  h=$(q "SELECT count(*) FROM cfg_changes WHERE tenant_id = '$T' AND table_name = 'access_policy'")
+  info "supervisor setting it $sup; wrong value $bad; administrator $put -> $pb; audit $a; settings history rows $h"
+  [ "$sup" = 403 ] && [ "$bad" = 422 ] && [ "$put" = 200 ] && [ "$pb" = own_queues ] &&
+    [ "$a" = '{"supervisors_see": {"to": "own_queues", "from": "company"}}' ] && [ "${h:-0}" -ge 1 ] &&
+    pass rule "only an administrator sets \"own queues\" (supervisors 403, wrong value 422); audited once and in the settings history" ||
+    fail rule "sup $sup bad $bad put $put $pb audit $a history $h"
+}
+
+check_calls() {
+  local s ids sam boss want
+  s=$(calls sara); http sara GET "/tenants/$T/analytics/calls?limit=100" >/dev/null
+  ids=$(jq -r '[.items[].id] | sort | join(",")' "$WORK/out")
+  want=$(printf '%s\n' "${CDR[sales]}" "${CDR[direct]}" "${CDR[own]}" | sort | paste -sd,)
+  sam=$(calls sam); boss=$(calls boss)
+  info "Sara (supervises Sales) $s; Sam (no queue) $sam; an administrator who also supervises $boss"
+  [ "$s" = "3 3" ] && [ "$ids" = "$want" ] && [ "$sam" = "0 0" ] && [ "$boss" = "4 4" ] &&
+    pass calls "a limited supervisor sees only calls through their queue or answered by its agents; none without a queue; administrators all" ||
+    fail calls "sara $s ($ids vs $want), sam $sam, boss $boss"
+}
+
+check_live() {
+  local c ag qs
+  c=$(http sara GET "/tenants/$T/live/snapshot")
+  ag=$(jq -r '[.agents[]?.extension] | map(select(. != "1002" and . != "1005")) | length' "$WORK/out")
+  qs=$(jq -r --arg s "$SALES" '[.queues[]? | select(.id != $s)] | length' "$WORK/out")
+  info "Sara's live snapshot $c: agents outside her queue $ag, other queues $qs ($(jq -c '{agents: [.agents[]?.extension], queues: [.queues[]?.name]}' "$WORK/out"))"
+  [ "$c" = 200 ] && [ "$ag" = 0 ] && [ "$qs" = 0 ] &&
+    pass live "the live snapshot holds only their queue and its agents" || fail live "status $c agents $ag queues $qs"
+}
+
+check_refused() {
+  local rp co ask rec bossrp
+  rp=$(reports sara); co=$(http sara GET "/tenants/$T/coaching/moments")
+  ask=$(http sara POST "/tenants/$T/ask" '{"question": "How many calls today?"}')
+  rec=$(http sara GET "/tenants/$T/cdrs/${CDR[support]}/recording"); local own; own=$(http sara GET "/tenants/$T/cdrs/${CDR[sales]}/recording")
+  bossrp=$(reports boss)
+  info "limited Sara: reports $rp, coaching $co, ask $ask, Support recording $rec, Sales recording $own (no file on disk); administrator's reports $bossrp"
+  [ "$rp" = 403 ] && [ "$co" = 403 ] && [ "$ask" = 403 ] && [ "$rec" = 403 ] && [ "$own" != 403 ] && [ "$bossrp" = 200 ] &&
+    pass refused "reports, coaching and Ask refuse a limited supervisor, and recordings outside their queue are 403" ||
+    fail refused "reports $rp coaching $co ask $ask rec $rec own $own boss $bossrp"
+}
+
+check_report() {
+  local c sees
+  c=$(http admin GET "/tenants/$T/access-report")
+  sees=$(jq -c '[.people[] | {(.display_name | sub("Scope "; "")): .sees}] | add' "$WORK/out")
+  info "access report $c: $sees"
+  [ "$c" = 200 ] && [ "$sees" = '{"admin":"company","bob":"company","boss":"company","sam":"own_queues","sara":"own_queues"}' ] &&
+    pass report "the access report marks the limited supervisors" || fail report "$c $sees"
+}
+
+check_back() {
+  local put s rp co
+  put=$(http admin PUT "/tenants/$T/access-policy" '{"supervisors_see": "company"}')
+  s=$(calls sara); rp=$(reports sara); co=$(http sara GET "/tenants/$T/coaching/moments")
+  info "back to the whole company $put: Sara's calls $s, reports $rp, coaching $co"
+  [ "$put" = 200 ] && [ "$s" = "4 4" ] && [ "$rp" = 200 ] && [ "$co" = 200 ] &&
+    pass back "back to the whole company: everything returns at the next request" || fail back "put $put calls $s reports $rp coaching $co"
+}
+
+for c in "${CHECKS[@]}"; do
+  case $c in
+    defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
+    refused) check_refused ;; report) check_report ;; back) check_back ;;
+    *) fail "$c" "unknown check" ;;
+  esac
+done
+
+echo
+echo "===== PHASE 6i SUMMARY ====="
+for s in "${SUMMARY[@]}"; do echo "$s"; done
+n=0; for s in "${SUMMARY[@]}"; do [[ $s == PASS* ]] && n=$((n + 1)); done
+[ $FAILED = 0 ] && echo "RESULT: ALL PASS (${n}/${#SUMMARY[@]})" || { echo "RESULT: FAILURES (${n}/${#SUMMARY[@]} passed)"; exit 1; }

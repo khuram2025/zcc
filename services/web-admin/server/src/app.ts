@@ -13,7 +13,7 @@ import type { Principal } from "./auth/principal.js";
 import { Problem, fromPg } from "./lib/problem.js";
 import { authRoutes, SESSION_COOKIE } from "./routes/auth.js";
 import { mfaRoutes } from "./routes/mfa.js";
-import { accessRoutes } from "./routes/access.js";
+import { accessPolicyRoutes, accessRoutes } from "./routes/access.js";
 import { ssoRoutes } from "./routes/sso.js";
 import { signInPolicyRoutes } from "./routes/sign-in-policy.js";
 import { platformRoutes } from "./routes/platform.js";
@@ -184,6 +184,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     await authRoutes(api, ctx);
     await mfaRoutes(api, ctx);
     await accessRoutes(api, ctx);
+    await accessPolicyRoutes(api, ctx);
     await ssoRoutes(api, ctx);
     await signInPolicyRoutes(api, ctx);
     await siteRoutes(api, ctx);

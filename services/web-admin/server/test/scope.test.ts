@@ -1,0 +1,190 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { ADMIN_URL, bootstrapAdmin, client, freshDatabase, makeApp } from "./helpers.js";
+import { callInScope, rolesForService, scopeSnapshot } from "../src/auth/scope.js";
+
+const suite = ADMIN_URL ? describe : describe.skip;
+
+describe("supervisor scope helpers", () => {
+  const s = { queueIds: new Set(["q1"]), extensions: new Set(["1002", "1005"]) };
+  it("keeps calls through the queues or answered by its agents", () => {
+    expect(callInScope(s, { queue_id: "q1", agent_extension: null })).toBe(true);
+    expect(callInScope(s, { queue_id: null, agent_extension: "1002" })).toBe(true);
+    expect(callInScope(s, { queue_id: "q2", agent_extension: "1003" })).toBe(false);
+    expect(callInScope(s, {})).toBe(false);
+  });
+  it("cuts the live snapshot down", () => {
+    const snap = {
+      at: "now",
+      calls: [{ call_uuid: "a", queue_id: "q1", agent_extension: null }, { call_uuid: "b", queue_id: "q2", agent_extension: "1003" }],
+      agents: [{ extension: "1002" }, { extension: "1003" }],
+      queues: [{ id: "q1" }, { id: "q2" }, {}],
+      alerts: [{ call_uuid: "a" }, { call_uuid: "b" }, { agent_extension: "1002" }, { agent_extension: "1003" }],
+    };
+    const r = scopeSnapshot(snap, s);
+    expect(r.at).toBe("now");
+    expect(r.calls.map((c) => c.call_uuid)).toEqual(["a"]);
+    expect(r.agents.map((a) => a.extension)).toEqual(["1002"]);
+    expect(r.queues).toEqual([{ id: "q1" }]);
+    expect(r.alerts).toEqual([{ call_uuid: "a" }, { agent_extension: "1002" }]);
+  });
+  it("drops the supervisor role only for services that cannot filter by queue", () => {
+    expect(rolesForService(["supervisor", "agent"], s, "reporting")).toEqual(["agent"]);
+    expect(rolesForService(["supervisor"], s, "conv-intel")).toEqual([]);
+    expect(rolesForService(["supervisor"], s, "collab")).toEqual(["supervisor"]);
+    expect(rolesForService(["supervisor"], null, "reporting")).toEqual(["supervisor"]);
+  });
+});
+
+/**
+ * Supervisors limited to their own queues (P6-05, migration 115): the company rule, who it applies to, and what a
+ * limited supervisor sees in team call history, recordings, the wallboard and the access report; the areas that cannot
+ * be cut down yet refuse them. The default rule changes nothing.
+ */
+suite("Supervisors scoped by queue (P6-05)", () => {
+  let dbi: Awaited<ReturnType<typeof freshDatabase>>;
+  let h: Awaited<ReturnType<typeof makeApp>>;
+  let acme = "";
+  let root: ReturnType<typeof client>;
+  const c: Record<string, ReturnType<typeof client>> = {};
+  const ext: Record<string, string> = {};
+  const cdr: Record<string, string> = {};
+  const sales = randomUUID();
+  const support = randomUUID();
+  const PW = "Scope-Passw0rd!";
+
+  const call = async (key: string, o: { answered_by: string; queue?: string; recorded?: boolean }) => {
+    const uuid = randomUUID();
+    const start = new Date(Date.now() - 60 * 60_000 + Object.keys(cdr).length * 60_000);
+    const answer = new Date(start.getTime() + 5000);
+    const end = new Date(start.getTime() + 65_000);
+    const r = await dbi.admin.query<{ id: string }>(
+      `INSERT INTO cdrs (tenant_id, call_uuid, caller_id_number, destination_number, context, start_stamp, answer_stamp, end_stamp, duration, billsec, hangup_cause, recording_path)
+       VALUES ($1, $2, '+971500000001', '8000', 'default', $3, $4, $5, 65, 60, 'NORMAL_CLEARING', $6) RETURNING id::text`,
+      [acme, uuid, start, answer, end, o.recorded ? `/var/lib/freeswitch/recordings/acme.test/${uuid}.wav` : null]);
+    await dbi.admin.query(
+      `INSERT INTO rpt_calls (tenant_id, call_id, direction, caller_id_number, destination_number, extensions, answered_by_extension, queue_id, started_at, answered_at, ended_at, billsec)
+       VALUES ($1, $2, 'inbound', '+971500000001', '8000', $3, $4, $5, $6, $7, $8, 60)`,
+      [acme, uuid, [o.answered_by], o.answered_by, o.queue ?? null, start, answer, end]);
+    cdr[key] = r.rows[0]!.id;
+  };
+  const list = async (who: string) => {
+    const r = await c[who]!.get(`/tenants/${acme}/analytics/calls`);
+    expect(r.status).toBe(200);
+    return r.body.items.map((i: any) => i.id).sort();
+  };
+
+  beforeAll(async () => {
+    dbi = await freshDatabase();
+    h = await makeApp(dbi);
+    const creds = await bootstrapAdmin(h.db);
+    root = client(h.app);
+    expect((await root.login(creds.email, creds.password)).status).toBe(200);
+    acme = (await root.post("/platform/tenants", { name: "Acme", slug: "acme", sip_domain: "acme.test" })).body.id;
+    for (const e of ["1001", "1002", "1003", "1005", "1006"]) {
+      ext[e] = (await root.post(`/tenants/${acme}/extensions`, { extension: e, display_name: `Ext ${e}` })).body.id;
+    }
+    const users: [string, string[], string | undefined][] = [
+      ["admin", ["tenant_admin"], undefined], ["sara", ["supervisor"], "1005"], ["sam", ["supervisor"], "1006"],
+      ["boss", ["tenant_admin", "supervisor"], "1001"], ["bob", ["agent"], "1002"],
+    ];
+    for (const [name, roles, e] of users) {
+      expect((await root.post(`/tenants/${acme}/users`, {
+        email: `${name}@acme.test`, display_name: name, roles, password: PW, ...(e ? { sip_subscriber_id: ext[e] } : {}),
+      })).status).toBe(201);
+      c[name] = client(h.app);
+      expect((await c[name]!.login(`${name}@acme.test`, PW)).status).toBe(200);
+    }
+    await dbi.admin.query(
+      `INSERT INTO acd_queues (id, tenant_id, name, display_name, number, supervisor_extensions) VALUES
+         ($1, $3, 'sales', 'Sales', '8000', '{1005}'), ($2, $3, 'support', 'Support', '8001', '{}')`, [sales, support, acme]);
+    const agent = (await dbi.admin.query<{ id: string }>(
+      "INSERT INTO acd_agents (tenant_id, sip_subscriber_id, display_name) VALUES ($1, $2, 'Bob') RETURNING id", [acme, ext["1002"]])).rows[0]!.id;
+    await dbi.admin.query("INSERT INTO acd_queue_members (tenant_id, queue_id, agent_id, position) VALUES ($1, $2, $3, 1)", [acme, sales, agent]);
+
+    await call("salesQueue", { answered_by: "1002", queue: sales, recorded: true });
+    await call("bobDirect", { answered_by: "1002" });
+    await call("supportQueue", { answered_by: "1003", queue: support, recorded: true });
+    await call("saraOwn", { answered_by: "1005" });
+  }, 120_000);
+  afterAll(async () => {
+    await h?.close();
+    await dbi?.drop();
+  });
+
+  it("defaults to the whole company and only administrators see or change the rule", async () => {
+    const g = await c.admin!.get(`/tenants/${acme}/access-policy`);
+    expect(g.status).toBe(200);
+    expect(g.body).toMatchObject({ supervisors_see: "company", queues_without_supervisor: ["Support"] });
+    expect(g.body.supervisors.map((s: any) => [s.display_name, s.extension, s.queues])).toEqual([["sam", "1006", []], ["sara", "1005", ["Sales"]]]);
+    expect(g.body.limited.length).toBeGreaterThan(0);
+    expect((await c.sara!.get(`/tenants/${acme}/access-policy`)).status).toBe(403);
+    expect((await c.sara!.put(`/tenants/${acme}/access-policy`, { supervisors_see: "company" })).status).toBe(403);
+    expect((await c.admin!.put(`/tenants/${acme}/access-policy`, { supervisors_see: "teams" })).status).toBe(422);
+    expect(await list("sara")).toEqual(Object.values(cdr).sort());
+    expect((await c.sara!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(200);
+  });
+
+  it("limits supervisors to their queues once set, audited and in the settings history", async () => {
+    const p = await c.admin!.put(`/tenants/${acme}/access-policy`, { supervisors_see: "own_queues" });
+    expect(p.status).toBe(200);
+    expect(p.body.supervisors_see).toBe("own_queues");
+    await c.admin!.put(`/tenants/${acme}/access-policy`, { supervisors_see: "own_queues" }); // unchanged: not audited again
+    const a = await dbi.admin.query("SELECT detail FROM audit_log WHERE action = 'security.access_policy_changed'");
+    expect(a.rows.map((r) => r.detail)).toEqual([{ supervisors_see: { from: "company", to: "own_queues" } }]);
+    const hist = await dbi.admin.query("SELECT count(*)::int AS n FROM cfg_changes WHERE table_name = 'access_policy'");
+    expect(hist.rows[0].n).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows a limited supervisor only their queue's calls and their agents' calls", async () => {
+    expect(await list("sara")).toEqual([cdr.salesQueue, cdr.bobDirect, cdr.saraOwn].sort());
+    const s = await c.sara!.get(`/tenants/${acme}/analytics/calls/summary`);
+    expect(s.status).toBe(200);
+    expect(s.body.total).toBe(3);
+    // No queue: only calls they answered themselves.
+    expect(await list("sam")).toEqual([]);
+    // Administrators, including one who is also a supervisor, still see everything.
+    expect(await list("boss")).toHaveLength(4);
+    expect(await list("admin")).toHaveLength(4);
+  });
+
+  it("lets a limited supervisor play only in-scope recordings", async () => {
+    const play = (who: string, key: string) => c[who]!.get(`/tenants/${acme}/cdrs/${cdr[key]}/recording`);
+    expect((await play("sara", "supportQueue")).status).toBe(403);
+    const ok = (await play("sara", "salesQueue")).status;
+    expect(ok).not.toBe(403);
+    expect(ok).toBe((await play("admin", "salesQueue")).status); // same answer as an administrator (no file in tests)
+    expect((await play("boss", "supportQueue")).status).not.toBe(403);
+  });
+
+  it("refuses the areas that cannot be cut down to a queue yet", async () => {
+    expect((await c.sara!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(403);
+    expect((await c.sara!.post(`/tenants/${acme}/ask`, { question: "How many calls today?" })).status).toBe(403);
+    expect((await c.boss!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(200);
+  });
+
+  it("cuts the live snapshot down to their agents", async () => {
+    const r = await c.sara!.get(`/tenants/${acme}/live/snapshot`);
+    expect(r.status).toBe(200);
+    for (const a of r.body.agents) expect(["1002", "1005"]).toContain(a.extension);
+    for (const q of r.body.queues) expect(q.id).toBe(sales);
+    const all = await c.boss!.get(`/tenants/${acme}/live/snapshot`);
+    expect(all.status).toBe(200);
+  });
+
+  it("marks limited supervisors in the access report", async () => {
+    const r = await c.admin!.get(`/tenants/${acme}/access-report`);
+    expect(r.body.supervisors_see).toBe("own_queues");
+    const by = Object.fromEntries(r.body.people.map((p: any) => [p.display_name, p.sees]));
+    expect(by).toMatchObject({ sara: "own_queues", sam: "own_queues", boss: "company", bob: "company", admin: "company" });
+    expect(r.body.notes.join(" ")).toMatch(/only the queues they supervise/);
+    const csv = await c.admin!.get(`/tenants/${acme}/access-report.csv`);
+    expect(String(csv.body)).toMatch(/sara@acme\.test.*own queues/);
+  });
+
+  it("takes effect at once when set back to the whole company", async () => {
+    expect((await c.admin!.put(`/tenants/${acme}/access-policy`, { supervisors_see: "company" })).status).toBe(200);
+    expect(await list("sara")).toHaveLength(4);
+    expect((await c.sara!.get(`/tenants/${acme}/coaching/moments`)).status).toBe(200);
+  });
+});

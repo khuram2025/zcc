@@ -357,6 +357,14 @@ paths:
     put:
       summary: "Body: any of the rule fields above (absent keeps). Answers like GET. Audited security.sign_in_policy_changed with {field: {from, to}}. Applies to new passwords and new sessions."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/access-policy:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "Who supervisors see (tenant admins; P6-05, migration 115): {supervisors_see: company|own_queues, updated_at, supervisors: [{id, display_name, email, extension, queues}] (supervisors who are not administrators), queues_without_supervisor, limited: [areas cut down to their queues], refused: [areas they cannot use while limited]}."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    put:
+      summary: "Body {supervisors_see: company|own_queues}. Answers like GET. Audited security.access_policy_changed; kept in the settings history. Applies to each supervisor's next request (an open wallboard stream keeps its scope until reloaded)."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/users/{uid}/unlock:
     parameters: [{ $ref: "#/components/parameters/tid" }, { name: uid, in: path, required: true, schema: { type: string, format: uuid } }]
     post:
@@ -396,7 +404,7 @@ paths:
   /tenants/{tid}/access-report:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:
-      summary: "Who can do what (tenant admins; P6-05). {generated_at, capabilities:[{key, label, roles}], mfa_required_for_admins, people:[{id, email, display_name, roles, disabled, last_login_at, extension, mfa_enabled, recording_playback, recording_delete, member_of (queues answered), supervisor_of, can (capability keys)}], api_keys:[{name, scopes, created_by, last_used_at, revoked_at, expires_at}], notes}. Audited security.access_report. The capabilities table is checked against the routes in server/test/access.test.ts."
+      summary: "Who can do what (tenant admins; P6-05). {generated_at, capabilities:[{key, label, roles}], mfa_required_for_admins, people:[{id, email, display_name, roles, disabled, last_login_at, extension, mfa_enabled, recording_playback, recording_delete, member_of (queues answered), supervisor_of, sees (company|own_queues), can (capability keys)}], supervisors_see, api_keys:[{name, scopes, created_by, last_used_at, revoked_at, expires_at}], notes}. Audited security.access_report. The capabilities table is checked against the routes in server/test/access.test.ts."
       responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/access-report.csv:
     parameters: [{ $ref: "#/components/parameters/tid" }]

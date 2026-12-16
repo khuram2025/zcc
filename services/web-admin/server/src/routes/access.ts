@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant, type Role } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
+import { parse, z } from "../lib/validate.js";
 import { csvCell } from "./users-bulk.js";
 
 // The access report (build plan P6-05, ADR 0035 section 5): who in a company can do what. Each person's roles map to
@@ -71,9 +72,13 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
       `SELECT k.name, k.scopes, k.created_at, k.expires_at, k.last_used_at, k.revoked_at, u.email AS created_by
          FROM api_keys k LEFT JOIN web_users u ON u.id = k.created_by ORDER BY k.revoked_at NULLS FIRST, k.created_at`)).rows;
     const policy = (await c.query("SELECT require_for_admins FROM auth_mfa_policy WHERE tenant_id = $1", [tid])).rows[0];
+    const see = (await c.query("SELECT supervisors_see FROM access_policy WHERE tenant_id = $1", [tid])).rows[0]?.supervisors_see ?? "company";
     await audit(c, tid, actor, "security.access_report", `tenant/${tid}`, { format, people: people.length });
-    return { people, keys, mfaRequired: policy?.require_for_admins === true };
+    return { people, keys, mfaRequired: policy?.require_for_admins === true, ownQueues: see === "own_queues" };
   });
+
+  /** Whether this person, under the company's rule, sees only the queues they supervise. */
+  const limited = (p: Person, ownQueues: boolean) => ownQueues && p.roles.includes("supervisor") && !p.roles.includes("tenant_admin");
 
   const can = (p: Person) => CAPABILITIES.filter((cap) => !p.disabled && p.roles.some((r) => cap.roles.includes(r))).map((cap) => cap.key);
 
@@ -85,11 +90,15 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
       generated_at: new Date().toISOString(),
       capabilities: CAPABILITIES.map(({ key, label, roles }) => ({ key, label, roles })),
       mfa_required_for_admins: r.mfaRequired,
-      people: r.people.map((p) => ({ ...p, can: can(p) })),
+      supervisors_see: r.ownQueues ? "own_queues" : "company",
+      people: r.people.map((p) => ({ ...p, sees: limited(p, r.ownQueues) ? "own_queues" : "company", can: can(p) })),
       api_keys: r.keys,
       notes: [
         "System administrators of the appliance can act in this company with every role; they are not listed here.",
-        "Supervisors and agents see the queues of the whole company; queue-scoped roles are not in this version.",
+        r.ownQueues
+          ? `Supervisors who are not administrators see only the queues they supervise (listed under Supervises): ${LIMITED.join(", ")}. ` +
+            `They cannot use: ${REFUSED.join(", ")}.`
+          : "Supervisors and agents see the queues of the whole company (Sign-in and access > Who supervisors see).",
       ],
     };
   });
@@ -98,7 +107,7 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
     const { tid } = req.params;
     const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
     const r = await load(tid, principal.id, "csv");
-    const head = ["name", "email", "roles", "status", "two_step_sign_in", "single_sign_on", "last_sign_in", "extension", "queues", "supervises",
+    const head = ["name", "email", "roles", "status", "two_step_sign_in", "single_sign_on", "last_sign_in", "extension", "queues", "supervises", "sees",
       "recording_playback", "recording_delete", ...CAPABILITIES.map((cap) => cap.label)];
     const lines = [head.map(csvCell).join(",")];
     for (const p of r.people) {
@@ -106,7 +115,7 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
       lines.push([
         p.display_name, p.email, p.roles.map((x) => ROLE_NAME[x] ?? x).join("; "), p.disabled ? "disabled" : "active",
         p.mfa_enabled ? "on" : "off", p.sso ? "yes" : "no", p.last_login_at ? new Date(p.last_login_at).toISOString() : "", p.extension ?? "",
-        p.member_of.join("; "), p.supervisor_of.join("; "), p.recording_playback && !p.disabled ? "yes" : "no", p.recording_delete && !p.disabled ? "yes" : "no",
+        p.member_of.join("; "), p.supervisor_of.join("; "), limited(p, r.ownQueues) ? "own queues" : "whole company", p.recording_playback && !p.disabled ? "yes" : "no", p.recording_delete && !p.disabled ? "yes" : "no",
         ...CAPABILITIES.map((cap) => (has.has(cap.key) ? "yes" : "no")),
       ].map(csvCell).join(","));
     }
@@ -119,5 +128,60 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
       .header("content-disposition", 'attachment; filename="access-report.csv"')
       .header("cache-control", "no-store")
       .send("﻿" + lines.join("\r\n") + "\r\n");
+  });
+}
+
+/** What a supervisor limited to their own queues sees cut down, and what they cannot use (ADR 0035 s8). */
+export const LIMITED = ["the wallboard and live calls", "call details and listening in", "team call history", "call recordings"];
+export const REFUSED = ["analytics and reports", "call intelligence and quality reviews", "coaching", "questions about the data", "the supervisor view of the messaging inbox"];
+
+const Policy = z.object({ supervisors_see: z.enum(["company", "own_queues"]) }).strict();
+
+type P = { Params: { tid: string } };
+
+/** Who supervisors see (migration 115): the whole company, or only the queues that list them as a supervisor. */
+export async function accessPolicyRoutes(api: FastifyInstance, ctx: Ctx) {
+  const view = (tid: string) => ctx.db.tenant(tid, async (c) => {
+    const row = (await c.query("SELECT supervisors_see, updated_at FROM access_policy WHERE tenant_id = $1", [tid])).rows[0];
+    const supervisors = (await c.query(
+      `SELECT u.id, u.display_name, u.email, s.username AS extension,
+              coalesce((SELECT array_agg(q.display_name ORDER BY q.number) FROM acd_queues q
+                         WHERE s.username IS NOT NULL AND s.username = ANY (q.supervisor_extensions)), '{}') AS queues
+         FROM web_users u LEFT JOIN sip_subscribers s ON s.id = u.sip_subscriber_id
+        WHERE NOT u.disabled AND 'supervisor' = ANY (u.roles) AND NOT ('tenant_admin' = ANY (u.roles))
+        ORDER BY u.display_name`)).rows;
+    const unsupervised = (await c.query(
+      `SELECT display_name FROM acd_queues WHERE coalesce(cardinality(supervisor_extensions), 0) = 0 ORDER BY number`)).rows.map((q) => q.display_name);
+    return {
+      supervisors_see: row?.supervisors_see ?? "company",
+      updated_at: row?.updated_at ?? null,
+      supervisors,
+      queues_without_supervisor: unsupervised,
+      limited: LIMITED,
+      refused: REFUSED,
+    };
+  });
+
+  api.get<P>("/tenants/:tid/access-policy", async (req) => {
+    const { tid } = req.params;
+    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    return view(tid);
+  });
+
+  // Takes effect on each supervisor's next request; a wallboard already open keeps its stream until reloaded.
+  api.put<P>("/tenants/:tid/access-policy", async (req) => {
+    const { tid } = req.params;
+    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    const body = parse(Policy, req.body);
+    await ctx.db.tenant(tid, async (c) => {
+      const before = (await c.query("SELECT supervisors_see FROM access_policy WHERE tenant_id = $1", [tid])).rows[0]?.supervisors_see ?? "company";
+      await c.query(
+        `INSERT INTO access_policy (tenant_id, supervisors_see, updated_by) VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id) DO UPDATE SET supervisors_see = EXCLUDED.supervisors_see, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [tid, body.supervisors_see, principal.id]);
+      if (before !== body.supervisors_see)
+        await audit(c, tid, principal.id, "security.access_policy_changed", `tenant/${tid}`, { supervisors_see: { from: before, to: body.supervisors_see } });
+    });
+    return view(tid);
   });
 }

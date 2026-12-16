@@ -4,6 +4,7 @@ import { requireTenant, requireUser, isPlatformAdmin } from "../auth/principal.j
 import type { Audience } from "../auth/jwt.js";
 import { Problem, forbidden, notFound } from "../lib/problem.js";
 import { isUuid } from "../lib/db.js";
+import { rolesForService, supervisorScope } from "../auth/scope.js";
 
 /**
  * Backend-for-frontend proxy (ADR 0003 §5): the browser calls
@@ -190,6 +191,9 @@ export async function serviceRoutes(api: FastifyInstance, ctx: Ctx) {
         tid = m[1]!;
         if (!isUuid(tid)) throw notFound("Tenant");
         roles = (await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "agent", "developer"])).roles;
+        // A supervisor limited to their own queues (migration 115): no supervisor role for services that cannot
+        // filter by queue yet, so they refuse instead of showing other queues.
+        if (roles.includes("supervisor")) roles = rolesForService(roles, await supervisorScope(ctx.db, tid, user), def.aud);
         if (def.platformRole && isPlatformAdmin(user)) roles = ["platform_admin", ...roles];
       } else {
         const platformOk = isPlatformAdmin(user) && (def.platformPaths ?? []).some((p) => path.startsWith(p));

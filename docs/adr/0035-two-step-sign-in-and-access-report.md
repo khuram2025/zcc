@@ -134,6 +134,25 @@ them; SAML is left for a customer that has only SAML.
 - Platform admins follow the defaults (no company); generated passwords (new people, resets, CSV import) are made
   long and mixed enough for the company's rules.
 
+### 8. Supervisors scoped by queue (migration 115)
+
+- `access_policy.supervisors_see`, one row per company: `company` (default, the behaviour before) or
+  `own_queues`. With `own_queues`, a person who is a supervisor and not an administrator sees only the queues
+  that list their extension as a supervisor (`acd_queues.supervisor_extensions`, migration 052), the agents who
+  answer those queues, and their calls. Platform admins and administrators are never limited.
+- One definition: `access_supervisor_scope(user)` returns the queue ids and agent extensions (plus the
+  supervisor's own), so every caller agrees on what "their queues" means. A supervisor with no queue sees only
+  their own calls; the settings card warns about that.
+- Cut down in web-admin: the live snapshot and stream (calls, agents, queues and alerts; events about other calls
+  are not forwarded; a stream started before a change keeps its scope until reloaded), call details and listening
+  in (404 outside the scope), team call history and its totals, and recording playback.
+- Fail closed where a service cannot cut its answers down yet: reporting (analytics and reports), conversation
+  intelligence (call intelligence and quality reviews), the recordings service and the messaging channels get a
+  token without the supervisor role for a limited supervisor, and web-admin refuses coaching and "Ask" for them.
+  Restoring those per queue (queue claims in the service tokens) is the next step.
+- The access report shows each person's scope ("sees"), and the rule change is audited
+  (`security.access_policy_changed`) and kept in the settings history.
+
 ## Consequences
 
 - No outside service, no new dependency (Node's crypto; the QR encoder is about 200 lines in the console).

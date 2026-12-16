@@ -45,6 +45,16 @@ let policy = { min_length: 5, require_mix: false, block_common: false, history_c
   locked: [{ id: "00000000-0000-4000-8000-000000000003", email: "lena@northwind.demo", display_name: "Lena Brooks", locked_until: new Date(Date.now() + 600_000).toISOString() }] };
 let mfa = { enrolled: false, required: false, setup_started: false, recovery_codes_left: 0 };
 let required = false;
+let supervisorsSee = "company";
+const scopeView = () => ({
+  supervisors_see: supervisorsSee, updated_at: null, queues_without_supervisor: ["Billing"],
+  limited: ["the wallboard and live calls", "call details and listening in", "team call history", "call recordings"],
+  refused: ["analytics and reports", "call intelligence and quality reviews", "coaching", "questions about the data", "the supervisor view of the messaging inbox"],
+  supervisors: [
+    { id: "s1", display_name: "Omar Haddad", email: "omar@northwind.demo", extension: "2050", queues: ["Sales", "Support"] },
+    { id: "s2", display_name: "Priya Shah", email: "priya@northwind.demo", extension: null, queues: [] },
+  ],
+});
 const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
 const ssoProviders: Array<Record<string, unknown>> = [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID", issuer: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0",
   client_id: "6b1f0c7e-1111-2222-3333-444444444444", scopes: "openid email profile", groups_claim: "groups", role_map: [{ group: "ZC Supervisors", roles: ["supervisor", "agent"] }],
@@ -92,6 +102,10 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (p === `/tenants/${TID}/sign-in-policy`) {
         if (req.method === "PUT") policy = { ...policy, ...body, summary: [`At least ${body.min_length ?? policy.min_length} characters`, "Three of: lower-case letters, capitals, digits and symbols"] };
         return json(200, policy);
+      }
+      if (p === `/tenants/${TID}/access-policy`) {
+        if (req.method === "PUT") supervisorsSee = body.supervisors_see;
+        return json(200, scopeView());
       }
       if (p.endsWith("/unlock")) { policy = { ...policy, locked: [] }; return res.writeHead(204).end(); }
       if (p === "/auth/password-rules") return json(200, { min_length: 12, rules: ["At least 12 characters", "Not one of your last 3 passwords"] });
@@ -278,6 +292,18 @@ try {
     await rules.getByRole("button", { name: "Unlock" }).click();
     await rules.getByText("Nobody.").waitFor();
     check(posted.some((x) => x.path.endsWith("/users/00000000-0000-4000-8000-000000000003/unlock")), "Unlock posts for that person");
+
+    // Who supervisors see.
+    const scope = page.getByTestId("supervisor-scope");
+    check(norm(await scope.innerText()).includes("Omar Haddad") && norm(await scope.innerText()).includes("Sales, Support"), "the scope card lists supervisors with their queues");
+    check(await scope.getByRole("button", { name: "Save" }).isDisabled(), "scope Save waits for a change");
+    await scope.getByLabel(/Only the queues they supervise/).check();
+    check(norm(await scope.innerText()).includes("Priya Shah supervises no queue yet"), "the card warns about a supervisor with no queue");
+    await scope.getByRole("button", { name: "Save" }).click();
+    await page.getByText("Supervisors see the change").waitFor();
+    check(posted.filter((x) => x.path.endsWith("/access-policy")).at(-1)?.body?.supervisors_see === "own_queues", "Save sends own_queues");
+    v = await axe(page);
+    check(v.length === 0, "axe with the scope card limited: no violations", v);
 
     // Account: the company's rules as the hint, and sign out everywhere else.
     await page.goto(url + "/account");

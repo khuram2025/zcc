@@ -130,7 +130,11 @@ export function queueTargets(q: QueueStat): QueueTargets {
   return { serviceLevel, abandonRate, goal, limit, below };
 }
 
-export interface Segment { at: number; speaker: "customer" | "agent" | "ai"; text: string; lang: string }
+export interface Segment {
+  at: number; speaker: "customer" | "agent" | "ai"; text: string; lang: string;
+  /** conv-intel's sequence number, and the live translation of the line when one arrived (P2-10). */
+  seq?: number; translation?: string; translation_lang?: string;
+}
 export interface Suggestion {
   id: string; at: number; kind: string; title: string; text: string;
   /** P2-09 replies: rule, knowledge or model; the customer's language; the reply in English when that is not en. */
@@ -207,7 +211,27 @@ export function segmentFrom(env: Envelope): { callId: string; seg: Segment } | n
   const callId = callIdOf(env);
   if (!callId) return null;
   const speaker = d.speaker === "agent" ? "agent" : d.speaker === "system" || d.speaker === "ai" ? "ai" : "customer";
-  return { callId, seg: { at: Date.parse(env.time) || Date.now(), speaker, text: String(d.text ?? ""), lang: d.lang ?? "en" } };
+  const seg: Segment = { at: Date.parse(env.time) || Date.now(), speaker, text: String(d.text ?? ""), lang: d.lang ?? "en" };
+  if (typeof d.seq === "number") seg.seq = d.seq;
+  return { callId, seg };
+}
+
+/** A live translation of one transcript line (insight.segment_translated, P2-10). */
+export function translationFrom(env: Envelope): { callId: string; seq: number; translation: string; lang: string } | null {
+  if (env.type !== "zc.insight.segment_translated") return null;
+  const d = env.data as Record<string, any>;
+  const callId = callIdOf(env);
+  if (!callId || typeof d.seq !== "number" || typeof d.translation !== "string" || !d.translation) return null;
+  return { callId, seq: d.seq, translation: d.translation.slice(0, 2000), lang: String(d.target_lang ?? "") };
+}
+
+/** The transcript with one line's translation added (a new array when it changed). */
+export function withTranslation(segs: Segment[], t: { seq: number; translation: string; lang: string }): Segment[] {
+  const i = segs.findIndex((x) => x.seq === t.seq);
+  if (i < 0) return segs;
+  const out = segs.slice();
+  out[i] = { ...segs[i]!, translation: t.translation, translation_lang: t.lang };
+  return out;
 }
 
 /** A copilot suggestion carried by an event (insight.suggestion_made or the simulator's ai.suggestion_made). */
@@ -646,6 +670,12 @@ export class TenantLive {
         list.unshift(s.sug);
         if (list.length > 8) list.pop();
         this.suggestions.set(s.callId, list);
+        break;
+      }
+      case "zc.insight.segment_translated": {
+        const x = translationFrom(env);
+        const list = x ? this.transcripts.get(x.callId) : undefined;
+        if (x && list) this.transcripts.set(x.callId, withTranslation(list, x));
         break;
       }
       case "zc.insight.detected_updated": {

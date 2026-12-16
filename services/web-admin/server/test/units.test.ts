@@ -295,6 +295,19 @@ describe("live projection", () => {
     expect(t.callDetail("c9")!.suggestions[0]).not.toHaveProperty("language");
   });
 
+  it("adds a live translation to its transcript line by sequence number (P2-10)", () => {
+    const t = new TenantLive();
+    const t0 = Date.now() - 10_000;
+    t.apply(ev("zc.call.started", { call_uuid: "c8", queue: "Support" }, t0));
+    t.apply(ev("zc.insight.segment_transcribed", { call_id: "c8", seq: 1, speaker: "customer", text: "مرحبا", lang: "ar" }, t0 + 100));
+    t.apply(ev("zc.insight.segment_transcribed", { call_id: "c8", seq: 2, speaker: "agent", text: "Hello", lang: "en" }, t0 + 200));
+    t.apply(ev("zc.insight.segment_translated", { call_id: "c8", seq: 1, target_lang: "en", translation: "Hi" }, t0 + 300));
+    t.apply(ev("zc.insight.segment_translated", { call_id: "c8", seq: 9, target_lang: "en", translation: "nobody" }, t0 + 400));
+    const d = t.callDetail("c8")!;
+    expect(d.transcript[0]).toMatchObject({ seq: 1, translation: "Hi", translation_lang: "en" });
+    expect(d.transcript[1]).not.toHaveProperty("translation");
+  });
+
   it("keeps an AI agent's handover brief with the call and shows it only through call detail (P2-06)", () => {
     const t = new TenantLive();
     const t0 = Date.now() - 60_000;

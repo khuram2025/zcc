@@ -11,7 +11,8 @@ import { useCallSummary } from "@/lib/call-history";
 import { useMe, useTenantId, rolesIn, tenantPath } from "@/lib/session";
 import { useLive, useNow, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
 import { useAiFeature } from "@/lib/ai-features";
-import { detectedFrom, segmentFrom, suggestionFrom, type AiBrief, type DetectedChip } from "@server/live/projection";
+import { detectedFrom, segmentFrom, suggestionFrom, translationFrom, withTranslation, type AiBrief, type DetectedChip } from "@server/live/projection";
+import { SegmentTranslation, TranslationToggle, useShowTranslation } from "@/components/LiveTranslation";
 import { CopilotReply, DetectedChips, isLanguageReply, useDetected } from "@/components/CopilotReply";
 import { AiBriefCard } from "@/components/AiBriefCard";
 import { Customer360Card } from "@/components/Customer360Card";
@@ -242,7 +243,8 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
   const [notes, setNotes] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const uuid = call?.call_uuid;
-  const [chips, setChips] = useDetected(tid, uuid, !publicPilot && !simulated);
+  const [chips, setChips, translation] = useDetected(tid, uuid, !publicPilot && !simulated);
+  const [showTranslation, setShowTranslation] = useShowTranslation();
 
   const handoffAt = call?.ai_handoff_at ?? null;
   useEffect(() => {
@@ -267,6 +269,8 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
       if (sug?.callId === uuid) setSugs((s) => [sug.sug, ...s.filter((x) => x.id !== sug.sug.id)]);
       const det = detectedFrom(e);
       if (det?.callId === uuid) setChips(det.chips);
+      const tr = translationFrom(e);
+      if (tr?.callId === uuid) setSegs((s) => withTranslation(s, tr));
     });
   }, [uuid, tid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -439,7 +443,10 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
             {!wrapping && acts.view?.available && <div className="border-b border-border px-5 py-2.5 xl:hidden"><CopilotActionsPanel view={acts.view} run={acts.run} compact /></div>}
             <div className="flex items-center justify-between px-5 pb-1 pt-3">
               <span className="text-[11.5px] font-medium uppercase tracking-wide text-muted-fg">{publicPilot?"Local speech assistance":"Live transcript"}</span>
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-fg"><Bot className="h-3.5 w-3.5" />Speech to text · {LANG_NAME[call.language] ?? call.language}</span>
+              <span className="inline-flex items-center gap-3">
+                {!publicPilot && <TranslationToggle state={translation || (segs.some((x) => x.translation) ? "on" : "")} show={showTranslation} onChange={setShowTranslation} />}
+                <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-fg"><Bot className="h-3.5 w-3.5" />Speech to text · {LANG_NAME[call.language] ?? call.language}</span>
+              </span>
             </div>
             <div ref={scroller} className={cn("min-h-[180px] flex-1 space-y-2.5 overflow-y-auto px-5 pb-4 pt-1 scroll-thin", wrapping && "max-h-[220px]")}>
               {publicPilot&&!wrapping&&call.state==="talking"&&<CallerExcerpt key={call.call_uuid} tid={tid} id={call.call_uuid}/>}
@@ -449,7 +456,7 @@ function ActiveColumn({ tid, call, state, now, simulated, phone: sp, control, on
                 <div key={i} className={cn("flex animate-slide-up", s.speaker === "agent" ? "justify-end" : "justify-start")}>
                   <div className="max-w-[80%]">
                     <div className={cn("mb-0.5 text-[11px] text-muted-fg", s.speaker === "agent" && "text-right")}>{s.speaker === "agent" ? "You" : call.caller_name ?? "Caller"}</div>
-                    <div dir="auto" className={cn("rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed", s.speaker === "agent" ? "rounded-br-md bg-primary text-primary-fg" : "rounded-bl-md border border-border bg-subtle")}>{s.text}</div>
+                    <div dir="auto" className={cn("rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed", s.speaker === "agent" ? "rounded-br-md bg-primary text-primary-fg" : "rounded-bl-md border border-border bg-subtle")}>{s.text}<SegmentTranslation seg={s} show={!publicPilot && showTranslation} /></div>
                   </div>
                 </div>
               ))(t.seg, t.i))}

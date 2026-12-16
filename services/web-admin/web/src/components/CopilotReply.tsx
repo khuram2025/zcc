@@ -31,19 +31,31 @@ export const fromStored = (g: StoredSuggestion): Suggestion => ({
 /** A P2-09 reply: kind reply with the customer's language (older model replies have none and stay in the tips list). */
 export const isLanguageReply = (s: Suggestion) => s.kind === "reply" && !!s.language;
 
-/** Loads the call's chips from conv-intel once; the live stream keeps them current. */
+/** Loads the call's chips (and its live translation state, P2-10) from conv-intel once; the live stream keeps the
+ * chips current. translation: "on", "no_model" (only the offline model), "off" (company switch) or "" (not yet). */
 export function useDetected(tid: string, callId: string | undefined, enabled: boolean) {
   const [chips, setChips] = useState<DetectedChip[]>([]);
+  const [translation, setTranslation] = useState("");
   useEffect(() => {
     setChips([]);
+    setTranslation("");
     if (!callId || !enabled) return;
     let gone = false;
-    svc<{ chips: DetectedChip[] }>("conv-intel", `tenants/${tid}/conversations/${callId}/detected`)
-      .then((d) => { if (!gone && Array.isArray(d.chips)) setChips((now) => (now.length ? now : d.chips)); })
-      .catch(() => {});
-    return () => { gone = true; };
+    const load = () => svc<{ chips: DetectedChip[]; translation?: string }>("conv-intel", `tenants/${tid}/conversations/${callId}/detected`)
+      .then((d) => {
+        if (gone) return;
+        if (Array.isArray(d.chips)) setChips((now) => (now.length ? now : d.chips));
+        setTranslation(d.translation ?? "");
+        return d.translation ?? "";
+      })
+      .catch(() => "");
+    // The state is known once the first line was tried: ask again a few times while it is still unknown.
+    let tries = 0;
+    const again = async () => { if ((await load()) === "" && !gone && ++tries < 6) timer = setTimeout(again, 5000); };
+    let timer = setTimeout(again, 0);
+    return () => { gone = true; clearTimeout(timer); };
   }, [tid, callId, enabled]);
-  return [chips, setChips] as const;
+  return [chips, setChips, translation] as const;
 }
 
 const chipTone = (c: DetectedChip): "neutral" | "info" | "warning" | "danger" | "success" =>

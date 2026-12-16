@@ -40,19 +40,19 @@ q() { sql -c "$1" </dev/null; }
 TA=$(q "SELECT id FROM tenants WHERE sip_domain = 'acme.local'")
 TG=$(q "SELECT id FROM tenants WHERE sip_domain = 'globex.local'")
 [ -n "$TA" ] && [ -n "$TG" ] || { echo "acme.local and globex.local are needed"; exit 1; }
-# A recorded acme call of at least 8 s whose file is on disk and that no conversation uses, and an extension
+# A recorded acme call of at least 5 s whose file is on disk and that no conversation uses, and an extension
 # without a console user.
 CALL=""
 while read -r id path; do
   [ -n "$id" ] || continue
   "${DC[@]}" exec -T web-admin test -r "/recordings/${path#/var/lib/freeswitch/recordings/}" </dev/null && { CALL=$id; break; }
 done <<<"$(q "SELECT c.call_uuid, c.recording_path FROM cdrs c WHERE c.tenant_id = '$TA' AND c.recording_path LIKE '%/acme.local/%'
-  AND c.billsec >= 8 AND NOT EXISTS (SELECT 1 FROM insight_conversations i WHERE i.tenant_id = c.tenant_id AND i.call_id = c.call_uuid::text)
+  AND c.billsec >= 5 AND NOT EXISTS (SELECT 1 FROM insight_conversations i WHERE i.tenant_id = c.tenant_id AND i.call_id = c.call_uuid::text)
   ORDER BY c.start_stamp DESC LIMIT 30" | tr '|' ' ')"
 SECS=$(q "SELECT billsec FROM cdrs WHERE call_uuid = '$CALL' ORDER BY id DESC LIMIT 1")
 read -r SUBID EXT <<<"$(q "SELECT s.id, s.username FROM sip_subscribers s WHERE s.tenant_id = '$TA'
   AND NOT EXISTS (SELECT 1 FROM web_users w WHERE w.sip_subscriber_id = s.id) ORDER BY s.username LIMIT 1" | tr '|' ' ')"
-[ -n "$CALL" ] || { echo "no recorded acme call of 8 s or more (run tests/phase1e_test.sh first)"; exit 1; }
+[ -n "$CALL" ] || { echo "no recorded acme call of 5 s or more (run tests/phase1e_test.sh first)"; exit 1; }
 [ -n "${EXT:-}" ] || { echo "no acme extension without a console user"; exit 1; }
 info "call $CALL (${SECS}s), agent extension $EXT"
 

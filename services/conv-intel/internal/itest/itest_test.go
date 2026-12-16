@@ -30,6 +30,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
@@ -58,6 +59,7 @@ type env struct {
 	eng      *engine.Engine
 	gwBodies chan string
 	events   chan *nats.Msg
+	acts     *actions.Client // copilot actions; tests set BaseURL to a fake integrations service
 }
 
 func seedTenant(t *testing.T, ctx context.Context, admin *pgx.Conn, slug string) tenant {
@@ -139,6 +141,10 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 			} `json:"messages"`
 		}
 		_ = json.Unmarshal(b, &req)
+		if strings.HasSuffix(r.URL.Path, "/ai/tool_authorizations") {
+			fakeAuthorize(w, b)
+			return
+		}
 		if os.Getenv("CONV_INTEL_IT_VERBOSE") != "" && req.Route == "copilot" {
 			fmt.Fprintln(os.Stderr, "COPILOT REQUEST:", req.Messages[0].Content)
 		}
@@ -221,7 +227,8 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	}
 	bus.Start(ctx)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	e := &env{t: t, ctx: ctx, priv: priv, nc: nc, js: js, mock: speech.NewMock(nil), gwBodies: make(chan string, 1000), events: make(chan *nats.Msg, 5000)}
+	e := &env{t: t, ctx: ctx, priv: priv, nc: nc, js: js, mock: speech.NewMock(nil), gwBodies: make(chan string, 1000), events: make(chan *nats.Msg, 5000),
+		acts: &actions.Client{Token: gateway.StaticToken("svc"), CacheFor: time.Millisecond}}
 	gw := fakeGateway(realTenant, e.gwBodies)
 	t.Cleanup(gw.Close)
 
@@ -231,9 +238,10 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.TokenKey = []byte("test-media-key")
 	eng.RecordingsDir = recDir
 	eng.ModelInterval = 0
+	eng.Actions = e.acts
 	e.eng = eng
 	ver := &auth.Verifier{Issuer: "zenconnect", Audience: "conv-intel", Keys: auth.StaticKeys{"k1": pub}}
-	srv := &server.Server{Store: st, Engine: eng, Pub: bus, Verifier: ver, Log: log,
+	srv := &server.Server{Store: st, Engine: eng, Actions: e.acts, Pub: bus, Verifier: ver, Log: log,
 		Media: &media.Handler{Engine: eng, Speech: eng.Speech, Log: log},
 		STT:   &media.STT{Speech: eng.Speech, Log: log}}
 	e.srv = httptest.NewServer(srv.Handler())

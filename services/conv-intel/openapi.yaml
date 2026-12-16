@@ -213,6 +213,62 @@ paths:
                   reasons: { type: array, items: { $ref: "#/components/schemas/WrapOption" } }
         "404": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/actions:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
+    get:
+      summary: Copilot actions of a conversation (the agent of the call, supervisor, tenant_admin; P2-11)
+      description: >-
+        The action catalogue (from services/integrations), the copilot's proposals (suggestions of kind action)
+        and every decided run, oldest first. available is false when no integrations service or AI gateway is set up.
+      responses:
+        "200":
+          description: Catalogue, proposals and runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, catalogue, proposals, runs]
+                properties:
+                  available: { type: boolean }
+                  note: { type: string }
+                  catalogue:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        description: { type: string }
+                        input_schema: { type: object }
+                        kind: { type: string, enum: [read, write] }
+                        risk: { type: string }
+                        reversible: { type: boolean }
+                        default_effect: { type: string }
+                  proposals: { type: array, items: { $ref: "#/components/schemas/Suggestion" } }
+                  runs: { type: array, items: { $ref: "#/components/schemas/CopilotAction" } }
+        "404": { $ref: "#/components/responses/Problem" }
+    post:
+      summary: Run a catalogue action under the person's permission (people only; ADR 0023 section 9)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool]
+              properties:
+                tool: { type: string }
+                arguments: { type: object }
+                customer_confirmed: { type: boolean, description: The agent ticked "Customer agreed" (meets a confirm effect) }
+                suggestion_id: { type: string, description: The proposal this run came from }
+      responses:
+        "200":
+          description: The decided run (any status; the reason says why it did not run)
+          content: { application/json: { schema: { $ref: "#/components/schemas/CopilotAction" } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /api/v1/tenants/{tenant_id}/conversations/{call_id}/suggestions/{id}/feedback:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }, { $ref: "#/components/parameters/Id" }]
     post:
@@ -918,12 +974,35 @@ components:
       type: object
       properties:
         id: { type: string }
-        kind: { type: string, enum: [reply, next_action, knowledge, compliance] }
+        kind: { type: string, enum: [reply, next_action, knowledge, compliance, action] }
         source: { type: string, enum: [rule, knowledge, model] }
         title: { type: string }
         text: { type: string }
         citations: { type: array, items: { type: object, properties: { article_id: { type: string }, title: { type: string } } } }
         useful: { type: [boolean, "null"] }
+        created_at: { type: string, format: date-time }
+        action:
+          type: object
+          description: kind action only, the proposed catalogue action and draft arguments
+          properties: { tool: { type: string }, arguments: { type: object } }
+    CopilotAction:
+      type: object
+      properties:
+        id: { type: string }
+        suggestion_id: { type: [string, "null"] }
+        tool: { type: string }
+        args_sha256: { type: string }
+        status: { type: string, enum: [succeeded, failed, refused, needs_approval, needs_confirmation] }
+        reason: { type: [string, "null"] }
+        summary: { type: string, description: The transcript chip text }
+        result: { description: The action's result (succeeded runs) }
+        run_id: { type: [string, "null"], description: services/integrations action run (write actions) }
+        grant_id: { type: [string, "null"] }
+        tool_call_id: { type: string }
+        by: { type: string }
+        by_roles: { type: array, items: { type: string } }
+        customer_confirmed: { type: boolean }
+        duration_ms: { type: integer }
         created_at: { type: string, format: date-time }
     Alert:
       type: object

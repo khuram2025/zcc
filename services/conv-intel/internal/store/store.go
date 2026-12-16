@@ -546,6 +546,15 @@ type Suggestion struct {
 	Useful    *bool      `json:"useful"`
 	CreatedAt time.Time  `json:"created_at"`
 	DedupeKey string     `json:"-"`
+	// Action is the proposal of a kind "action" suggestion (P2-11).
+	Action *ProposedAction `json:"action,omitempty"`
+}
+
+// ProposedAction is a catalogue action the copilot proposes, with draft
+// arguments the agent can change before pressing Run.
+type ProposedAction struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // AddSuggestion stores a suggestion; ok is false when the same dedupe key
@@ -555,11 +564,15 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 		g.Citations = []Citation{}
 	}
 	cit, _ := json.Marshal(g.Citations)
+	var act []byte
+	if g.Action != nil {
+		act, _ = json.Marshal(g.Action)
+	}
 	ok := false
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
-			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200)).
+		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key, action)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
+			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200), act).
 			Scan(&g.ID, &g.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -574,16 +587,20 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 func (s *Store) Suggestions(ctx context.Context, tid, convID string) ([]Suggestion, error) {
 	var out []Suggestion
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at FROM insight_suggestions
+		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at, action FROM insight_suggestions
 			WHERE conversation_id = $1 ORDER BY created_at`, convID)
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Suggestion, error) {
 			var g Suggestion
-			var cit []byte
-			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt)
+			var cit, act []byte
+			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt, &act)
 			_ = json.Unmarshal(cit, &g.Citations)
+			if len(act) > 0 {
+				g.Action = &ProposedAction{}
+				_ = json.Unmarshal(act, g.Action)
+			}
 			return g, err
 		})
 		return err

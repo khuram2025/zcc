@@ -56,6 +56,8 @@ type Claims struct {
 	CallerConfirmed bool       `json:"caller_confirmed"`
 	Approvals       []Approval `json:"approvals"`
 	Source          string     `json:"source,omitempty"`
+	// OnBehalfOf is the user who started a copilot action (P2-11), for the audit trail.
+	OnBehalfOf string `json:"on_behalf_of,omitempty"`
 }
 
 // Canonical must produce the same bytes as the AI gateway's grant.Canonical:

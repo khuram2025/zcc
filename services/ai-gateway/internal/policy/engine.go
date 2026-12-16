@@ -82,6 +82,16 @@ type CallContext struct {
 	// AgentID is the AI agent on the conversation, for a company's per-agent
 	// permissions (P3-03). Set by the runtime, never from model output.
 	AgentID string `json:"agent_id,omitempty"`
+	// OnBehalfOf is the person who started a copilot action (P2-11): the
+	// action runs under their permission as well as the copilot's. Honoured
+	// only from the copilot's own service token (service:conv-intel).
+	OnBehalfOf *Person `json:"on_behalf_of,omitempty"`
+}
+
+// Person is a signed-in user as the copilot verified them.
+type Person struct {
+	UserID string   `json:"user_id"`
+	Roles  []string `json:"roles"`
 }
 
 // Approval records a human approval.

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
@@ -28,6 +29,7 @@ import (
 type Server struct {
 	Store    *store.Store
 	Engine   *engine.Engine
+	Actions  *actions.Client // copilot actions (P2-11); nil: not set up
 	Pub      events.Publisher
 	Verifier *auth.Verifier
 	Media    *media.Handler
@@ -71,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/end", s.authed(feeders, s.endConversation))
 	mux.HandleFunc("PATCH "+t+"/conversations/{call_id}/summary", s.authed(people, s.patchSummary))
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/wrap-up", s.authed(people, s.wrapUp))
+	mux.HandleFunc("GET "+t+"/conversations/{call_id}/actions", s.authed(people, s.listActions))
+	mux.HandleFunc("POST "+t+"/conversations/{call_id}/actions", s.authed(people, s.runAction))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/feedback", s.authed(people, s.feedback))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
 

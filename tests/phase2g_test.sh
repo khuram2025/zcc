@@ -116,7 +116,8 @@ check_surge() {
   t0=$(date +%s)
   info "seeded 15 conversations about '$SURGE' in the last 6 minutes; waiting for conv-intel's check (every ${INSIGHT_TOPIC_CHECK_SECONDS:-300} s)"
   while [ $(( $(date +%s) - t0 )) -lt 370 ]; do
-    body=$(api "$TA" supervisor GET "/insights/topic-signals$Q")
+    # signals are listed by when they were raised, so the window ends after now
+    body=$(api "$TA" supervisor GET "/insights/topic-signals?from=$(date -u -d '1 hour ago' +%FT%TZ | jq -Rr @uri)&to=$(date -u -d '+1 minute' +%FT%TZ | jq -Rr @uri)")
     found=$(jq -c --arg k "$SURGE" '[.items[] | select(.topic == $k)]' <<<"$body")
     [ "$(jq length <<<"$found")" -ge 1 ] && break
     sleep 10

@@ -100,9 +100,11 @@ export function CallIntelligence() {
         </span>
         <span className="w-11 text-right text-[12px] tabular text-muted-fg">{r.share_pct.toFixed(1)}%</span>
       </span>) },
-    { key: "change", header: "vs previous", align: "right", sort: (r) => r.change_pct, cell: (r) => r.change_pct === null
-      ? <span className="text-muted-fg">–</span>
-      : <span className="tabular">{r.change_pct > 0 ? "+" : r.change_pct < 0 ? "−" : ""}{Math.abs(Math.round(r.change_pct))}%</span> },
+    { key: "change", header: "vs previous", align: "right", sort: (r) => r.change_pct, cell: (r) => {
+      if (r.change_pct === null) return <span className="text-muted-fg">–</span>;
+      const c = Math.round(r.change_pct);
+      return <span className="tabular">{c > 0 ? "+" : c < 0 ? "−" : ""}{Math.abs(c)}%</span>;
+    } },
     { key: "signal", header: "Signal", sort: (r) => r.signal, cell: (r) => (
       <StatusPill tone={SIGNAL[r.signal].tone} title={r.surge_at ? `Surge flagged ${new Date(r.surge_at).toLocaleString()}` : undefined}>{SIGNAL[r.signal].label}</StatusPill>) },
   ];
@@ -149,7 +151,7 @@ export function CallIntelligence() {
             hint={`below the pass mark · ${coached} ${coached === 1 ? "agent" : "agents"}`} />
         </div>
 
-        <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <div className="mt-4 grid gap-4 2xl:grid-cols-2">
           <Card className="min-w-0">
             <CardHeader title={<span className="inline-flex items-center gap-2"><MessagesSquare className="h-4 w-4" aria-hidden />Why customers call</span>}
               description={t && !t.previous_complete ? "There is no full previous period to compare with yet." : "Topics found by AI in each conversation, no tagging by agents."} />

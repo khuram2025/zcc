@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"strings"
@@ -80,6 +81,35 @@ func TestCompanyPermissionsEndToEnd(t *testing.T) {
 	if d := authz(copilot, "", "10", true); d["decision"] != "needs_approval" {
 		t.Fatalf("copilot: %v", d)
 	}
+	// A copilot action a person started (P2-11): the copilot's row applies (no row for the person's role), the
+	// person's approval counts only for an approver role, and the grant names the person. Another service's
+	// on_behalf_of is ignored.
+	obo := func(tok string, roles []string, approvals []map[string]string) map[string]any {
+		t.Helper()
+		calls++
+		_, body := h.do("POST", "/api/v1/tenants/"+tenantA+"/ai/tool_authorizations", tok, map[string]any{
+			"conversation_id": "c-obo-" + string(rune('a'+calls)), "tool_call": map[string]any{"id": "t-obo", "name": "issue_refund", "arguments": map[string]any{"amount": 10}},
+			"context": map[string]any{"caller_confirmed": true, "approvals": approvals,
+				"on_behalf_of": map[string]any{"user_id": "0b0c0d0e-0000-4000-8000-00000000000a", "roles": roles}}})
+		return body
+	}
+	if d := obo(copilot, []string{"agent"}, nil)["policy"].(map[string]any); d["decision"] != "needs_approval" {
+		t.Fatalf("copilot for an agent: %v", d)
+	}
+	if d := obo(copilot, []string{"agent"}, []map[string]string{{"role": "agent", "by": "0b0c0d0e-0000-4000-8000-00000000000a"}})["policy"].(map[string]any); d["decision"] != "needs_approval" {
+		t.Fatalf("an agent approved for the copilot: %v", d)
+	}
+	ob := obo(copilot, []string{"tenant_admin"}, []map[string]string{{"role": "tenant_admin", "by": "0b0c0d0e-0000-4000-8000-00000000000a"}})
+	if d := ob["policy"].(map[string]any); d["decision"] != "allow" {
+		t.Fatalf("copilot for an admin: %v", d)
+	}
+	if g, _ := ob["grant"].(string); !strings.Contains(grantPayload(t, g), `"on_behalf_of":"0b0c0d0e-0000-4000-8000-00000000000a"`) {
+		t.Fatalf("grant does not name the person: %s", grantPayload(t, g))
+	}
+	if d := obo(voice, []string{"tenant_admin"}, nil)["policy"].(map[string]any); d["decision"] != "deny" {
+		t.Fatalf("voice agent's on_behalf_of must be ignored (AI agents have no row: default deny): %v", d)
+	}
+
 	// Another company is not affected.
 	ctx := context.Background()
 	admin, _ := pgx.Connect(ctx, h.db.AdminURL)
@@ -134,4 +164,17 @@ func strs(v any) []string {
 		out = append(out, x.(string))
 	}
 	return out
+}
+
+func grantPayload(t *testing.T, g string) string {
+	t.Helper()
+	parts := strings.Split(g, ".")
+	if len(parts) != 3 {
+		t.Fatalf("grant: %q", g)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

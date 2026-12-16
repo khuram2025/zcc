@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/gateway"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/redact"
@@ -35,9 +36,11 @@ type MediaCommander interface {
 
 // Engine wires the pipeline together.
 type Engine struct {
-	Store    *store.Store
-	Pub      events.Publisher
-	Gateway  *gateway.Client
+	Store   *store.Store
+	Pub     events.Publisher
+	Gateway *gateway.Client
+	// Actions is the action catalogue the copilot proposes from (P2-11); nil: no proposals.
+	Actions  *actions.Client
 	Speech   speech.Recognizer
 	Media    MediaCommander // nil: no live audio (API and recordings only)
 	Log      *slog.Logger

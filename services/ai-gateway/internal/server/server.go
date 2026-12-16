@@ -519,6 +519,9 @@ func (s *Server) authorizeTool(w http.ResponseWriter, r *http.Request) {
 		}
 		if c := claimsFrom(r.Context()); c != nil {
 			gc.Source = c.Subject
+			if c.Subject == "service:conv-intel" && req.Context.OnBehalfOf != nil {
+				gc.OnBehalfOf = req.Context.OnBehalfOf.UserID
+			}
 		}
 		if tok, issued, err := s.Grants.Issue(gc, args); err != nil {
 			s.Log.Warn("action grant not issued", "tool", req.ToolCall.Name, "err", err)

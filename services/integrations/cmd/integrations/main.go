@@ -6,11 +6,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -110,6 +112,29 @@ func run(log *slog.Logger) error {
 		keys = k
 	} else {
 		keys = &auth.RemoteJWKS{URL: env("AUTH_JWKS_URL", "http://127.0.0.1:8090/api/v1/auth/jwks.json")}
+	}
+	// Services that sign their own tokens (ADR 0025), one <service>.json per service; each key signs only for
+	// service:<service>. Only the services in AUTH_JWKS_DIR_ONLY (default conv-intel: the copilot runs
+	// agent-started actions with its own key, P2-11) are read from the shared directory.
+	if dir := os.Getenv("AUTH_JWKS_DIR"); dir != "" {
+		var only []string
+		for _, n := range strings.Split(env("AUTH_JWKS_DIR_ONLY", "conv-intel"), ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				only = append(only, n)
+			}
+		}
+		callers := &auth.CallerDir{Dir: dir, Only: only, OnError: func(err error) { log.Error("caller keys: reload failed, keeping the last good set", "err", err) }}
+		if err := callers.Load(); err != nil {
+			return fmt.Errorf("AUTH_JWKS_DIR: %w", err)
+		}
+		if st, ok := keys.(auth.StaticKeys); ok {
+			if dup, err := auth.Overlap(ctx, st, callers); err != nil {
+				return err
+			} else if len(dup) > 0 {
+				return fmt.Errorf("AUTH_JWKS_DIR: key ids %v are also in the shared JWKS", dup)
+			}
+		}
+		keys = auth.Merged{keys, callers}
 	}
 
 	var bus events.Bus = &events.LogBus{Log: log}

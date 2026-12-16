@@ -97,6 +97,52 @@ func TestRulesTightenOnlyAndDefaultDeny(t *testing.T) {
 	}
 }
 
+// A copilot action started by a person (P2-11) runs under the person's role row and the copilot's row:
+// the stricter wins, and with neither row the "everyone" row or the default deny decides.
+func TestOnBehalfRules(t *testing.T) {
+	e := engine(t)
+	eval := func(rows []Row, roles []string, amount string, cc policy.CallContext) policy.Decision {
+		extra, _, _ := OnBehalfRules(rows, "issue_refund", roles)
+		return e.EvaluateWith("issue_refund", "c1", json.RawMessage(`{"amount":`+amount+`}`), cc, policy.Usage{}, extra)
+	}
+	ok := policy.CallContext{CallerConfirmed: true}
+	// Unmanaged tool: the file decides.
+	if extra, managed, _ := OnBehalfRules(nil, "issue_refund", []string{"agent"}); extra != nil || managed {
+		t.Fatalf("unmanaged: %v", extra)
+	}
+	// The person's role is denied: the copilot's allow does not help.
+	rows := []Row{{Tool: "issue_refund", Actor: "role:agent", Effect: "deny"}, {Tool: "issue_refund", Actor: "copilot", Effect: "allow"}}
+	if d := eval(rows, []string{"agent"}, "10", ok); d.Decision != policy.Deny {
+		t.Fatalf("role deny: %+v", d)
+	}
+	// The copilot is denied: the person's allow does not help.
+	rows = []Row{{Tool: "issue_refund", Actor: "role:agent", Effect: "allow"}, {Tool: "issue_refund", Actor: "copilot", Effect: "deny"}}
+	if d := eval(rows, []string{"agent"}, "10", ok); d.Decision != policy.Deny {
+		t.Fatalf("copilot deny: %+v", d)
+	}
+	// Only a copilot row: it applies, a person without a row is not default-denied.
+	rows = []Row{{Tool: "issue_refund", Actor: "copilot", Effect: "allow", MaxAmount: f(50)}}
+	if d := eval(rows, []string{"agent"}, "10", ok); d.Decision != policy.Allow {
+		t.Fatalf("copilot row only: %+v", d)
+	}
+	if d := eval(rows, []string{"agent"}, "60", ok); d.Decision != policy.Deny {
+		t.Fatalf("copilot limit: %+v", d)
+	}
+	// Only a supervisor row: an agent falls to the default deny, a supervisor is allowed.
+	rows = []Row{{Tool: "issue_refund", Actor: "role:supervisor", Effect: "allow"}}
+	if d := eval(rows, []string{"agent"}, "10", ok); d.Decision != policy.Deny {
+		t.Fatalf("agent without a row: %+v", d)
+	}
+	if d := eval(rows, []string{"agent", "supervisor"}, "10", ok); d.Decision != policy.Allow {
+		t.Fatalf("supervisor row: %+v", d)
+	}
+	// "Everyone" row applies when neither has a row.
+	rows = []Row{{Tool: "issue_refund", Actor: "*", Effect: "approve", ApproverRoles: []string{"supervisor"}}}
+	if d := eval(rows, []string{"agent"}, "10", ok); d.Decision != policy.NeedsApproval {
+		t.Fatalf("everyone row: %+v", d)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	if errs := Validate(Row{Tool: "issue_refund", Actor: "agent:noor", Effect: "approve", ApproverRoles: []string{"supervisor"}}); len(errs) != 0 {
 		t.Fatalf("valid row: %v", errs)

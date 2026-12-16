@@ -653,5 +653,9 @@ func (s *Store) SupervisorScope(ctx context.Context, tid, user string) (ok bool,
 		               WHERE u.username = ANY (x.extensions)), '{}')
 		  FROM access_supervisor_scope($1::uuid) x`, user).Scan(&ok, &queues, &extensions, &agents)
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Not a person of this company (a service's or a test's token): the company rule does not apply.
+		return false, nil, nil, nil, nil
+	}
 	return
 }

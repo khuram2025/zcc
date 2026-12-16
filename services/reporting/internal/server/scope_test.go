@@ -71,6 +71,11 @@ func TestSupervisorScope(t *testing.T) {
 	if mine["Bilal"] != every["Bilal"] || mine["Alice"] != sales["Alice"] || mine["Alice"] >= every["Alice"] {
 		t.Fatalf("offers by agent: %v (all %v, Sales %v)", mine, every, sales)
 	}
+	// A supervisor token for someone who is not a person of the company (a test or tool token) is not limited.
+	stranger := e.token("5c0b0000-0000-4000-8000-00000000ffff", tid, "supervisor")
+	if got := queues(stranger, byQueue); fmt.Sprint(got) != fmt.Sprint(all) {
+		t.Fatalf("unknown person: %v vs %v", got, all)
+	}
 	// Calls: through Sales or answered by its agents.
 	e.want(e.do("POST", base+"/query", sara, `{"metrics":["calls"],"period":{"preset":"last_week"}}`), 200)
 	// Sources that cannot be limited refuse, with the reason.

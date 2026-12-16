@@ -79,7 +79,10 @@ export function useOverview(tid: string) {
   });
 }
 
-export function CampaignsOverview({ tid, isAdmin, onOpen, wizardRef }: { tid: string; isAdmin: boolean; onOpen: (id: string) => void; wizardRef: React.RefObject<HTMLDivElement | null> }) {
+/** A campaign started from elsewhere, e.g. the next step of an "Ask your contact center" answer. */
+export interface CampaignPrefill { name?: string; source?: string; brief?: string }
+
+export function CampaignsOverview({ tid, isAdmin, onOpen, wizardRef, prefill }: { tid: string; isAdmin: boolean; onOpen: (id: string) => void; wizardRef: React.RefObject<HTMLDivElement | null>; prefill?: CampaignPrefill }) {
   const q = useOverview(tid);
   const [view, setView] = useState<View>("active");
   const [selected, setSelected] = useState<string | null>(null);
@@ -147,7 +150,7 @@ export function CampaignsOverview({ tid, isAdmin, onOpen, wizardRef }: { tid: st
             </div>
           )}
           <div ref={wizardRef} className="mt-auto pt-4">
-            {isAdmin ? <LaunchWizard tid={tid} onLaunched={(id) => { setSelected(id); setView("active"); }} /> : null}
+            {isAdmin ? <LaunchWizard tid={tid} prefill={prefill} onLaunched={(id) => { setSelected(id); setView("active"); }} /> : null}
           </div>
         </Card>
 
@@ -225,15 +228,15 @@ interface Draft {
   when: "now" | "at"; at: string; bestTime: boolean; attempts: string; crm: boolean; country: string; callerId: string;
 }
 
-function LaunchWizard({ tid, onLaunched }: { tid: string; onLaunched: (id: string) => void }) {
+function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (id: string) => void; prefill?: CampaignPrefill }) {
   const qc = useQueryClient();
   const agents = useRegistryAgents(tid);
   const queues = useQuery({ queryKey: ["acd", tid, "queues"], queryFn: () => svc<{ items: AcdQueue[] }>("acd", `tenants/${tid}/queues?limit=200`) });
-  const [step, setStep] = useState<Step | null>(null);
+  const [step, setStep] = useState<Step | null>(prefill ? 1 : null);
   const [warnings, setWarnings] = useState<Array<{ code: string; message: string }> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [d, setD] = useState<Draft>({
-    name: "", source: "", records: [], file: "", who: "ai", agent: "", queue: "", mode: "progressive", language: "", brief: "",
+    name: slug(prefill?.name ?? ""), source: (prefill?.source ?? "").slice(0, 60), records: [], file: "", who: "ai", agent: "", queue: "", mode: "progressive", language: "", brief: (prefill?.brief ?? "").slice(0, 1000),
     when: "now", at: "", bestTime: true, attempts: "3", crm: true, country: "SA", callerId: "",
   });
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((s) => ({ ...s, [k]: v }));

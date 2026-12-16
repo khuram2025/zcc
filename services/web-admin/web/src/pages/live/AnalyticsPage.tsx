@@ -1,12 +1,15 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarRange, Headset, LayoutDashboard, ListOrdered, MessagesSquare, PhoneCall } from "lucide-react";
+import { CalendarRange, Headset, Sparkles, LayoutDashboard, ListOrdered, MessagesSquare, PhoneCall } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { useTenantId } from "@/lib/session";
+import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import { ServiceGate } from "@/lib/svc";
 import { PERIODS, QUICK, rangeText, type PeriodSel, type TimePeriod } from "@/lib/analytics";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { AskContactCenter } from "@/components/AskContactCenter";
 import { OverviewSection } from "@/components/analytics/OverviewSection";
 import { QueuesSection } from "@/components/analytics/QueuesSection";
 import { AgentsSection } from "@/components/analytics/AgentsSection";
@@ -48,6 +51,10 @@ export function AnalyticsPage() {
   const go = (s: Section, extra: Record<string, string | null> = {}) => nav({ section: s, queue: null, agent: null, extension: null, ...extra });
 
   const current = SECTIONS.find((s) => s.id === section)!;
+  const { data: me } = useMe();
+  const roles = rolesIn(me);
+  const canAsk = roles.has("supervisor") || roles.has("tenant_admin");
+  const [asking, setAsking] = useState(false);
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-8">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
@@ -55,8 +62,17 @@ export function AnalyticsPage() {
           <h1 className="text-[22px] font-semibold tracking-tight">Analytics</h1>
           <p className="mt-1 text-[13.5px] text-muted-fg">{current.hint}.</p>
         </div>
-        <PeriodPicker sel={sel} onChange={(tp, from, to) => nav({ time_period: tp, from: from ?? null, to: to ?? null })} />
+        <div className="flex flex-wrap items-start gap-2">
+          {canAsk && <Button variant="secondary" onClick={() => setAsking(true)}><Sparkles className="h-4 w-4 text-ai" />Ask AI</Button>}
+          <PeriodPicker sel={sel} onChange={(tp, from, to) => nav({ time_period: tp, from: from ?? null, to: to ?? null })} />
+        </div>
       </div>
+      {canAsk && (
+        <Dialog open={asking} onOpenChange={setAsking} wide title="Ask your contact center"
+          description="Numbers come from the reports, reasons from the conversations. Every answer shows its sources.">
+          <AskContactCenter compact autoFocus className="border-0 bg-transparent p-0" />
+        </Dialog>
+      )}
 
       <nav className="mb-5 flex gap-1 overflow-x-auto border-b border-border scroll-thin" role="tablist" aria-label="Analytics sections">
         {SECTIONS.map((s) => (

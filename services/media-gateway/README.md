@@ -15,7 +15,8 @@ and copilot (listen). Contract: `docs/adr/0004-pbx-events.md` §7; measurements:
   The runtime ends a session with `{type:"end", reason, outcome}`; a close without it
   makes pbx-control run the fallback (ADR 0011). The gateway pings the runtime every
   `WS_PING_INTERVAL_S` (1 s) and ends the stream when a pong is `WS_PING_TIMEOUT_S` (1.5 s)
-  late, so a hung runtime is noticed as fast as a dead one (build plan P2-07).
+  late, waiting at most `WS_CLOSE_TIMEOUT_S` (0.5 s) for the close handshake, so a hung
+  runtime is noticed as fast as a dead one (build plan P2-07).
 - Bidirectional return audio: play-out buffer capped at 100 ms, `clear` empties it at
   once, `mark` echoed when reached.
 - Control API (loopback only): `POST /streams`, `POST /streams/<id>/pause|resume`,

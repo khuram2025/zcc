@@ -16,6 +16,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
 import { cn } from "@/lib/cn";
+import { AskContactCenter } from "@/components/AskContactCenter";
 
 const ci = (tid: string, path: string) => `tenants/${tid}/${path}`;
 type Period = "7" | "30" | "90";
@@ -138,6 +139,7 @@ export function CallIntelligence() {
         }
       />
       <ServiceGate service="conv-intel">
+        <AskContactCenter className="mb-4" />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           <KpiTile label="Conversations analysed" value={t?.conversations ?? null} icon={<MessagesSquare />} loading={topics.isLoading}
             hint={`${langLabel === "All languages" ? "all languages" : langLabel} · last ${days} days`} />

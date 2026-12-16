@@ -45,6 +45,8 @@ export const SERVICES: Record<string, ServiceDef> = {
   recordings: { aud: "recordings", port: 8108, platformRole: true, publicGets: ["recording-policy/default"] },
   // Live AI calls and the AI agent catalogue (voice/sessions, voice/agents); supervisors watch and take over.
   "voice-agent": { aud: "voice-agent", port: 8101 },
+  // Appliance operations (P6): System status, alerts, logs, support bundle, backups, licence, settings history.
+  ops: { aud: "ops", port: 8110, platformRole: true },
 };
 
 /** Base URL for a service: <NAME>_URL (e.g. IVR_STUDIO_URL), else http://<name>:<port> in production. */

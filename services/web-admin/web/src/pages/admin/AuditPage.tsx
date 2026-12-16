@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
+import { Activity, Download, FileClock, Search, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorText } from "@/lib/api";
-import { useTenantId } from "@/lib/session";
+import { tenantPath, useTenantId } from "@/lib/session";
 import type { Page } from "@/lib/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -153,6 +154,7 @@ function IntegrityCard({ tid }: { tid: string }) {
 
 export function AuditPage() {
   const tid = useTenantId();
+  const navigate = useNavigate();
   const [text, setText] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -175,7 +177,8 @@ export function AuditPage() {
   const rows = query.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <PageHeader title="Audit log" description="Who did what, and when: people, AI agents and the copilot. Entries cannot be edited or deleted, and a nightly check proves it." />
+      <PageHeader title="Audit log" description="Who did what, and when: people, AI agents and the copilot. Entries cannot be edited or deleted, and a nightly check proves it."
+        actions={<Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit/system?tab=history"))}><Activity className="size-4" /> System and settings history</Button>} />
       <IntegrityCard tid={tid} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">

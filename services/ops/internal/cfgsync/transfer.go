@@ -36,10 +36,47 @@ type Export struct {
 	SHA256     string         `json:"sha256"` // of the tables, so a damaged or edited file is noticed
 }
 
+// tablesHash is the SHA-256 of the tables with numbers in one form, so a file that went through a
+// JSON parser that rewrites numbers (80.50 -> 80.5) still matches.
 func tablesHash(ts []ExportTable) string {
-	b, _ := json.Marshal(ts)
+	b, _ := json.Marshal(normNumbers(ts))
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func normNumbers(ts []ExportTable) []ExportTable {
+	out := make([]ExportTable, len(ts))
+	for i, t := range ts {
+		out[i] = t
+		out[i].Rows = make([]map[string]any, len(t.Rows))
+		for j, r := range t.Rows {
+			out[i].Rows[j], _ = normValue(r).(map[string]any)
+		}
+	}
+	return out
+}
+
+func normValue(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if f, err := x.Float64(); err == nil {
+			return f
+		}
+		return string(x)
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			m[k] = normValue(e)
+		}
+		return m
+	case []any:
+		a := make([]any, len(x))
+		for i, e := range x {
+			a[i] = normValue(e)
+		}
+		return a
+	}
+	return v
 }
 
 // Export reads every exportable settings table of a company. Secret columns are left out (a target

@@ -293,6 +293,23 @@ func TestExportImportOnSecondAppliance(t *testing.T) {
 		t.Fatalf("re-import: %+v %v", again, err)
 	}
 
+	// A file whose numbers were rewritten by another JSON parser (80.50 -> 80.5) still matches.
+	var viaJS Export
+	if err := json.Unmarshal(raw, &viaJS); err != nil { // float64 numbers, as a browser would
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "80.50") {
+		t.Fatal("expected numeric 80.50 in the export")
+	}
+	rb, _ := json.Marshal(viaJS)
+	var viaJSNum Export
+	dec = json.NewDecoder(strings.NewReader(string(rb)))
+	dec.UseNumber()
+	dec.Decode(&viaJSNum)
+	if _, err := b.Import(ctx, globex, admin, &viaJSNum, true, true); err != nil {
+		t.Fatalf("re-encoded numbers: %v", err)
+	}
+
 	// A changed file is refused.
 	file.Tables[0].Rows = append(file.Tables[0].Rows, map[string]any{"id": "x"})
 	if _, err := b.Import(ctx, globex, admin, &file, true, false); !errors.Is(err, ErrBadExport) {

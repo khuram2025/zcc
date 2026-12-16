@@ -104,21 +104,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/scorecards", s.authed(qa, s.createScorecard))
 	mux.HandleFunc("GET "+t+"/scorecards/{id}", s.authed(qa, s.getScorecard))
 	mux.HandleFunc("PATCH "+t+"/scorecards/{id}", s.authed(qa, s.patchScorecard))
-	mux.HandleFunc("GET "+t+"/scorecards/{id}/calibration", s.authed(qa, s.calibration))
+	mux.HandleFunc("GET "+t+"/scorecards/{id}/calibration", s.authed(qa, notLimited(s.calibration)))
 
 	mux.HandleFunc("GET "+t+"/transcripts/search", s.authed(people, s.searchTranscripts))
 	mux.HandleFunc("GET "+t+"/quality/agents", s.authed(people, s.agentScores))
-	mux.HandleFunc("GET "+t+"/quality/coverage", s.authed(qa, s.qualityCoverage))
-	mux.HandleFunc("GET "+t+"/quality/ai-agents", s.authed(qa, s.aiAgentScores))
-	mux.HandleFunc("GET "+t+"/quality/agreement", s.authed(qa, s.qualityAgreement))
-	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(qa, s.insightsOverview))
-	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(qa, s.topics))
-	mux.HandleFunc("GET "+t+"/insights/mood", s.authed(qa, s.mood))
-	mux.HandleFunc("GET "+t+"/insights/topic-signals", s.authed(qa, s.topicSignals))
-	mux.HandleFunc("GET "+t+"/insights/topics/{key}/conversations", s.authed(qa, s.topicConversations))
-	mux.HandleFunc("GET "+t+"/insights/topics/{key}/audience", s.authed(qa, s.topicAudience))
-	mux.HandleFunc("POST "+t+"/ask/why", s.authed(sup, s.askWhy))
-	mux.HandleFunc("GET "+t+"/insights/managed-topics", s.authed(qa, s.listManagedTopics))
+	mux.HandleFunc("GET "+t+"/quality/coverage", s.authed(qa, notLimited(s.qualityCoverage)))
+	mux.HandleFunc("GET "+t+"/quality/ai-agents", s.authed(qa, notLimited(s.aiAgentScores)))
+	mux.HandleFunc("GET "+t+"/quality/agreement", s.authed(qa, notLimited(s.qualityAgreement)))
+	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(qa, notLimited(s.insightsOverview)))
+	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(qa, notLimited(s.topics)))
+	mux.HandleFunc("GET "+t+"/insights/mood", s.authed(qa, notLimited(s.mood)))
+	mux.HandleFunc("GET "+t+"/insights/topic-signals", s.authed(qa, notLimited(s.topicSignals)))
+	mux.HandleFunc("GET "+t+"/insights/topics/{key}/conversations", s.authed(qa, notLimited(s.topicConversations)))
+	mux.HandleFunc("GET "+t+"/insights/topics/{key}/audience", s.authed(qa, notLimited(s.topicAudience)))
+	mux.HandleFunc("POST "+t+"/ask/why", s.authed(sup, notLimited(s.askWhy)))
+	mux.HandleFunc("GET "+t+"/insights/managed-topics", s.authed(qa, notLimited(s.listManagedTopics)))
 	mux.HandleFunc("PUT "+t+"/insights/managed-topics/{key}", s.authed(admin, s.putManagedTopic))
 	mux.HandleFunc("DELETE "+t+"/insights/managed-topics/{key}", s.authed(admin, s.deleteManagedTopic))
 
@@ -197,7 +197,49 @@ func (s *Server) authed(allow access, h http.HandlerFunc) http.HandlerFunc {
 			problem(w, 404, "not_found", "Not found", "")
 			return
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
+		ctx := context.WithValue(r.Context(), ctxKey{}, c)
+		if limitable(c) {
+			// A supervisor may be limited to their own queues (migration 115): look it up once per request.
+			limited, queues, exts, err := s.Store.SupervisorScope(ctx, tid, c.Subject)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			if limited {
+				ctx = context.WithValue(ctx, scopeKey{}, &supScope{queues: queues, exts: exts})
+			}
+		}
+		h(w, r.WithContext(ctx))
+	}
+}
+
+type scopeKey struct{}
+
+// supScope is what a supervisor limited to their own queues sees: conversations through their queues or
+// handled by their agents' extensions (and their own), the same rule as the wallboard and reports.
+type supScope struct{ queues, exts []string }
+
+// limitable reports whether the caller is a person who may be limited to their own queues: a supervisor
+// who is not an administrator. Whether they are is the company's rule, read per request.
+func limitable(c *auth.Claims) bool {
+	return !c.IsService() && c.HasRole("supervisor") && !c.HasRole("tenant_admin") && !c.HasRole("platform_admin") &&
+		uuidRe.MatchString(c.Subject)
+}
+
+func scopeFrom(ctx context.Context) *supScope {
+	sc, _ := ctx.Value(scopeKey{}).(*supScope)
+	return sc
+}
+
+// notLimited refuses company-wide figures (insights, calibration, coverage) to a supervisor limited to
+// their own queues: they cannot be cut down to a queue yet, and showing company totals would leak.
+func notLimited(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if scopeFrom(r.Context()) != nil {
+			problem(w, 403, "forbidden", "Not available to supervisors limited to their own queues", "")
+			return
+		}
+		h(w, r)
 	}
 }
 
@@ -211,6 +253,9 @@ func agentOnly(c *auth.Claims) bool {
 // their own conversations, or nil for unrestricted callers.
 func (s *Server) ownExtensions(r *http.Request) ([]string, error) {
 	c := claimsFrom(r.Context())
+	if sc := scopeFrom(r.Context()); sc != nil {
+		return append([]string{}, sc.exts...), nil
+	}
 	if !agentOnly(c) {
 		return nil, nil
 	}
@@ -221,10 +266,21 @@ func (s *Server) ownExtensions(r *http.Request) ([]string, error) {
 	return exts, err
 }
 
-func (s *Server) canSee(r *http.Request, agentExt *string) (bool, error) {
+// ownQueues returns the queues a limited supervisor also sees (beyond their agents' extensions), else nil.
+func ownQueues(r *http.Request) []string {
+	if sc := scopeFrom(r.Context()); sc != nil && len(sc.queues) > 0 {
+		return sc.queues
+	}
+	return nil
+}
+
+func (s *Server) canSee(r *http.Request, agentExt, queueID *string) (bool, error) {
 	exts, err := s.ownExtensions(r)
 	if err != nil || exts == nil {
 		return err == nil, err
+	}
+	if queueID != nil && slices.Contains(ownQueues(r), *queueID) {
+		return true, nil
 	}
 	return agentExt != nil && slices.Contains(exts, *agentExt), nil
 }
@@ -302,7 +358,7 @@ func (s *Server) conversation(w http.ResponseWriter, r *http.Request) (store.Con
 		s.fail(w, err)
 		return conv, false
 	}
-	ok, err := s.canSee(r, conv.AgentExtension)
+	ok, err := s.canSee(r, conv.AgentExtension, conv.QueueID)
 	if err != nil {
 		s.fail(w, err)
 		return conv, false
@@ -408,12 +464,14 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	f.OrQueues = ownQueues(r)
 	if ext := q.Get("agent_extension"); ext != "" {
 		if own != nil && !slices.Contains(own, ext) {
 			own = []string{}
 		} else {
 			own = []string{ext}
 		}
+		f.OrQueues = nil
 	}
 	f.AgentExtensions = own
 	if c := q.Get("cursor"); c != "" {
@@ -804,12 +862,14 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	f.OrQueues = ownQueues(r)
 	if ext := q.Get("agent_extension"); ext != "" {
 		if own != nil && !slices.Contains(own, ext) {
 			own = []string{}
 		} else {
 			own = []string{ext}
 		}
+		f.OrQueues = nil
 	}
 	f.AgentExtensions = own
 	if c := q.Get("cursor"); c != "" {
@@ -842,7 +902,7 @@ func (s *Server) evaluation(w http.ResponseWriter, r *http.Request) (store.Evalu
 		s.fail(w, err)
 		return ev, false
 	}
-	ok, err := s.canSee(r, ev.AgentExtension)
+	ok, err := s.canSee(r, ev.AgentExtension, ev.QueueID)
 	if err != nil {
 		s.fail(w, err)
 		return ev, false

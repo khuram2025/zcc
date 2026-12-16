@@ -24,6 +24,12 @@ func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
 	ctx, tid := r.Context(), r.PathValue("tenant_id")
 	s.expireApprovals(ctx, tid)
 	items, err := s.Store.CopilotApprovals(ctx, tid, "")
+	if sc := scopeFrom(ctx); sc != nil && err == nil {
+		// A supervisor limited to their own queues decides only for their agents.
+		items = slices.DeleteFunc(items, func(a store.CopilotApproval) bool {
+			return a.AgentExtension == nil || !slices.Contains(sc.exts, *a.AgentExtension)
+		})
+	}
 	s.respond(w, 200, map[string]any{"items": items, "wait_s": int(s.ApprovalWait.Seconds())}, err)
 }
 
@@ -58,6 +64,10 @@ func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.Store.CopilotApproval(ctx, tid, id)
 	if err != nil {
 		s.fail(w, err)
+		return
+	}
+	if sc := scopeFrom(ctx); sc != nil && (cur.AgentExtension == nil || !slices.Contains(sc.exts, *cur.AgentExtension)) {
+		problem(w, 404, "not_found", "Not found", "")
 		return
 	}
 	if c.Subject == cur.RequestedBy {

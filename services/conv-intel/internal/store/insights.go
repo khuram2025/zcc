@@ -163,6 +163,7 @@ type SearchFilter struct {
 	Speaker         string
 	From, To        *time.Time
 	AgentExtensions []string // nil = all
+	OrQueues        []string // with AgentExtensions: also conversations through these queues
 	Limit           int
 }
 
@@ -192,7 +193,10 @@ func (s *Store) SearchTranscripts(ctx context.Context, tid string, f SearchFilte
 	if f.To != nil {
 		add("c.started_at < $%d", *f.To)
 	}
-	if f.AgentExtensions != nil {
+	if f.AgentExtensions != nil && len(f.OrQueues) > 0 {
+		args = append(args, f.AgentExtensions, f.OrQueues)
+		where = append(where, fmt.Sprintf("(c.agent_extension = ANY($%d) OR c.queue_id = ANY($%d))", len(args)-1, len(args)))
+	} else if f.AgentExtensions != nil {
 		add("c.agent_extension = ANY($%d)", f.AgentExtensions)
 	}
 	q := `SELECT c.id, c.call_id, c.channel, c.agent_extension, c.queue_id, c.direction, c.started_at, count(*) OVER (PARTITION BY c.id),

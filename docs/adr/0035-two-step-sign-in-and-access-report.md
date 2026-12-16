@@ -188,8 +188,19 @@ them; SAML is left for a customer that has only SAML.
 - Refused for them: creating, changing or running scheduled reports (403), and the forecast without a queue
   (403); a queue outside their scope answers 422 like an unknown queue. The list of queues and agents in the
   report builder holds only theirs. Report runs and exports are their own only (others' runs answer 404).
-- Still fail closed (next step): conversation intelligence, the recordings service, messaging channels,
-  coaching and Ask.
+- Still fail closed (next step): the recordings service, messaging channels, coaching and Ask.
+
+### 11. Call intelligence for supervisors limited to their own queues
+
+- Conversation intelligence, like reporting, reads `access_supervisor_scope` itself for a supervisor who is not
+  an administrator, and web-admin no longer strips the supervisor role from its tokens.
+- Cut down to their queues or their agents' extensions: the conversation list and each conversation (transcript,
+  summary, wrap-up, actions, suggestions, detected chips; 404 outside), transcript search, evaluations (list,
+  each one, reviews, disputes and resolutions), agent scores, and copilot approvals (only their agents'
+  requests; deciding another's answers 404). A filter by an agent outside their scope returns nothing.
+- Refused (403): company-wide insights (overview, topics, mood, topic signals, a topic's conversations and
+  audience), quality coverage, AI agent scores, agreement, scorecard calibration, managed topics and "why"
+  questions. Scorecards themselves (the company's forms) stay readable.
 
 ## Consequences
 

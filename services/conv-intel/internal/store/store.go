@@ -292,6 +292,23 @@ func (s *Store) ExtensionsForUser(ctx context.Context, tid, userID string) ([]st
 	return out, mapErr(err)
 }
 
+// SupervisorScope reports whether a supervisor is limited to their own queues (the company's "who
+// supervisors see" rule, migration 115) and, if so, the queue ids and agent extensions they see. The
+// database function is the one definition every service shares.
+func (s *Store) SupervisorScope(ctx context.Context, tid, userID string) (limited bool, queues, exts []string, err error) {
+	err = s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		var qs []string
+		e := tx.QueryRow(ctx, `SELECT scoped, coalesce(queue_ids::text[], '{}'), coalesce(extensions, '{}')
+			FROM access_supervisor_scope($1::uuid)`, userID).Scan(&limited, &qs, &exts)
+		queues = qs
+		return e
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil, nil
+	}
+	return limited, queues, exts, mapErr(err)
+}
+
 // ConversationByCall loads by call id.
 func (s *Store) ConversationByCall(ctx context.Context, tid, callID string) (Conversation, error) {
 	var c Conversation
@@ -317,6 +334,7 @@ func (s *Store) ConversationByID(ctx context.Context, tid, id string) (Conversat
 // ConversationFilter lists conversations.
 type ConversationFilter struct {
 	AgentExtensions []string // empty = all
+	OrQueues        []string // with AgentExtensions: also conversations through these queues
 	QueueID         string
 	Status          string
 	Limit           int
@@ -332,7 +350,10 @@ func (s *Store) ListConversations(ctx context.Context, tid string, f Conversatio
 		args = append(args, v)
 		q += fmt.Sprintf(" AND "+cond, len(args))
 	}
-	if f.AgentExtensions != nil {
+	if f.AgentExtensions != nil && len(f.OrQueues) > 0 {
+		args = append(args, f.AgentExtensions, f.OrQueues)
+		q += fmt.Sprintf(" AND (agent_extension = ANY($%d) OR queue_id = ANY($%d))", len(args)-1, len(args))
+	} else if f.AgentExtensions != nil {
 		add("agent_extension = ANY($%d)", f.AgentExtensions)
 	}
 	if f.QueueID != "" {
@@ -1397,6 +1418,7 @@ func (s *Store) Evaluation(ctx context.Context, tid, id string) (Evaluation, err
 // EvaluationFilter lists evaluations.
 type EvaluationFilter struct {
 	AgentExtensions []string
+	OrQueues        []string // with AgentExtensions: also evaluations of calls through these queues
 	CallID          string
 	Status          string
 	ScorecardID     string
@@ -1414,7 +1436,10 @@ func (s *Store) ListEvaluations(ctx context.Context, tid string, f EvaluationFil
 		args = append(args, v)
 		q += fmt.Sprintf(" AND "+cond, len(args))
 	}
-	if f.AgentExtensions != nil {
+	if f.AgentExtensions != nil && len(f.OrQueues) > 0 {
+		args = append(args, f.AgentExtensions, f.OrQueues)
+		q += fmt.Sprintf(" AND (e.agent_extension = ANY($%d) OR e.queue_id = ANY($%d))", len(args)-1, len(args))
+	} else if f.AgentExtensions != nil {
 		add("e.agent_extension = ANY($%d)", f.AgentExtensions)
 	}
 	if f.CallID != "" {

@@ -10,6 +10,8 @@
 #   live       the live snapshot holds only their queue and its agents
 #   reports    reports through the reporting service count only their queue and its agents' calls; conversation
 #              figures, schedules and the whole-company forecast refuse them
+#   intel      call intelligence lists only their queue's and agents' conversations (others 404); company-wide
+#              insights refuse them
 #   refused    coaching and Ask refuse them; out-of-scope recordings 403
 #   report     the access report marks who is limited
 #   back       back to "the whole company": everything returns at their next request
@@ -25,7 +27,7 @@ set -a; . "$COMPOSE_DIR/.env"; set +a
 LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
 WA=http://127.0.0.1:8090/api/v1
 
-ALL=(defaults rule calls live reports refused report back)
+ALL=(defaults rule calls live reports intel refused report back)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
@@ -128,6 +130,10 @@ support|1003|$SUPPORT
 own|1005|-
 EOF
 [ "${#CDR[@]}" = 4 ] || { echo "could not seed calls"; exit 1; }
+# Call intelligence: one conversation through Sales (Bob), one through Support (1003).
+q "INSERT INTO insight_conversations (tenant_id, call_id, status, agent_extension, queue_id, direction, ended_at) VALUES
+     ('$T', 'p6i-intel-sales', 'ended', '1002', '$SALES', 'inbound', now()), ('$T', 'p6i-intel-support', 'ended', '1003', '$SUPPORT', 'inbound', now())" >/dev/null ||
+  { echo "could not seed conversations"; exit 1; }
 for n in admin sara sam boss; do [ "$(login "$n" "$n.$TAG@$DOM" "$PW")" = 200 ] || { echo "$n sign-in failed"; exit 1; }; done
 
 check_defaults() {
@@ -190,6 +196,18 @@ check_reports() {
     fail reports "catalogue $rp sara $sara boss $boss conversations $conv forecast $fc schedule $sch"
 }
 
+check_intel() {
+  local l ids own other ins bins
+  l=$(http sara GET "/svc/conv-intel/tenants/$T/conversations?limit=50"); ids=$(jq -r '[.items[]?.call_id] | sort | join(",")' "$WORK/out")
+  own=$(http sara GET "/svc/conv-intel/tenants/$T/conversations/p6i-intel-sales/transcript")
+  other=$(http sara GET "/svc/conv-intel/tenants/$T/conversations/p6i-intel-support/transcript")
+  ins=$(http sara GET "/svc/conv-intel/tenants/$T/insights/overview"); bins=$(http boss GET "/svc/conv-intel/tenants/$T/insights/overview")
+  info "limited Sara: conversations $l [$ids], Sales transcript $own, Support transcript $other, insights $ins (administrator $bins)"
+  [ "$l" = 200 ] && [ "$ids" = p6i-intel-sales ] && [ "$own" = 200 ] && [ "$other" = 404 ] && [ "$ins" = 403 ] && [ "$bins" = 200 ] &&
+    pass intel "call intelligence shows only their queue's conversations (others 404); company-wide insights refuse them" ||
+    fail intel "list $l [$ids] own $own other $other insights $ins boss $bins"
+}
+
 check_refused() {
   local co ask rec bossrp
   co=$(http sara GET "/tenants/$T/coaching/moments")
@@ -223,7 +241,7 @@ check_back() {
 for c in "${CHECKS[@]}"; do
   case $c in
     defaults) check_defaults ;; rule) check_rule ;; calls) check_calls ;; live) check_live ;;
-    reports) check_reports ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
+    reports) check_reports ;; intel) check_intel ;; refused) check_refused ;; report) check_report ;; back) check_back ;;
     *) fail "$c" "unknown check" ;;
   esac
 done

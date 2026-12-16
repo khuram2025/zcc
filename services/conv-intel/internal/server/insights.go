@@ -75,7 +75,7 @@ func (s *Server) searchTranscripts(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	f.AgentExtensions = own
+	f.AgentExtensions, f.OrQueues = own, ownQueues(r)
 	hits, err := s.Store.SearchTranscripts(r.Context(), r.PathValue("tenant_id"), f)
 	if err != nil {
 		s.fail(w, err)

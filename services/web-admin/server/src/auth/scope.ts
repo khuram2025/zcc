@@ -47,10 +47,10 @@ export function scopeSnapshot<T extends Snap>(snap: T, s: SupervisorScope): T {
 /**
  * Services that cannot yet cut their answers down to a supervisor's queues: call intelligence and quality,
  * recordings, and the messaging inbox. A supervisor limited to their own queues gets no supervisor role in tokens
- * for them, so those services refuse rather than show other queues (fail closed). Reporting limits its reports
- * itself (it reads access_supervisor_scope for the token's user).
+ * for them, so those services refuse rather than show other queues (fail closed). Reporting and conversation
+ * intelligence limit their answers themselves (they read access_supervisor_scope for the token's user).
  */
-export const UNSCOPED_SERVICES: ReadonlySet<string> = new Set(["conv-intel", "recordings", "channels"]);
+export const UNSCOPED_SERVICES: ReadonlySet<string> = new Set(["recordings", "channels"]);
 
 /** Roles to put in a token for a service, given the caller's scope. */
 export function rolesForService(roles: string[], scope: SupervisorScope | null, aud: string): string[] {

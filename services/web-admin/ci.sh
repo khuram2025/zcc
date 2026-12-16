@@ -69,6 +69,10 @@ npx tsx e2e/ai-permissions.e2e.ts
 # red on the next poll, AI action feed, actions per hour, header buttons, supervisor view, axe. Stub API.
 npx tsx e2e/integrations-overview.e2e.ts
 
+# Customer satisfaction (P1-03) in Analytics > Conversations: score tiles, scores given, by channel, agent,
+# AI agent and queue, the batch's dimensions, the empty-period hint, axe. Stubbed reporting.
+npx tsx e2e/analytics-satisfaction.e2e.ts
+
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts

@@ -58,6 +58,15 @@ ended after 24 hours; `REPORTING_CONVERSATIONS=off` stops it and
 The report catalog's `conversations` source gives handled by / resolved by /
 outcome and the AI resolution rate.
 
+Satisfaction surveys (build plan P1-03, migration 078): the `surveys` source reads
+the `rpt_surveys` view, which joins the scores channels keeps (after chats,
+WhatsApp and other messaging, and after calls an AI agent resolved) with the
+post-call IVR survey scores on `rpt_conversations`. Metrics: surveys sent and
+answered, response rate (asked surveys only), average 1-5, satisfied % (4 or 5)
+and declined; by channel, agent, AI agent, queue, language, handled by and score.
+The `conversations` source's CSAT takes the AI agent's answer for a call when
+there is one, else the IVR score.
+
 ## Plain-language questions
 
 `POST /api/v1/tenants/{tid}/reporting/analytics/ask` with `{"question": "..."}`:

@@ -4,6 +4,7 @@ import { grainFor, num, seriesOf, useBatch, type PeriodSel, type Spec } from "@/
 import { formatValue } from "@/components/charts/SeriesChart";
 import { BarList, Columns, Lines, SegmentedBar, color } from "@/components/charts/analytics";
 import { Guard, KpiRow, Panel, Segmented, timeAxis, type KpiDef } from "./common";
+import { SatisfactionSection } from "./SatisfactionSection";
 
 const KPIS: KpiDef[] = [
   { key: "conversations", label: "Conversations", icon: <MessagesSquare />,
@@ -159,6 +160,8 @@ export function ConversationsSection({ tid, sel }: { tid: string; sel: PeriodSel
           </Guard>
         </Panel>
       </div>
+
+      <SatisfactionSection tid={tid} sel={sel} />
     </div>
   );
 }

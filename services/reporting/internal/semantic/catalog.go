@@ -95,6 +95,13 @@ const agentFilter = `(%[1]s.agent_id::text = ANY(%[2]s) OR %[1]s.extension = ANY
 const queueFilter = `%[1]s.queue_id IN (SELECT id FROM acd_queues WHERE id::text = ANY(%[2]s) OR name = ANY(%[2]s)
   OR number = ANY(%[2]s) OR lower(display_name) = ANY(%[3]s))`
 
+// Survey rows keep the agent and queue ids as text (an agent filter takes the id or name).
+const surveyAgentFilter = `(%[1]s.agent_id = ANY(%[2]s) OR %[1]s.agent_id IN (SELECT id::text FROM acd_agents
+  WHERE lower(display_name) = ANY(%[3]s)))`
+
+const surveyQueueFilter = `%[1]s.queue_id IN (SELECT id::text FROM acd_queues WHERE id::text = ANY(%[2]s) OR name = ANY(%[2]s)
+  OR number = ANY(%[2]s) OR lower(display_name) = ANY(%[3]s))`
+
 const waitBand = `CASE WHEN %[1]s.wait_seconds IS NULL THEN NULL
   WHEN %[1]s.wait_seconds < 10 THEN '0-10s' WHEN %[1]s.wait_seconds < 20 THEN '10-20s'
   WHEN %[1]s.wait_seconds < 30 THEN '20-30s' WHEN %[1]s.wait_seconds < 60 THEN '30-60s'
@@ -186,6 +193,8 @@ func build() *Catalog {
 			Values: []string{"ai", "agent", "none"}},
 		{Name: "conversation_outcome", Label: "Conversation outcome", Kind: DimAttribute, Description: "How the conversation ended",
 			Values: []string{"resolved", "handed_over", "abandoned", "callback", "voicemail", "failed"}},
+		{Name: "survey_score", Label: "Survey score", Kind: DimAttribute, Description: "The customer's 1-5 answer",
+			Values: []string{"1", "2", "3", "4", "5"}},
 		{Name: "scorecard", Label: "Scorecard", Kind: DimAttribute, Description: "Quality scorecard name"},
 		{Name: "evaluator", Label: "Evaluator", Kind: DimAttribute, Description: "ai or human", Values: []string{"ai", "human"}},
 		{Name: "sentiment", Label: "Customer sentiment", Kind: DimAttribute, Description: "positive, neutral or negative",
@@ -434,6 +443,11 @@ func build() *Catalog {
 	v := &Source{
 		Name: "conversations", Label: "Conversations", From: "rpt_conversations v", TimeCol: "v.started_at",
 		Description: "One row per customer conversation (an outside call, with its AI, queue and agent segments).",
+		Joins: map[string]string{
+			// The score an AI agent asked for at the end of the call (P1-03, 078); the IVR survey's is v.csat.
+			"survey": `LEFT JOIN chn_surveys sv ON sv.tenant_id = v.tenant_id AND sv.channel = 'voice'
+			           AND sv.conversation_id = v.call_id AND sv.status = 'answered'`,
+		},
 		Dims: map[string]sourceDim{
 			"channel":              {Expr: "v.channel"},
 			"direction":            {Expr: "v.direction"},
@@ -458,16 +472,49 @@ func build() *Catalog {
 		{Name: "conversation_resolution_rate_pct", Label: "Resolution rate %", Unit: UnitPercent,
 			Expr:        "round((100.0 * count(*) FILTER (WHERE v.resolved_by IN ('ai', 'agent')) / NULLIF(count(*), 0))::numeric, 1)",
 			Description: "Resolved conversations / conversations x 100"},
-		{Name: "conversations_rated", Label: "Rated conversations", Unit: UnitCount, Additive: true,
-			Expr: "count(*) FILTER (WHERE v.csat IS NOT NULL)", Description: "Conversations with a post-call survey rating"},
-		{Name: "csat_avg", Label: "Average CSAT (1-5)", Unit: UnitCount,
-			Expr: "round(avg(v.csat)::numeric, 2)", Description: "Average post-call survey rating, 1 (poor) to 5 (excellent)"},
+		{Name: "conversations_rated", Label: "Rated conversations", Unit: UnitCount, Additive: true, Needs: []string{"survey"},
+			Expr: "count(*) FILTER (WHERE coalesce(sv.score, v.csat) IS NOT NULL)", Description: "Conversations with a post-call survey rating"},
+		{Name: "csat_avg", Label: "Average CSAT (1-5)", Unit: UnitCount, Needs: []string{"survey"},
+			Expr:        "round(avg(coalesce(sv.score, v.csat))::numeric, 2)",
+			Description: "Average post-call survey rating (IVR survey, or the AI agent's question), 1 (poor) to 5 (excellent)"},
 		{Name: "fcr_rate_pct", Label: "First-contact resolution %", Unit: UnitPercent,
 			Expr:        "round((100.0 * count(*) FILTER (WHERE v.first_contact_resolution) / NULLIF(count(*) FILTER (WHERE v.first_contact_resolution IS NOT NULL), 0))::numeric, 1)",
 			Description: "Conversations resolved with no repeat contact from the same customer within the company's window (default 7 days)"},
 		{Name: "conversation_avg_handle_seconds", Label: "Average handling time", Unit: UnitSeconds,
 			Expr:        "round(avg(coalesce(v.talk_seconds, 0) + coalesce(v.ai_seconds, 0)) FILTER (WHERE v.handled_by <> 'none')::numeric, 1)",
 			Description: "Average AI plus agent time in handled conversations"},
+	})
+
+	// --- surveys: satisfaction answers on every channel (P1-03, 078 rpt_surveys) ---------------
+	sv := &Source{
+		Name: "surveys", Label: "Satisfaction surveys", From: "rpt_surveys s", TimeCol: "s.sent_at",
+		Description: "One row per survey: asked after a chat, messaging conversation or AI-handled call, or answered in the post-call IVR survey.",
+		Dims: map[string]sourceDim{
+			"channel":      {Expr: "s.channel"},
+			"language":     {Expr: "s.language"},
+			"handled_by":   {Expr: "s.handled_by"},
+			"agent":        {Expr: "s.agent_id", Filter: surveyAgentFilter},
+			"queue":        {Expr: "s.queue_id", Filter: surveyQueueFilter},
+			"ai_agent":     {Expr: "s.ai_agent"},
+			"survey_score": {Expr: "s.score::text"},
+		},
+	}
+	answeredSv := "s.score IS NOT NULL"
+	addSource(c, sv, []*Metric{
+		{Name: "surveys_sent", Label: "Surveys sent", Unit: UnitCount, Additive: true, Expr: "count(*) FILTER (WHERE s.asked)",
+			Description: "Satisfaction questions sent after a chat, messaging conversation or AI-handled call"},
+		{Name: "surveys_answered", Label: "Survey answers", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE " + answeredSv + ")", Description: "Scores given, the post-call IVR survey included"},
+		{Name: "survey_response_rate_pct", Label: "Survey response rate %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE s.asked AND " + answeredSv + ") / NULLIF(count(*) FILTER (WHERE s.asked), 0))::numeric, 1)",
+			Description: "Answered / sent x 100 (the IVR survey keeps only answers, so it is not in this rate)"},
+		{Name: "survey_csat_avg", Label: "Average satisfaction (1-5)", Unit: UnitCount,
+			Expr: "round(avg(s.score)::numeric, 2)", Description: "Average score, 1 (poor) to 5 (excellent)"},
+		{Name: "survey_satisfied_pct", Label: "Satisfied %", Unit: UnitPercent,
+			Expr:        "round((100.0 * count(*) FILTER (WHERE s.score >= 4) / NULLIF(count(*) FILTER (WHERE " + answeredSv + "), 0))::numeric, 1)",
+			Description: "Answers of 4 or 5 / answers x 100"},
+		{Name: "surveys_declined", Label: "Surveys declined", Unit: UnitCount, Additive: true,
+			Expr: "count(*) FILTER (WHERE s.status = 'declined')", Description: "Customers who said no or asked never to be surveyed"},
 	})
 
 	// --- qa: quality evaluations -------------------------------------------------------------

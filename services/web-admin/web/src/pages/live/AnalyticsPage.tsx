@@ -101,7 +101,9 @@ function PeriodPicker({ sel, onChange }: { sel: PeriodSel; onChange: (tp: TimePe
           })}
         </div>
         <div className="w-40">
+          <label htmlFor="analytics-more-periods" className="sr-only">More periods</label>
           <Select
+            id="analytics-more-periods"
             value={QUICK.includes(sel.tp) ? "" : sel.tp}
             placeholder="More periods"
             onValueChange={(v) => {

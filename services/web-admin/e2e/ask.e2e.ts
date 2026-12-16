@@ -4,7 +4,8 @@
  *   - the box sits on Call intelligence; an example chip asks its question (with the viewer's time zone);
  *   - a "why" answer: narrative, "Based on N conversations", "Sources shown", number tiles, sources that open
  *     (topic table; the conversations themselves from conv-intel; the query behind them);
- *   - the next step "Start follow-up campaign" opens Campaigns with the launch prefilled (name, source, brief);
+ *   - the next step "Start follow-up campaign" opens Campaigns with the launch prefilled (name, source, brief)
+ *     and the topic's customers loaded as the audience, the same count as the answer (P4-15);
  *   - a "what" answer from Analytics > Ask AI: numbers, "no AI used" for rule answers, the report rows and query;
  *   - a refused question shows the reason and no numbers; agents get no Ask AI button;
  *   - axe (WCAG 2.1 A/AA) light and dark at 320/768/1440 px with an answer open, and the dialog; no page errors.
@@ -78,6 +79,11 @@ const OVERVIEW = { time_zone: "Asia/Riyadh", tiles: { calls_placed_today: 0, run
   ai_handled_pct: null, ai_connected_today: 0, abandon_rate_pct: null, abandon_limit_pct: 3, live_answers_today: 0, dnc_checked_pct: 100 }, campaigns: [] };
 
 const asked: Array<Record<string, unknown>> = [];
+// The topic's customers with a phone number: as many as the answer counted (P4-15).
+const AUDIENCE = { key: "delivery_delay", label: "Delivery delay", from: FROM, to: TO, customers: 1103, truncated: false,
+  items: Array.from({ length: 1103 }, (_, i) => ({ customer_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, name: `Customer ${i + 1}`,
+    language: "en", phone: `+9665${String(10_000_000 + i)}`, conversations: 1 + (i % 3), last_contact_at: TO })) };
+const audienceAsked: string[] = [];
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   let s = "";
   for await (const c of req) s += c;
@@ -103,6 +109,10 @@ function serve(session: () => unknown): Promise<{ url: string; close: () => void
         return json(200, { ...WHAT, question: q });
       }
       if (path === `${ci}insights/topics/delivery_delay/conversations`) return json(200, CONVS);
+      if (path === `${ci}insights/topics/delivery_delay/audience`) {
+        audienceAsked.push(full);
+        return json(200, AUDIENCE);
+      }
       if (path.startsWith(ci)) {
         const rest = path.slice(ci.length);
         if (rest === "insights/topics") return json(200, { from: FROM, to: TO, previous_from: FROM, previous_complete: true, conversations: 9000, hidden: [], items: WHY.top });
@@ -187,7 +197,14 @@ try {
     await page.locator("#wz-name").waitFor();
     check(await page.locator("#wz-name").inputValue() === "delivery_delay", "campaign launch prefilled: name", await page.locator("#wz-name").inputValue());
     check((await page.locator("#wz-src").inputValue()).startsWith("Call intelligence: Delivery delay"), "campaign launch prefilled: source", await page.locator("#wz-src").inputValue());
-    check(!page.url().includes("name="), "prefill parameters are cleared from the address", page.url());
+    check(!page.url().includes("name=") && !page.url().includes("topic="), "prefill parameters are cleared from the address", page.url());
+    await page.getByTestId("topic-audience").filter({ hasText: "1,103 customers" }).waitFor({ timeout: 10_000 }).catch(() => undefined);
+    const aud = await text(page, '[data-testid="topic-audience"]');
+    check(aud.includes("1,103 customers who contacted you about Delivery delay") && !aud.includes("counted"), "campaign audience: the topic's customers, the same count as the answer", aud);
+    const box1 = await text(page, '[data-testid="launch-wizard"] button[aria-controls="wizard-step"] >> nth=0');
+    check(box1.includes("1,103 customers"), "wizard step 1 shows the audience size", box1);
+    const aq = new URLSearchParams(audienceAsked[0]?.split("?")[1] ?? "");
+    check(audienceAsked.length >= 1 && aq.get("from") === FROM && aq.get("to") === TO && aq.get("limit") === "50000", "audience loaded for the answer's period", audienceAsked);
     await page.getByRole("button", { name: /Who calls/ }).click().catch(() => undefined);
     const brief = await page.locator("#wz-brief").inputValue().catch(() => "");
     check(brief.includes("Delivery delay is rising"), "campaign launch prefilled: what the campaign is about", brief);

@@ -68,6 +68,25 @@ func TestAskWhy(t *testing.T) {
 	seed(a.id, "older history", 2, 70*day, 0, "resolved", "", "") // history from before the previous period
 	seed(b.id, "beta only topic", 12, 2*day, 0, "resolved", "", "")
 
+	// The customers behind acme's calls (P4-15): cust-0..cust-5 are customers, cust-6 was merged into cust-0,
+	// cust-5 has no phone number. So the topic's 7 contacts are 6 customers, 5 of whom can be called.
+	if _, err := admin.Exec(ctx, `
+		WITH cu AS (
+		  INSERT INTO chn_customers (tenant_id, display_name, language)
+		  SELECT $1, 'cust-' || g, 'en' FROM generate_series(0, 6) g RETURNING id, display_name),
+		ph AS (
+		  INSERT INTO chn_customer_identities (tenant_id, customer_id, kind, value)
+		  SELECT $1, id, 'phone', '+1555010' || substr(display_name, 6) FROM cu WHERE display_name NOT IN ('cust-5', 'cust-6'))
+		INSERT INTO rpt_conversations (tenant_id, conversation_id, call_id, channel, customer_id, started_at)
+		SELECT $1, gen_random_uuid(), c.call_id, 'voice', cu.id, c.started_at
+		  FROM insight_conversations c JOIN cu ON cu.display_name = c.contact_id WHERE c.tenant_id = $1`, a.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE chn_customers m SET merged_into = s.id FROM chn_customers s
+		WHERE m.tenant_id = $1 AND s.tenant_id = $1 AND m.display_name = 'cust-6' AND s.display_name = 'cust-0'`, a.id); err != nil {
+		t.Fatal(err)
+	}
+
 	ask := func(tok, tid, q string) (int, map[string]any) {
 		return e.do("POST", "/api/v1/tenants/"+tid+"/ask/why", tok, map[string]any{"question": q, "time_zone": "UTC"})
 	}
@@ -107,7 +126,7 @@ func TestAskWhy(t *testing.T) {
 			t.Errorf("sources %v", body["sources"])
 		}
 		step, _ := body["next_step"].(map[string]any)
-		if step == nil || step["kind"] != "campaign" || step["audience"].(map[string]any)["customers"].(float64) != 7 {
+		if step == nil || step["kind"] != "campaign" || step["audience"].(map[string]any)["customers"].(float64) != 5 {
 			t.Errorf("next step %v", body["next_step"])
 		}
 		if n, _ := body["narrative"].(string); n == "" {
@@ -135,6 +154,46 @@ func TestAskWhy(t *testing.T) {
 		d := body["detail"].(map[string]any)
 		if d["conversations"].(float64) != 40 || len(d["examples"].([]any)) != 40 {
 			t.Errorf("list: %v conversations, %d listed", d["conversations"], len(d["examples"].([]any)))
+		}
+	})
+
+	t.Run("the topic's campaign audience matches the answer", func(t *testing.T) {
+		_, ans := ask(supA, a.id, "Why are customers calling about late deliveries?")
+		aud := ans["next_step"].(map[string]any)["audience"].(map[string]any)
+		q := "?from=" + url.QueryEscape(aud["from"].(string)) + "&to=" + url.QueryEscape(aud["to"].(string))
+		path := "/api/v1/tenants/" + a.id + "/insights/topics/" + url.PathEscape(aud["topic"].(string)) + "/audience" + q
+		code, body := e.do("GET", path, supA, nil)
+		if code != 200 || body["customers"] != aud["customers"] || body["truncated"] != false {
+			t.Fatalf("%d %v (answer said %v)", code, body, aud["customers"])
+		}
+		items := body["items"].([]any)
+		phones := map[string]bool{}
+		for _, it := range items {
+			m := it.(map[string]any)
+			phones[m["phone"].(string)] = true
+			if m["name"] == "cust-5" || m["name"] == "cust-6" {
+				t.Errorf("not callable or merged: %v", m)
+			}
+			if m["name"] == "cust-0" && m["conversations"].(float64) < 10 {
+				t.Errorf("cust-0 should count cust-6's calls: %v", m)
+			}
+		}
+		if len(items) != 5 || len(phones) != 5 || !phones["+15550100"] {
+			t.Errorf("items %v", items)
+		}
+		if code, body := e.do("GET", path+"&limit=2", supA, nil); code != 200 || len(body["items"].([]any)) != 2 ||
+			body["customers"].(float64) != 5 || body["truncated"] != true {
+			t.Errorf("limit: %d %v", code, body)
+		}
+		if code, _ := e.do("GET", path+"&limit=0", supA, nil); code != 400 {
+			t.Errorf("limit 0: %d", code)
+		}
+		if code, _ := e.do("GET", path, agentA, nil); code != 403 {
+			t.Errorf("agent: %d", code)
+		}
+		bpath := "/api/v1/tenants/" + b.id + "/insights/topics/" + url.PathEscape(aud["topic"].(string)) + "/audience" + q
+		if code, body := e.do("GET", bpath, supB, nil); code != 200 || body["customers"].(float64) != 0 || len(body["items"].([]any)) != 0 {
+			t.Errorf("beta: %d %v", code, body)
 		}
 	})
 

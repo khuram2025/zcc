@@ -166,6 +166,10 @@ function AnswerCard({ tid, a }: { tid: string; a: AskAnswer }) {
             name: (step.audience?.topic ?? "follow_up").replace(/[^a-z0-9]+/gi, "_").toLowerCase().slice(0, 40),
             source: `Call intelligence: ${step.audience?.label ?? "topic"}${a.period?.label ? `, ${a.period.label}` : ""}`,
             brief: step.reason,
+            // The wizard loads this topic's customers for the same period, so its count matches this answer.
+            ...(step.audience?.topic && step.audience.from && step.audience.to ? {
+              topic: step.audience.topic, from: step.audience.from, to: step.audience.to, customers: String(step.audience.customers ?? ""),
+            } : {}),
           }).toString()}`))}>
             {/^offer/i.test(step.title) ? "Start offer campaign" : "Start follow-up campaign"}
           </Button>

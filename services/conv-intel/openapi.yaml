@@ -924,6 +924,64 @@ paths:
         - { name: to, in: query, schema: { type: string, format: date-time } }
       responses:
         "200": { description: "{items: [{id, topic, signal, hour_start, window_count, baseline, raised_at}]}" }
+  /api/v1/tenants/{tenant_id}/insights/topics/{key}/conversations:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: key, in: path, required: true, schema: { type: string, maxLength: 60 }, description: "topic key (folded); topics merged into it are included" }
+    get:
+      summary: >-
+        The conversations of a topic in a period (supervisors): detail {conversations, negative, positive, resolved,
+        customers, callable (customers with a phone number), languages, top_queue, examples (up to 200)}. The source
+        behind the numbers of an "Ask your contact center" topic answer.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: "{key, from, to, detail}" }
+        "403": { description: Not a supervisor }
+  /api/v1/tenants/{tenant_id}/insights/topics/{key}/audience:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: key, in: path, required: true, schema: { type: string, maxLength: 60 }, description: "topic key (folded); topics merged into it are included" }
+    get:
+      summary: >-
+        The campaign audience of a topic (P4-15, supervisors and admins; it returns phone numbers): the customers behind
+        the topic's conversations in [from, to) who have a phone number (their newest), a merged customer counted as
+        the one it was merged into, newest contact first. customers equals the "callable" count and the customers of
+        the Ask answer's next step for the same period, so the campaign launch shows the number the answer showed.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50000, default: 5000 } }
+      responses:
+        "200":
+          description: The audience
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, label, from, to, customers, truncated, items]
+                properties:
+                  key: { type: string }
+                  label: { type: string }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  customers: { type: integer, description: all customers with a phone number }
+                  truncated: { type: boolean, description: more customers than limit }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [customer_id, phone, conversations, last_contact_at]
+                      properties:
+                        customer_id: { type: string, format: uuid }
+                        name: { type: [string, "null"] }
+                        language: { type: [string, "null"] }
+                        phone: { type: string }
+                        conversations: { type: integer, description: about the topic in the period }
+                        last_contact_at: { type: string, format: date-time }
+        "400": { description: Bad period or limit }
+        "403": { description: Not a supervisor }
   /api/v1/tenants/{tenant_id}/insights/managed-topics:
     parameters: [{ $ref: "#/components/parameters/TenantId" }]
     get:

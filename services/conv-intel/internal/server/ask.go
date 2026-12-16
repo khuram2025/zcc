@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -208,6 +209,48 @@ func (s *Server) topicConversations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"key": key, "from": from, "to": to, "detail": d})
 }
 
+// topicAudience lists the customers behind a topic in a period who can be called (P4-15: a campaign from an
+// insight). Supervisors and admins only: it returns phone numbers.
+func (s *Server) topicAudience(w http.ResponseWriter, r *http.Request) {
+	from, to, ok := period(w, r)
+	if !ok {
+		return
+	}
+	tid, key := r.PathValue("tenant_id"), store.FoldTopic(r.PathValue("key"))
+	if key == "" {
+		problem(w, 422, "invalid", "A topic is needed", "")
+		return
+	}
+	lim := 5000
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 50000 {
+			problem(w, 400, "invalid", "limit: 1-50000", "")
+			return
+		}
+		lim = n
+	}
+	rows, _, _, _, err := s.topicRows(r.Context(), tid, from, to, "")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	keys, label := []string{key}, key
+	for _, t := range rows {
+		if t.Key == key {
+			keys = append(keys, t.MergedFrom...)
+			label = t.Label
+		}
+	}
+	total, items, err := s.Store.TopicAudience(r.Context(), tid, keys, from, to, lim)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"key": key, "label": label, "from": from, "to": to, "customers": total,
+		"truncated": total > len(items), "items": items})
+}
+
 func f(v float64) *float64 { return &v }
 
 func pct(n, of int) *float64 {
@@ -295,19 +338,21 @@ func moversNarrative(top, rising []store.TopicRow, convs int, compare bool, peri
 // topicStep suggests a follow-up campaign to the customers of a topic that is rising, spiking, an
 // opportunity, or leaves many customers unhappy.
 func topicStep(t store.TopicRow, d store.TopicDetail, neg *float64, p ask.Period) *askNextStep {
-	if d.Customers == 0 {
+	// The audience is the customers with a phone number (P4-15): the campaign wizard loads the same list
+	// (insights/topics/{key}/audience with this period), so its count matches this one.
+	if d.Callable == 0 {
 		return nil
 	}
-	aud := map[string]any{"topic": t.Key, "label": t.Label, "from": p.From, "to": p.To, "customers": d.Customers}
+	aud := map[string]any{"topic": t.Key, "label": t.Label, "from": p.From, "to": p.To, "customers": d.Callable}
 	switch {
 	case t.Signal == "opportunity":
-		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Offer %s to the %d customers who asked about it", t.Label, d.Customers),
+		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Offer %s to the %d customers who asked about it", t.Label, d.Callable),
 			Reason: t.Label + " is marked as a sales opportunity.", Audience: aud}
 	case t.Signal == "rising" || t.Signal == "new_spike":
-		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Follow up with the %d customers who called about %s", d.Customers, t.Label),
+		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Follow up with the %d customers who called about %s", d.Callable, t.Label),
 			Reason: t.Label + " is rising; a proactive message can answer the next callers before they call.", Audience: aud}
 	case neg != nil && *neg >= 40:
-		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Follow up with the %d customers who called about %s", d.Customers, t.Label),
+		return &askNextStep{Kind: "campaign", Title: fmt.Sprintf("Follow up with the %d customers who called about %s", d.Callable, t.Label),
 			Reason: pctText(neg) + " of them ended the call unhappy.", Audience: aud}
 	}
 	return nil

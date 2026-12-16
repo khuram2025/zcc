@@ -18,6 +18,7 @@ type TopicDetail struct {
 	WithSummary   int            `json:"with_summary"`
 	Resolved      int            `json:"resolved"`  // summary disposition "resolved"
 	Customers     int            `json:"customers"` // distinct known customers (contact id)
+	Callable      int            `json:"callable"`  // customers with a phone number: the campaign audience (P4-15)
 	Languages     map[string]int `json:"languages"`
 	TopQueue      *QueueShare    `json:"top_queue"`
 	Examples      []TopicExample `json:"examples"`
@@ -43,17 +44,72 @@ type TopicExample struct {
 	QuoteMS        *int64    `json:"quote_ms"` // where it is in the call
 }
 
-// TopicConversations describes the conversations found under any of keys (folded topic keys) in [from, to).
-func (s *Store) TopicConversations(ctx context.Context, tid string, keys []string, from, to time.Time, examples int) (TopicDetail, error) {
-	d := TopicDetail{Languages: map[string]int{}, Examples: []TopicExample{}}
+// audienceSQL follows a topic's conversations (CTE c) to the customers behind them (P4-15): the conversation
+// facts' customer (070: voice callers are customers), a merged customer counted as the one it was merged into,
+// and only customers with a phone number (their newest). CTE a: customer_id, name, language, phone, conversations,
+// last_at. The same rows give the answer's count and the campaign's list, so the two always agree.
+const audienceSQL = `,
+			k AS (
+			  SELECT coalesce(cu.merged_into, cu.id) AS customer_id, count(*) AS n, max(c.started_at) AS last_at
+			    FROM c JOIN rpt_conversations r ON r.tenant_id = app_current_tenant() AND r.call_id = c.call_id
+			    JOIN chn_customers cu ON cu.id = r.customer_id
+			   GROUP BY 1),
+			a AS (
+			  SELECT k.customer_id, m.display_name, m.language, p.value AS phone, k.n, k.last_at
+			    FROM k JOIN chn_customers m ON m.id = k.customer_id AND m.merged_into IS NULL
+			    JOIN LATERAL (SELECT i.value FROM chn_customer_identities i
+			                   WHERE i.customer_id = k.customer_id AND i.kind = 'phone' ORDER BY i.created_at DESC LIMIT 1) p ON true)`
+
+// AudienceMember is one customer of a topic's campaign audience.
+type AudienceMember struct {
+	CustomerID    string    `json:"customer_id"`
+	Name          *string   `json:"name"`
+	Language      *string   `json:"language"`
+	Phone         string    `json:"phone"`
+	Conversations int       `json:"conversations"` // about the topic in the period
+	LastAt        time.Time `json:"last_contact_at"`
+}
+
+// TopicAudience lists the customers with a phone number behind the conversations found under any of keys
+// in [from, to), newest contact first, at most limit; total counts them all (TopicDetail.Callable).
+func (s *Store) TopicAudience(ctx context.Context, tid string, keys []string, from, to time.Time, limit int) (int, []AudienceMember, error) {
+	total, out := 0, []AudienceMember{}
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		// The conversations of the topic, once each (a conversation may carry two merged labels).
-		const conv = `WITH c AS (
+		if err := tx.QueryRow(ctx, topicConvSQL+audienceSQL+` SELECT count(*) FROM a`, from, to, keys).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, topicConvSQL+audienceSQL+`
+			SELECT customer_id::text, display_name, language, phone, n, last_at FROM a ORDER BY last_at DESC, customer_id LIMIT $4`,
+			from, to, keys, limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (AudienceMember, error) {
+			var m AudienceMember
+			return m, r.Scan(&m.CustomerID, &m.Name, &m.Language, &m.Phone, &m.Conversations, &m.LastAt)
+		})
+		return err
+	})
+	if out == nil {
+		out = []AudienceMember{}
+	}
+	return total, out, mapErr(err)
+}
+
+// topicConvSQL is CTE c of TopicConversations: the conversations of the topic in the period, once each.
+const topicConvSQL = `WITH c AS (
 			  SELECT DISTINCT c.id, c.call_id, c.channel, c.language, c.agent_extension, c.queue_id, c.contact_id,
 			         c.customer_sentiment, c.started_at
 			    FROM insight_conversations c JOIN insight_call_insights i ON i.conversation_id = c.id
 			   WHERE c.started_at >= $1 AND c.started_at < $2
 			     AND EXISTS (SELECT 1 FROM unnest(i.topics) x WHERE ` + foldSQL + ` = ANY($3)))`
+
+// TopicConversations describes the conversations found under any of keys (folded topic keys) in [from, to).
+func (s *Store) TopicConversations(ctx context.Context, tid string, keys []string, from, to time.Time, examples int) (TopicDetail, error) {
+	d := TopicDetail{Languages: map[string]int{}, Examples: []TopicExample{}}
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		// The conversations of the topic, once each (a conversation may carry two merged labels).
+		const conv = topicConvSQL
 		err := tx.QueryRow(ctx, conv+`
 			SELECT count(*), count(customer_sentiment), count(*) FILTER (WHERE customer_sentiment <= -0.25),
 			       count(*) FILTER (WHERE customer_sentiment >= 0.25), count(sm.conversation_id),
@@ -61,6 +117,9 @@ func (s *Store) TopicConversations(ctx context.Context, tid string, keys []strin
 			  FROM c LEFT JOIN insight_summaries sm ON sm.conversation_id = c.id`, from, to, keys).
 			Scan(&d.Conversations, &d.WithSentiment, &d.Negative, &d.Positive, &d.WithSummary, &d.Resolved, &d.Customers)
 		if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, conv+audienceSQL+` SELECT count(*) FROM a`, from, to, keys).Scan(&d.Callable); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, conv+` SELECT coalesce(language, ''), count(*) FROM c GROUP BY 1`, from, to, keys)

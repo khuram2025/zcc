@@ -11,7 +11,7 @@ import { ApiError, errorText } from "@/lib/api";
 import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import type { Page } from "@/lib/types";
 import { PilotBanner, PilotTools, pilotQueue, pilotDid, svc } from "./CampaignPilot";
-import { CampaignsOverview, useCallingHours, useOverview } from "./CampaignsOverview";
+import { CampaignsOverview, useCallingHours, useOverview, type CampaignPrefill } from "./CampaignsOverview";
 import { ServiceGate } from "@/lib/svc";
 import { dateTime, relative } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -120,12 +120,17 @@ export function CampaignsPage() {
   // calls per hour and the three-step launch. "New campaign" jumps to that launch.
   const wizardRef = useRef<HTMLDivElement>(null);
   const [hoursOpen, setHoursOpen] = useState(false);
-  // ?new=1&name=&source=&brief= (from an "Ask your contact center" next step) opens the launch prefilled.
-  const [prefill] = useState(() => search.get("new") === "1" && !publicPilot
-    ? { name: search.get("name") ?? "", source: search.get("source") ?? "", brief: search.get("brief") ?? "" } : undefined);
+  // ?new=1&name=&source=&brief= (from an "Ask your contact center" next step) opens the launch prefilled;
+  // &topic=&from=&to=&customers= also loads that topic's customers as the audience (P4-15).
+  const [prefill] = useState<CampaignPrefill | undefined>(() => {
+    if (search.get("new") !== "1" || publicPilot) return undefined;
+    const topic = search.get("topic"), from = search.get("from"), to = search.get("to"), n = Number(search.get("customers"));
+    return { name: search.get("name") ?? "", source: search.get("source") ?? "", brief: search.get("brief") ?? "",
+      audience: topic && from && to ? { topic, from, to, expected: Number.isFinite(n) && n > 0 ? n : undefined } : undefined };
+  });
   useEffect(() => {
     if (!prefill) return;
-    setSearch((p) => { for (const k of ["new", "name", "source", "brief"]) p.delete(k); return p; }, { replace: true });
+    setSearch((p) => { for (const k of ["new", "name", "source", "brief", "topic", "from", "to", "customers"]) p.delete(k); return p; }, { replace: true });
     const t = setTimeout(() => wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
     return () => clearTimeout(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

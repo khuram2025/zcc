@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertTriangle, BadgeCheck, Bot, Megaphone, PhoneCall, PhoneOutgoing, Rocket, ShieldCheck, Upload, Users, WandSparkles } from "lucide-react";
@@ -80,7 +80,13 @@ export function useOverview(tid: string) {
 }
 
 /** A campaign started from elsewhere, e.g. the next step of an "Ask your contact center" answer. */
-export interface CampaignPrefill { name?: string; source?: string; brief?: string }
+/** A topic's customers in a period (conv-intel insights/topics/{key}/audience); expected is the count the answer showed. */
+export interface TopicAudienceRef { topic: string; from: string; to: string; expected?: number }
+export interface CampaignPrefill { name?: string; source?: string; brief?: string; audience?: TopicAudienceRef }
+interface TopicAudience {
+  key: string; label: string; customers: number; truncated: boolean;
+  items: Array<{ customer_id: string; name: string | null; language: string | null; phone: string; conversations: number; last_contact_at: string }>;
+}
 
 export function CampaignsOverview({ tid, isAdmin, onOpen, wizardRef, prefill }: { tid: string; isAdmin: boolean; onOpen: (id: string) => void; wizardRef: React.RefObject<HTMLDivElement | null>; prefill?: CampaignPrefill }) {
   const q = useOverview(tid);
@@ -241,6 +247,24 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
   });
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((s) => ({ ...s, [k]: v }));
   const file = useRef<HTMLInputElement>(null);
+  // From an "Ask your contact center" answer (P4-15): the topic's customers with a phone number, the same
+  // list the answer counted. A CSV chosen afterwards replaces them.
+  const ref = prefill?.audience;
+  const topicAudience = useQuery({
+    queryKey: ["conv-intel", tid, "topic-audience", ref?.topic, ref?.from, ref?.to],
+    queryFn: () => svc<TopicAudience>("conv-intel", `tenants/${tid}/insights/topics/${encodeURIComponent(ref!.topic)}/audience?${new URLSearchParams({ from: ref!.from, to: ref!.to, limit: "50000" })}`),
+    enabled: !!ref, staleTime: Infinity, retry: 1,
+  });
+  useEffect(() => {
+    const a = topicAudience.data;
+    if (!a) return;
+    const records = a.items.map((m) => ({
+      phone: m.phone, external_ref: m.customer_id,
+      fields: { ...(m.name ? { Name: m.name } : {}), Topic: a.label, "Calls about it": String(m.conversations) },
+    }));
+    setD((s) => s.file ? s : { ...s, records, file: `Call intelligence: ${a.label}`, source: s.source || `Call intelligence: ${a.label}`.slice(0, 60) });
+  }, [topicAudience.data]);
+  const fromTopic = !!ref && d.file.startsWith("Call intelligence: ") && d.records.length === (topicAudience.data?.items.length ?? -1);
   const published = (agents.data?.items ?? []).filter((a) => a.status === "published");
   const queueOpts = (queues.data?.items ?? []).filter((q) => q.number && (!q.channels || q.channels.includes("voice")))
     .map((q) => ({ value: q.id, label: `${q.display_name || q.name} (${q.number})` }));
@@ -333,6 +357,18 @@ function LaunchWizard({ tid, onLaunched, prefill }: { tid: string; onLaunched: (
                 <Button variant="secondary" onClick={() => file.current?.click()}><Upload className="h-4 w-4" />{d.file ? "Choose another CSV" : "Choose CSV"}</Button>
                 <span className="text-[12.5px] text-muted-fg">{d.file ? `${d.file}: ${d.records.length.toLocaleString()} customers` : "Needs a phone column; consent_ai_voice, timezone and external_ref are read; other columns are shown to the agent."}</span>
               </div>
+              {ref && (
+                <p className="text-[12.5px] sm:col-span-2" role="status" data-testid="topic-audience">
+                  {topicAudience.isLoading ? "Loading the customers from Call intelligence…"
+                    : topicAudience.isError ? <span className="text-danger">The customers from Call intelligence could not be loaded: {errorText(topicAudience.error)}. Choose a CSV instead.</span>
+                    : topicAudience.data && fromTopic ? <>
+                        {`${topicAudience.data.customers.toLocaleString()} customers who contacted you about ${topicAudience.data.label} and have a phone number`}
+                        {ref.expected != null && ref.expected !== topicAudience.data.customers ? ` (the answer counted ${ref.expected.toLocaleString()}; new conversations came in since)` : ""}
+                        {topicAudience.data.truncated ? `. Only the newest ${topicAudience.data.items.length.toLocaleString()} are added.` : "."}
+                      </>
+                    : topicAudience.data && !fromTopic ? "Your CSV replaced the customers from Call intelligence." : null}
+                </p>
+              )}
             </div>
           )}
           {step === 2 && (

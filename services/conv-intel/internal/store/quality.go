@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"sort"
 	"time"
@@ -245,4 +246,102 @@ func round1(v *float64) *float64 {
 	}
 	r := math.Round(*v*10) / 10
 	return &r
+}
+
+// AIAgentScore is one AI agent's quality over a period (migration 100: AI-handled conversations scored).
+type AIAgentScore struct {
+	AIAgentID       string             `json:"ai_agent_id"`
+	Evaluations     int                `json:"evaluations"`
+	Conversations   int                `json:"conversations"`
+	AvgScorePct     float64            `json:"avg_score_pct"`
+	PassRate        float64            `json:"pass_rate"`
+	AutoFails       int                `json:"auto_fails"`
+	NeedsReview     int                `json:"needs_review"`
+	Contained       int                `json:"contained"`   // finished by the AI agent
+	HandedOver      int                `json:"handed_over"` // to a person
+	Abandoned       int                `json:"abandoned"`   // customer left, or the session failed
+	AvgCustomerSent *float64           `json:"avg_customer_sentiment"`
+	Sections        map[string]float64 `json:"sections"`
+	PrevAvgScorePct *float64           `json:"prev_avg_score_pct"` // the same length of time just before
+}
+
+// AIAgentScores aggregates AI agents' evaluations between from and to, per AI agent. lang ("" for all)
+// keeps conversations in that language.
+func (s *Store) AIAgentScores(ctx context.Context, tid string, from, to time.Time, lang string) ([]AIAgentScore, error) {
+	out := []AIAgentScore{}
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			WITH ev AS (
+			  SELECT e.ai_agent_id, e.conversation_id, e.score_pct, e.passed, e.auto_fail, e.needs_review, e.sections,
+			         e.customer_sentiment, c.ai_facts->>'outcome' AS outcome
+			    FROM insight_evaluations e JOIN insight_conversations c ON c.id = e.conversation_id
+			   WHERE e.ai_agent_id IS NOT NULL AND e.evaluated_at >= $1 AND e.evaluated_at < $2
+			     AND ($3::text = '' OR c.language = $3)),
+			prev AS (
+			  SELECT p.ai_agent_id, avg(p.score_pct) AS p FROM insight_evaluations p
+			   WHERE p.ai_agent_id IS NOT NULL AND p.evaluated_at >= $1 - ($2 - $1) AND p.evaluated_at < $1
+			     AND ($3::text = '' OR EXISTS (SELECT 1 FROM insight_conversations c WHERE c.id = p.conversation_id AND c.language = $3))
+			   GROUP BY p.ai_agent_id),
+			conv AS (SELECT DISTINCT ON (conversation_id) ai_agent_id, conversation_id, outcome FROM ev),
+			sec AS (
+			  SELECT ev.ai_agent_id, s->>'name' AS name, avg((s->>'score_pct')::float8) AS pct
+			    FROM ev, jsonb_array_elements(ev.sections) s
+			   WHERE s->>'score_pct' IS NOT NULL GROUP BY 1, 2)
+			SELECT ev.ai_agent_id, count(*), count(DISTINCT ev.conversation_id), avg(score_pct), avg(passed::int),
+			       sum(auto_fail::int), sum(needs_review::int),
+			       (SELECT count(*) FROM conv WHERE conv.ai_agent_id = ev.ai_agent_id AND outcome IN ('contained', 'resolved')),
+			       (SELECT count(*) FROM conv WHERE conv.ai_agent_id = ev.ai_agent_id AND outcome = 'handoff'),
+			       (SELECT count(*) FROM conv WHERE conv.ai_agent_id = ev.ai_agent_id AND outcome IN ('abandoned', 'error')),
+			       avg(customer_sentiment),
+			       (SELECT coalesce(jsonb_object_agg(name, round(pct::numeric, 1)), '{}') FROM sec WHERE sec.ai_agent_id = ev.ai_agent_id),
+			       (SELECT p FROM prev WHERE prev.ai_agent_id = ev.ai_agent_id)
+			  FROM ev GROUP BY ev.ai_agent_id ORDER BY avg(score_pct) DESC, ev.ai_agent_id`, from, to, lang)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a AIAgentScore
+			var secs []byte
+			if err := rows.Scan(&a.AIAgentID, &a.Evaluations, &a.Conversations, &a.AvgScorePct, &a.PassRate, &a.AutoFails,
+				&a.NeedsReview, &a.Contained, &a.HandedOver, &a.Abandoned, &a.AvgCustomerSent, &secs, &a.PrevAvgScorePct); err != nil {
+				return err
+			}
+			_ = json.Unmarshal(secs, &a.Sections)
+			a.AvgScorePct, a.PassRate = math.Round(a.AvgScorePct*10)/10, math.Round(a.PassRate*1000)/1000
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return out, mapErr(err)
+}
+
+// AICoverage is scoring coverage of the AI-handled conversations that ended in [from, to).
+type AICoverage struct {
+	Ended     int      `json:"ended"`
+	Scored    int      `json:"scored"`
+	ScoredPct *float64 `json:"scored_pct"`
+	Within    int      `json:"within_target"`
+	WithinPct *float64 `json:"within_target_pct"`
+}
+
+// AIHandledCoverage counts AI-handled conversations (an AI agent, no person) that ended in [from, to).
+func (s *Store) AIHandledCoverage(ctx context.Context, tid string, from, to time.Time) (AICoverage, error) {
+	var c AICoverage
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			WITH c AS (
+			  SELECT c.ended_at, (SELECT min(e.evaluated_at) FROM insight_evaluations e WHERE e.conversation_id = c.id) AS first_eval
+			    FROM insight_conversations c
+			   WHERE c.status = 'ended' AND c.ended_at >= $1 AND c.ended_at < $2
+			     AND c.ai_agent_id IS NOT NULL AND c.agent_id IS NULL AND c.agent_extension IS NULL)
+			SELECT count(*)::int, count(first_eval)::int,
+			       count(*) FILTER (WHERE first_eval IS NOT NULL AND first_eval <= ended_at + make_interval(secs => $3))::int
+			  FROM c`, from, to, ScoreWithin.Seconds()).Scan(&c.Ended, &c.Scored, &c.Within)
+	})
+	if err != nil {
+		return AICoverage{}, mapErr(err)
+	}
+	c.ScoredPct, c.WithinPct = pct(c.Scored, c.Ended), pct(c.Within, c.Scored)
+	return c, nil
 }

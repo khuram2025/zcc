@@ -268,6 +268,21 @@ func aiChatResolves(t *testing.T, e *env) {
 	if ended["reason"] != model.ClosedBot || ended["resolved_by"] != "ai" {
 		t.Fatalf("ended: %v", ended)
 	}
+	// For conversation scoring (conv-intel, migration 100): the AI session's summary on ended, counts only,
+	// and the AI agent on its messages.
+	if ai, _ := ended["ai"].(map[string]any); ai["agent_id"] != "huda" || ai["outcome"] != "resolved" || ai["tools_denied"] != float64(0) ||
+		ai["tool_calls"] == nil || ai["arguments"] != nil {
+		t.Fatalf("ended ai summary: %v", ended["ai"])
+	}
+	aiSent := 0
+	for _, m := range e.acd.find("message_sent", conv) {
+		if m["author"] == "bot" && m["ai_agent_id"] == "huda" {
+			aiSent++
+		}
+	}
+	if aiSent == 0 {
+		t.Fatalf("message_sent events carry no ai_agent_id")
+	}
 	c := e.must(e.call("GET", "/api/v1/tenants/"+tA+"/conversations/"+conv, sup, nil), 200).m(t)
 	if c["resolved_by"] != "ai" {
 		t.Fatalf("resolved_by: %v", c["resolved_by"])

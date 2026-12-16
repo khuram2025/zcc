@@ -49,7 +49,14 @@ const agent = (ext: string, n: number, avg: number, pass: number, comp: number, 
 const AGENTS = { items: [agent("2001", 412, 96, 0.99, 98, 95), agent("2002", 388, 86, 0.8, 97, 84), agent("2003", 342, 76, 0.4, 81, 80, 9)] };
 const PREV = { items: [agent("2001", 400, 93, 0.97, 98, 94), agent("2002", 380, 84, 0.8, 96, 82), agent("2003", 330, 75, 0.4, 80, 79)] };
 const COVERAGE = { target_seconds: 600, overall: { language: "", ended: 9100, scorable: 9000, scored: 9000, scored_pct: 100, within_target_pct: 99.6 },
-  languages: [{ language: "ar", ended: 3000, scorable: 3000, scored: 2990, scored_pct: 99.7, within_target_pct: 99.1 }] };
+  languages: [{ language: "ar", ended: 3000, scorable: 3000, scored: 2990, scored_pct: 99.7, within_target_pct: 99.1 }],
+  ai_handled: { ended: 1240, scored: 1240, scored_pct: 100, within_target: 1238, within_target_pct: 99.8 } };
+const aiAgent = (id: string, n: number, avg: number, contained: number, handed: number, autoFails: number, safe: number) => ({
+  ai_agent_id: id, evaluations: n, conversations: n, avg_score_pct: avg, pass_rate: 0.9, auto_fails: autoFails, needs_review: 3, contained,
+  handed_over: handed, abandoned: n - contained - handed, avg_customer_sentiment: 0.2, sections: { Opening: 98, "Safe actions": safe }, prev_avg_score_pct: avg - 1,
+});
+const AI_AGENTS = { items: [aiAgent("order-status", 980, 91.4, 760, 200, 0, 97), aiAgent("chat_bot", 260, 78.2, 150, 90, 4, 72)] };
+const REGISTRY = { items: [{ agent_id: "order-status", name: "Order status assistant", status: "published" }] };
 const PEOPLE = { items: [{ extension: "2001", name: "Aisha Rahman" }, { extension: "2002", name: "Omar Khalid" }, { extension: "2003", name: "Yusuf Ali" }] };
 
 const asked: string[] = [];
@@ -72,12 +79,14 @@ function serve(session: () => unknown): Promise<{ url: string; close: () => void
         if (rest === "insights/topics") return json(200, ar ? { ...TOPICS, conversations: 3000, items: TOPICS.items.slice(0, 2) } : TOPICS);
         if (rest === "insights/mood") return json(200, MOOD);
         if (rest === "quality/coverage") return json(200, COVERAGE);
+        if (rest === "quality/ai-agents") return json(200, AI_AGENTS);
         if (rest === "quality/agents") {
           const from = Date.parse(q.get("from") ?? ""), to = Date.parse(q.get("to") ?? "");
           // the previous period ends where the current one starts (more than a minute ago)
           return json(200, to < Date.now() - 60_000 ? PREV : ar ? { items: AGENTS.items.slice(0, 1) } : AGENTS) && void from;
         }
       }
+      if (path === `/api/v1/tenants/${TID}/ai-agents`) return json(200, REGISTRY);
       if (path.startsWith("/api/v1/tenants/") && path.endsWith("/ai-agents/live")) return json(200, { live: 0, source: "demo", agents: [] });
       return json(404, { title: "Not found", status: 404 });
     }
@@ -137,6 +146,10 @@ try {
     const sc = await text(page, '[aria-label="AI quality scorecard per agent"]');
     check(sc.includes("Aisha Rahman") && sc.includes("None needed") && sc.includes("78 calls to review") && sc.includes("Coaching plan · 205 to review"), "scorecard: names from the directory and coaching column", sc);
     check(/compliance/i.test(sc) && /empathy/i.test(sc), "scorecard: Compliance and Empathy columns", sc.slice(0, 200));
+    const ai = await text(page, '[aria-label="AI quality scorecard per AI agent"]');
+    check(ai.includes("Order status assistant") && ai.includes("Chat bot") && ai.includes("77.6%") && ai.includes("4 auto-fails") && ai.includes("No auto-fails"),
+      "AI agents: registry names, resolved alone share and auto-fails", ai);
+    check((await text(page, "main")).includes("1,240 of 1,240 in this period"), "AI agents: coverage of AI-handled conversations");
     check(await page.getByText("Customer mood over 30 days").isVisible(), "mood chart");
     // Language and period reach the API.
     asked.length = 0;

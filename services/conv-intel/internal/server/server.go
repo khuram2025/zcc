@@ -54,8 +54,11 @@ func (s *Server) Handler() http.Handler {
 	if s.Media != nil {
 		mux.Handle("GET /media/v1/streams", s.Media)
 	}
-	mux.HandleFunc("GET /api/v1/scorecards/template", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/scorecards/template", func(w http.ResponseWriter, r *http.Request) {
 		sc := qa.Default()
+		if r.URL.Query().Get("applies_to") == "ai_agents" {
+			sc = qa.DefaultAI()
+		}
 		_ = sc.Validate()
 		writeJSON(w, 200, sc)
 	})
@@ -101,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/transcripts/search", s.authed(people, s.searchTranscripts))
 	mux.HandleFunc("GET "+t+"/quality/agents", s.authed(people, s.agentScores))
 	mux.HandleFunc("GET "+t+"/quality/coverage", s.authed(sup, s.qualityCoverage))
+	mux.HandleFunc("GET "+t+"/quality/ai-agents", s.authed(sup, s.aiAgentScores))
 	mux.HandleFunc("GET "+t+"/quality/agreement", s.authed(sup, s.qualityAgreement))
 	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(sup, s.insightsOverview))
 	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(sup, s.topics))
@@ -737,6 +741,15 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 		b := v == "true"
 		f.NeedsReview = &b
 	}
+	f.AIAgentID, f.HandledBy = q.Get("ai_agent_id"), q.Get("handled_by")
+	if f.HandledBy != "" && f.HandledBy != "ai" && f.HandledBy != "people" {
+		problem(w, 400, "invalid", "handled_by: ai or people", "")
+		return
+	}
+	if len(f.AIAgentID) > 100 {
+		problem(w, 400, "invalid", "ai_agent_id: at most 100 characters", "")
+		return
+	}
 	own, err := s.ownExtensions(r)
 	if err != nil {
 		s.fail(w, err)
@@ -924,6 +937,20 @@ type scorecardIn struct {
 	Active     *bool         `json:"active"`
 	IsDefault  *bool         `json:"is_default"`
 	QueueIDs   []string      `json:"queue_ids"`
+	AppliesTo  *string       `json:"applies_to"`   // agents (default) or ai_agents; fixed at creation
+	AIAgentIDs []string      `json:"ai_agent_ids"` // ai_agents scorecards only
+}
+
+func checkAIAgentIDs(ids []string) string {
+	if len(ids) > 100 {
+		return "ai_agent_ids: at most 100"
+	}
+	for _, id := range ids {
+		if id == "" || len(id) > 100 {
+			return "ai_agent_ids: 1-100 characters each"
+		}
+	}
+	return ""
 }
 
 func (s *Server) listScorecards(w http.ResponseWriter, r *http.Request) {
@@ -951,9 +978,28 @@ func (s *Server) createScorecard(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "invalid", "queue_ids: at most 100", "")
 		return
 	}
+	scope := store.Scope{AppliesTo: store.ForAgents, AIAgentIDs: in.AIAgentIDs}
+	if in.AppliesTo != nil {
+		scope.AppliesTo = *in.AppliesTo
+	}
+	switch {
+	case scope.AppliesTo != store.ForAgents && scope.AppliesTo != store.ForAIAgents:
+		problem(w, 422, "invalid", "applies_to: agents or ai_agents", "")
+		return
+	case scope.AppliesTo == store.ForAgents && len(in.AIAgentIDs) > 0:
+		problem(w, 422, "invalid", "ai_agent_ids: only for applies_to ai_agents", "")
+		return
+	case scope.AppliesTo == store.ForAIAgents && len(in.QueueIDs) > 0:
+		problem(w, 422, "invalid", "queue_ids: only for applies_to agents (AI agent scorecards use ai_agent_ids)", "")
+		return
+	}
+	if msg := checkAIAgentIDs(in.AIAgentIDs); msg != "" {
+		problem(w, 422, "invalid", msg, "")
+		return
+	}
 	active := in.Active == nil || *in.Active
 	isDefault := in.IsDefault != nil && *in.IsDefault
-	out, err := s.Store.CreateScorecard(r.Context(), r.PathValue("tenant_id"), *in.Definition, active, isDefault, in.QueueIDs, claimsFrom(r.Context()).Subject)
+	out, err := s.Store.CreateScorecard(r.Context(), r.PathValue("tenant_id"), *in.Definition, active, isDefault, in.QueueIDs, scope, claimsFrom(r.Context()).Subject)
 	if errors.Is(err, store.ErrConflict) {
 		problem(w, 409, "scorecard_exists", "A scorecard with this name exists", "")
 		return
@@ -977,7 +1023,30 @@ func (s *Server) patchScorecard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := s.Store.UpdateScorecard(r.Context(), r.PathValue("tenant_id"), r.PathValue("id"), in.Definition, in.Active, in.IsDefault, in.QueueIDs, claimsFrom(r.Context()).Subject)
+	tid, id := r.PathValue("tenant_id"), r.PathValue("id")
+	if in.AppliesTo != nil || in.AIAgentIDs != nil || in.QueueIDs != nil {
+		cur, err := s.Store.Scorecard(r.Context(), tid, id)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		switch {
+		case in.AppliesTo != nil && *in.AppliesTo != cur.AppliesTo:
+			problem(w, 422, "invalid", "applies_to cannot change: create a new scorecard", "")
+			return
+		case cur.AppliesTo == store.ForAgents && len(in.AIAgentIDs) > 0:
+			problem(w, 422, "invalid", "ai_agent_ids: only for applies_to ai_agents", "")
+			return
+		case cur.AppliesTo == store.ForAIAgents && len(in.QueueIDs) > 0:
+			problem(w, 422, "invalid", "queue_ids: only for applies_to agents", "")
+			return
+		}
+		if msg := checkAIAgentIDs(in.AIAgentIDs); msg != "" {
+			problem(w, 422, "invalid", msg, "")
+			return
+		}
+	}
+	out, err := s.Store.UpdateScorecard(r.Context(), tid, id, in.Definition, in.Active, in.IsDefault, in.QueueIDs, in.AIAgentIDs, claimsFrom(r.Context()).Subject)
 	if errors.Is(err, store.ErrConflict) {
 		problem(w, 409, "scorecard_exists", "A scorecard with this name exists", "")
 		return

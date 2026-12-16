@@ -85,6 +85,7 @@ export async function flagMoments(c: Tx, tid: string, days: number): Promise<num
               e.scorecard_id, e.scorecard_version
          FROM insight_evaluations e
         WHERE e.evaluated_at >= now() - make_interval(days => $2) AND (e.auto_fail OR NOT e.passed)
+          AND e.ai_agent_id IS NULL -- AI agents' evaluations (100) are not people's coaching moments
         ORDER BY e.evaluated_at DESC LIMIT 500
      ), miss AS (
        SELECT ev.*, f.criterion_id, f.reason, f.at_ms, f.quote

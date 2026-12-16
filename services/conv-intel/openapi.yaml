@@ -35,8 +35,10 @@ paths:
         "503": { description: Not ready }
   /api/v1/scorecards/template:
     get:
-      summary: The starter scorecard (English and Arabic phrases)
+      summary: The starter scorecard (English and Arabic phrases); applies_to=ai_agents gives the AI agents' one
       security: []
+      parameters:
+        - { name: applies_to, in: query, schema: { type: string, enum: [agents, ai_agents] } }
       responses:
         "200": { description: Scorecard definition, content: { application/json: { schema: { $ref: "#/components/schemas/ScorecardDefinition" } } } }
 
@@ -350,6 +352,8 @@ paths:
         - { name: scorecard_id, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { type: string, enum: [auto, reviewed, disputed, resolved] } }
         - { name: needs_review, in: query, schema: { type: boolean } }
+        - { name: handled_by, in: query, schema: { type: string, enum: [ai, people] }, description: "ai: AI agents' evaluations; people: the rest" }
+        - { name: ai_agent_id, in: query, schema: { type: string }, description: One AI agent's evaluations }
         - { $ref: "#/components/parameters/Limit" }
         - { $ref: "#/components/parameters/Cursor" }
       responses:
@@ -760,6 +764,56 @@ paths:
                   target_seconds: { type: integer }
                   overall: { $ref: "#/components/schemas/Coverage" }
                   languages: { type: array, items: { $ref: "#/components/schemas/Coverage" } }
+                  ai_handled:
+                    type: object
+                    description: Conversations an AI agent handled with no person (part of overall)
+                    properties:
+                      ended: { type: integer }
+                      scored: { type: integer }
+                      scored_pct: { type: [number, "null"] }
+                      within_target: { type: integer }
+                      within_target_pct: { type: [number, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/quality/ai-agents:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: >-
+        AI agents' quality (supervisors): conversations an AI agent handled alone (AI voice sessions, call id
+        "ai:<session id>", and chats the messaging AI agent answered with no person) are scored with the AI agents'
+        scorecards (applies_to ai_agents). One row per AI agent (registry id) over the period.
+      parameters:
+        - { name: language, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: One row per AI agent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ai_agent_id: { type: string }
+                        evaluations: { type: integer }
+                        conversations: { type: integer }
+                        avg_score_pct: { type: number }
+                        pass_rate: { type: number }
+                        auto_fails: { type: integer }
+                        needs_review: { type: integer }
+                        contained: { type: integer, description: Finished by the AI agent }
+                        handed_over: { type: integer, description: Handed to a person }
+                        abandoned: { type: integer, description: Customer left or the session failed }
+                        avg_customer_sentiment: { type: [number, "null"] }
+                        sections: { type: object, additionalProperties: { type: number } }
+                        prev_avg_score_pct: { type: [number, "null"] }
         "400": { $ref: "#/components/responses/Problem" }
 
   /api/v1/tenants/{tenant_id}/quality/agreement:
@@ -1134,6 +1188,19 @@ components:
         customer_sentiment: { type: [number, "null"] }
         redactions: { type: object, additionalProperties: { type: integer }, description: "e.g. {\"card\": 1}" }
         post_call_status: { type: string, enum: [none, pending, done, failed] }
+        ai_agent_id: { type: [string, "null"], description: The AI agent (registry id) that handled it }
+        ai_facts:
+          type: object
+          description: What the AI session reported (AI-handled conversations)
+          properties:
+            outcome: { type: string, enum: [contained, handoff, abandoned, error] }
+            handoff_reason: { type: string }
+            disclosed: { type: boolean }
+            turns: { type: integer }
+            tools_called: { type: integer }
+            tools_failed: { type: integer }
+            tools_denied: { type: integer }
+            provider_failures: { type: integer }
     Segment:
       type: object
       properties:
@@ -1243,7 +1310,7 @@ components:
       properties:
         id: { type: string, pattern: "^[a-z][a-z0-9_]{0,39}$" }
         label: { type: string }
-        method: { type: string, enum: [phrase, phrase_absent, silence, talk_ratio, sentiment_end, ai] }
+        method: { type: string, enum: [phrase, phrase_absent, silence, talk_ratio, sentiment_end, fact, ai] }
         type: { type: string, enum: [yes_no, scale], default: yes_no }
         scale_max: { type: integer, minimum: 2, maximum: 10 }
         weight: { type: number }
@@ -1255,6 +1322,10 @@ components:
         max_silence_seconds: { type: integer }
         max_agent_talk_pct: { type: number }
         min_sentiment: { type: number, description: Customer sentiment at the end of the call }
+        fact:
+          type: string
+          enum: [disclosed, contained, ended_well, handoff_explained, no_tool_errors, no_tool_denied]
+          description: "Method fact (AI agents' scorecards): a check on what the AI session reported"
         question: { type: string, description: For method ai }
         guidance: { type: string }
     ScorecardDefinition:
@@ -1281,6 +1352,8 @@ components:
         active: { type: boolean }
         is_default: { type: boolean }
         queue_ids: { type: array, items: { type: string }, description: Queues this scorecard applies to (else the default applies) }
+        applies_to: { type: string, enum: [agents, ai_agents], description: "Set at creation: people's conversations (default) or AI agents'. Each kind has its own default." }
+        ai_agent_ids: { type: array, items: { type: string }, maxItems: 100, description: "ai_agents scorecards: the AI agents it is for (else the default applies)" }
     Scorecard:
       type: object
       properties:
@@ -1290,6 +1363,8 @@ components:
         is_default: { type: boolean }
         current_version: { type: integer }
         queue_ids: { type: array, items: { type: string } }
+        applies_to: { type: string, enum: [agents, ai_agents] }
+        ai_agent_ids: { type: array, items: { type: string } }
         definition: { $ref: "#/components/schemas/ScorecardDefinition" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1314,6 +1389,7 @@ components:
         scorecard_version: { type: integer }
         agent_extension: { type: [string, "null"] }
         agent_id: { type: [string, "null"] }
+        ai_agent_id: { type: [string, "null"], description: "Set for an AI agent's conversation" }
         queue_id: { type: [string, "null"] }
         contact_id: { type: [string, "null"] }
         status: { type: string, enum: [auto, reviewed, disputed, resolved] }

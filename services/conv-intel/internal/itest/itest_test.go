@@ -222,6 +222,10 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 		"zc.*.conversation.ended"}}); err != nil {
 		t.Fatal(err)
 	}
+	// The voice runtime owns ZC_VOICE (ADR 0011 section 4).
+	if _, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{Name: "ZC_VOICE", Subjects: []string{"zc.*.voice.*"}}); err != nil {
+		t.Fatal(err)
+	}
 	st, err := store.Open(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +264,7 @@ func start(t *testing.T, realTenant string, dbURL string, recDir string) *env {
 	eng.Media = testMedia{bus: bus}
 	bus.ConsumeCalls(ctx, func(ev events.CallEvent) bool { return eng.OnCallEvent(ctx, ev) })
 	bus.ConsumeConversations(ctx, func(ev events.ConversationEvent) bool { return eng.OnConversationEvent(ctx, ev) })
+	bus.ConsumeVoice(ctx, func(ev events.VoiceEvent) bool { return eng.OnVoiceEvent(ctx, ev) })
 	go eng.Run(ctx)
 	if _, err := nc.ChanSubscribe("zc.*.insight.>", e.events); err != nil {
 		t.Fatal(err)
@@ -302,6 +307,21 @@ func (e *env) publishConversation(tid, name string, data map[string]any) {
 		"dataschema": "zc.conversation." + name + "/v1", "data": data}
 	b, _ := json.Marshal(env)
 	if _, err := e.js.Publish(e.ctx, "zc."+tid+".conversation."+name, b); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// publishVoice publishes a voice runtime event (id "" for a new one).
+func (e *env) publishVoice(tid, name, id string, data map[string]any) {
+	e.t.Helper()
+	if id == "" {
+		id = events.UUIDv7()
+	}
+	env := map[string]any{"specversion": "1.0", "id": id, "type": "zc.voice." + name, "source": "service/voice-agent",
+		"time": time.Now().UTC(), "tenantid": tid, "correlationid": data["call_id"], "datacontenttype": "application/json",
+		"dataschema": "zc.voice." + name + "/v1", "data": data}
+	b, _ := json.Marshal(env)
+	if _, err := e.js.Publish(e.ctx, "zc."+tid+".voice."+name, b); err != nil {
 		e.t.Fatal(err)
 	}
 }

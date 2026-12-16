@@ -285,7 +285,13 @@ func (e *Engine) evaluate(ctx context.Context, tid string, conv store.Conversati
 	if conv.QueueID != nil {
 		q = *conv.QueueID
 	}
-	cards, err := e.Store.ScorecardsFor(ctx, tid, q)
+	var cards []store.ScorecardRow
+	var err error
+	if conv.HandledByAI() {
+		cards, err = e.Store.ScorecardsForAI(ctx, tid, *conv.AIAgentID)
+	} else {
+		cards, err = e.Store.ScorecardsFor(ctx, tid, q)
+	}
 	if err != nil {
 		return err
 	}
@@ -294,6 +300,9 @@ func (e *Engine) evaluate(ctx context.Context, tid string, conv store.Conversati
 	for _, s := range segs {
 		in.Segments = append(in.Segments, qa.Segment{Seq: s.Seq, Speaker: s.Speaker, Text: s.Text, StartMS: s.StartMS, EndMS: s.EndMS})
 		mixed = mixed || s.Speaker == "unknown"
+	}
+	if conv.HandledByAI() {
+		aiInput(conv, &in)
 	}
 	if in.CustomerSentiment == nil && !mixed {
 		// Recording-based or API conversations: score the customer's lines now.

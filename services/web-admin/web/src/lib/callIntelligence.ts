@@ -10,7 +10,11 @@ export interface TopicRow {
 export interface TopicsResponse { from: string; to: string; previous_from: string; previous_complete: boolean; conversations: number; items: TopicRow[]; hidden: string[] }
 export interface MoodDay { day: string; conversations: number; with_mood: number; positive_pct: number | null; negative_pct: number | null }
 export interface CoverageRow { language: string; ended: number; scorable: number; scored: number; scored_pct: number | null; within_target_pct: number | null }
-export interface CoverageResponse { overall: CoverageRow; languages: CoverageRow[]; target_seconds: number }
+export interface CoverageResponse {
+  overall: CoverageRow; languages: CoverageRow[]; target_seconds: number;
+  /** Conversations an AI agent handled alone (no person), part of overall. */
+  ai_handled?: { ended: number; scored: number; scored_pct: number | null; within_target: number; within_target_pct: number | null };
+}
 
 export const SIGNAL: Record<Signal, { label: string; tone: "danger" | "success" | "info" | "neutral" }> = {
   new_spike: { label: "New spike", tone: "danger" },

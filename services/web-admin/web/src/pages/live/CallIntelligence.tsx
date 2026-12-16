@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardCheck, Download, Gauge, Languages, MessagesSquare, ShieldCheck, Smile, Sparkles, Users } from "lucide-react";
+import { AlertTriangle, Bot, ClipboardCheck, Download, Gauge, Languages, MessagesSquare, ShieldCheck, Smile, Sparkles, Users } from "lucide-react";
 import { api, errorText } from "@/lib/api";
 import { useTenantId } from "@/lib/session";
 import { svc, ServiceGate } from "@/lib/svc";
 import { viewerZone } from "@/lib/analytics";
-import { list, type AgentScore } from "@/lib/quality";
+import { list, type AIAgentScore, type AgentScore } from "@/lib/quality";
+import { useRegistryAgents } from "@/lib/aiAgentRegistry";
 import {
   LANGUAGES, PERIOD_DAYS, SIGNAL, belowPass, coaching, dayIn, exportCsv, moodShare, periods, scoreTone, section, weighted,
   type CoverageResponse, type MoodDay, type TopicsResponse,
@@ -22,6 +23,9 @@ const ci = (tid: string, path: string) => `tenants/${tid}/${path}`;
 type Period = "7" | "30" | "90";
 interface Person { extension: string; name: string }
 interface AgentRow { name: string; extension: string; row: AgentScore }
+interface AIRow { name: string; id: string; row: AIAgentScore }
+
+const pctOf = (n: number, of: number) => (of > 0 ? Math.round((n * 1000) / of) / 10 : null);
 
 const scoreCls = { success: "dark:text-emerald-300", warning: "dark:text-amber-300", danger: "dark:text-red-300", neutral: "" } as const;
 function Score({ v }: { v: number | null }) {
@@ -52,12 +56,17 @@ export function CallIntelligence() {
   const agents = useQuery({ queryKey: ["ci-agents", tid, days, lang], queryFn: () => svc<{ items: AgentScore[] | null }>("conv-intel", ci(tid, `quality/agents?${range(p.from, p.to)}`)) });
   const prevAgents = useQuery({ queryKey: ["ci-agents-prev", tid, days, lang], queryFn: () => svc<{ items: AgentScore[] | null }>("conv-intel", ci(tid, `quality/agents?${range(p.prevFrom, p.from)}`)) });
   const coverage = useQuery({ queryKey: ["ci-coverage", tid, days], queryFn: () => svc<CoverageResponse>("conv-intel", ci(tid, `quality/coverage?from=${encodeURIComponent(p.from)}&to=${encodeURIComponent(p.to)}`)) });
+  const aiAgents = useQuery({ queryKey: ["ci-ai-agents", tid, days, lang], queryFn: () => svc<{ items: AIAgentScore[] | null }>("conv-intel", ci(tid, `quality/ai-agents?${range(p.from, p.to)}`)) });
+  const registry = useRegistryAgents(tid);
   const people = useQuery({ queryKey: ["directory", tid], queryFn: () => api<{ items: Person[] }>(`/tenants/${tid}/directory?limit=500`), staleTime: 300_000 });
 
   const names = useMemo(() => new Map((people.data?.items ?? []).map((x) => [x.extension, x.name])), [people.data]);
   const rows = list(agents.data?.items);
   const prevRows = list(prevAgents.data?.items);
   const agentRows: AgentRow[] = rows.map((r) => ({ row: r, extension: r.agent_extension, name: names.get(r.agent_extension) ?? `Extension ${r.agent_extension}` }));
+  const aiNames = useMemo(() => new Map((registry.data?.items ?? []).map((a) => [a.agent_id, a.name])), [registry.data]);
+  const aiRows: AIRow[] = list(aiAgents.data?.items).map((r) => ({ row: r, id: r.ai_agent_id,
+    name: aiNames.get(r.ai_agent_id) ?? (r.ai_agent_id === "chat_bot" ? "Chat bot" : r.ai_agent_id) }));
 
   const firstDay = dayIn(p.from, zone);
   const moodDays = (mood.data?.days ?? []);
@@ -120,6 +129,23 @@ export function CallIntelligence() {
       return <span className={cn("block min-w-[96px] whitespace-normal text-[12.5px] leading-snug", c.tone === "neutral" ? "text-muted-fg" : c.tone === "danger" ? "font-medium text-danger dark:text-red-300" : "text-warning dark:text-amber-300")}>{c.text}</span>;
     } },
   ];
+  const aiCols: Array<Column<AIRow>> = [
+    { key: "agent", header: "AI agent", sort: (a) => a.name, cell: (a) => (
+      <span className="inline-flex items-center gap-2 font-medium" title={a.id}><Bot className="h-4 w-4 text-muted-fg" aria-hidden />{a.name}</span>) },
+    { key: "n", header: "Scored", align: "right", sort: (a) => a.row.conversations, cell: (a) => <span className="tabular">{a.row.conversations.toLocaleString()}</span> },
+    { key: "overall", header: "Overall", align: "right", sort: (a) => a.row.avg_score_pct, cell: (a) => <Score v={a.row.avg_score_pct} /> },
+    { key: "safety", header: "Safe actions", align: "right", priority: 2, sort: (a) => a.row.sections?.["Safe actions"] ?? null, cell: (a) => <Score v={a.row.sections?.["Safe actions"] ?? null} /> },
+    { key: "contained", header: "Resolved alone", align: "right", sort: (a) => pctOf(a.row.contained, a.row.conversations), cell: (a) => {
+      const v = pctOf(a.row.contained, a.row.conversations);
+      return <span className="tabular" title={`${a.row.contained} resolved, ${a.row.handed_over} handed to a person, ${a.row.abandoned} abandoned or failed`}>{v === null ? "–" : `${v}%`}</span>;
+    } },
+    { key: "issues", header: "Needs attention", sort: (a) => a.row.auto_fails + a.row.needs_review, cell: (a) => (
+      <span className={cn("block min-w-[96px] whitespace-normal text-[12.5px] leading-snug", a.row.auto_fails ? "font-medium text-danger dark:text-red-300" : "text-muted-fg")}>
+        {a.row.auto_fails ? `${a.row.auto_fails} auto-fail${a.row.auto_fails === 1 ? "" : "s"}` : "No auto-fails"}
+        {a.row.needs_review ? ` · ${a.row.needs_review} to review` : ""}
+      </span>) },
+  ];
+  const aiCov = coverage.data?.ai_handled;
   const labels = (mood.data?.days ?? []).filter((d) => d.day >= firstDay);
 
   return (
@@ -188,6 +214,21 @@ export function CallIntelligence() {
                 <DataTable caption="AI quality scorecard per agent" columns={agentCols} rows={agentRows} rowKey={(a) => a.extension} dense
                   initialSort={{ key: "overall", dir: "desc" }}
                   empty={<EmptyState icon={<Users />} title="No scores in this period" description="Agents appear once their conversations are scored." />} />
+              )}
+            </div>
+          </Card>
+        </div>
+        <div className="mt-4">
+          <Card className="min-w-0">
+            <CardHeader title={<span className="inline-flex items-center gap-2"><Bot className="h-4 w-4" aria-hidden />AI agents</span>}
+              description={aiCov && aiCov.ended > 0
+                ? `Conversations the AI agents handled alone, scored with the AI agent scorecard: ${aiCov.scored.toLocaleString()} of ${aiCov.ended.toLocaleString()} in this period.`
+                : "Conversations the AI agents handled alone, scored with the AI agent scorecard."} />
+            <div className="px-4 pb-4">
+              {aiAgents.isLoading ? <Skeleton className="h-40" /> : aiAgents.error ? <Problem error={aiAgents.error} /> : (
+                <DataTable caption="AI quality scorecard per AI agent" columns={aiCols} rows={aiRows} rowKey={(a) => a.id} dense
+                  initialSort={{ key: "overall", dir: "desc" }}
+                  empty={<EmptyState icon={<Bot />} title="No AI agent conversations scored in this period" description="AI agents appear once their calls and chats are scored." />} />
               )}
             </div>
           </Card>

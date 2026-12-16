@@ -216,6 +216,11 @@ func run(log *slog.Logger) error {
 			defer cancel()
 			return eng.OnConversationEvent(hctx, ev)
 		})
+		bus.ConsumeVoice(ctx, func(ev events.VoiceEvent) bool {
+			hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			return eng.OnVoiceEvent(hctx, ev)
+		})
 	}
 	go eng.Run(ctx)
 

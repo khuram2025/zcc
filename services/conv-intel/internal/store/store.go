@@ -134,18 +134,32 @@ type Conversation struct {
 	CustomerSentiment *float64       `json:"customer_sentiment"`
 	Redactions        map[string]int `json:"redactions"`
 	PostCallStatus    string         `json:"post_call_status"`
+	AIAgentID         *string        `json:"ai_agent_id"` // registry id of the AI agent that handled it (100)
+	AIFacts           *qa.Facts      `json:"ai_facts,omitempty"`
+}
+
+// HandledByAI is true for a conversation an AI agent handled with no person on it.
+func (c Conversation) HandledByAI() bool {
+	return c.AIAgentID != nil && c.AgentID == nil && c.AgentExtension == nil
 }
 
 const convCols = `id, tenant_id, call_id, channel, status, agent_extension, agent_id, queue_id, contact_id, direction,
-	language, source, started_at, ended_at, customer_sentiment, redactions, post_call_status`
+	language, source, started_at, ended_at, customer_sentiment, redactions, post_call_status, ai_agent_id, ai_facts`
 
 func scanConv(r pgx.Row) (Conversation, error) {
 	var c Conversation
-	var red []byte
+	var red, facts []byte
 	err := r.Scan(&c.ID, &c.TenantID, &c.CallID, &c.Channel, &c.Status, &c.AgentExtension, &c.AgentID, &c.QueueID,
-		&c.ContactID, &c.Direction, &c.Language, &c.Source, &c.StartedAt, &c.EndedAt, &c.CustomerSentiment, &red, &c.PostCallStatus)
+		&c.ContactID, &c.Direction, &c.Language, &c.Source, &c.StartedAt, &c.EndedAt, &c.CustomerSentiment, &red, &c.PostCallStatus,
+		&c.AIAgentID, &facts)
 	if err == nil {
 		_ = json.Unmarshal(red, &c.Redactions)
+		if len(facts) > 0 {
+			var f qa.Facts
+			if json.Unmarshal(facts, &f) == nil {
+				c.AIFacts = &f
+			}
+		}
 	}
 	return c, err
 }
@@ -155,6 +169,8 @@ type NewConversation struct {
 	CallID, Channel, Source            string
 	AgentExtension, QueueID, ContactID string
 	AgentID                            string // acd_agents.id, when known without an extension (digital)
+	AIAgentID                          string // the AI agent's registry id (AI-handled conversations)
+	Language                           string
 	Direction                          string
 	StartedAt                          time.Time
 }
@@ -191,18 +207,21 @@ func (s *Store) UpsertConversation(ctx context.Context, tid string, n NewConvers
 		}
 		var err error
 		c, err = scanConv(tx.QueryRow(ctx, `INSERT INTO insight_conversations
-			(tenant_id, call_id, channel, source, agent_extension, agent_id, queue_id, contact_id, direction, started_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			(tenant_id, call_id, channel, source, agent_extension, agent_id, queue_id, contact_id, direction, started_at,
+			 ai_agent_id, language)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (tenant_id, call_id) DO UPDATE SET
 			  agent_extension = COALESCE(insight_conversations.agent_extension, EXCLUDED.agent_extension),
 			  agent_id = COALESCE(insight_conversations.agent_id, EXCLUDED.agent_id),
+			  ai_agent_id = COALESCE(insight_conversations.ai_agent_id, EXCLUDED.ai_agent_id),
+			  language = COALESCE(insight_conversations.language, EXCLUDED.language),
 			  queue_id = COALESCE(insight_conversations.queue_id, EXCLUDED.queue_id),
 			  contact_id = COALESCE(insight_conversations.contact_id, EXCLUDED.contact_id),
 			  direction = COALESCE(insight_conversations.direction, EXCLUDED.direction),
 			  updated_at = now()
 			RETURNING `+convCols,
 			tid, n.CallID, n.Channel, n.Source, nullIf(n.AgentExtension), agentID, nullIf(n.QueueID), nullIf(n.ContactID),
-			nullIf(n.Direction), n.StartedAt))
+			nullIf(n.Direction), n.StartedAt, nullIf(n.AIAgentID), nullIf(n.Language)))
 		return err
 	})
 	return c, mapErr(err)
@@ -892,39 +911,62 @@ type ScorecardRow struct {
 	IsDefault      bool         `json:"is_default"`
 	CurrentVersion int          `json:"current_version"`
 	QueueIDs       []string     `json:"queue_ids"`
+	AppliesTo      string       `json:"applies_to"`   // agents (people) or ai_agents (100)
+	AIAgentIDs     []string     `json:"ai_agent_ids"` // ai_agents cards: the AI agents it is for (empty: default decides)
 	Definition     qa.Scorecard `json:"definition"`
 	CreatedAt      time.Time    `json:"created_at"`
 	UpdatedAt      time.Time    `json:"updated_at"`
 }
 
-const scCols = `s.id, s.name, s.active, s.is_default, s.current_version, s.queue_ids, v.definition, s.created_at, s.updated_at`
+const scCols = `s.id, s.name, s.active, s.is_default, s.current_version, s.queue_ids, s.applies_to, s.ai_agent_ids, v.definition,
+	s.created_at, s.updated_at`
 const scFrom = ` FROM insight_scorecards s JOIN insight_scorecard_versions v ON v.scorecard_id = s.id AND v.version = s.current_version`
 
 func scanSC(r pgx.Row) (ScorecardRow, error) {
 	var sc ScorecardRow
 	var def []byte
-	err := r.Scan(&sc.ID, &sc.Name, &sc.Active, &sc.IsDefault, &sc.CurrentVersion, &sc.QueueIDs, &def, &sc.CreatedAt, &sc.UpdatedAt)
+	err := r.Scan(&sc.ID, &sc.Name, &sc.Active, &sc.IsDefault, &sc.CurrentVersion, &sc.QueueIDs, &sc.AppliesTo, &sc.AIAgentIDs, &def,
+		&sc.CreatedAt, &sc.UpdatedAt)
 	if err == nil {
 		err = json.Unmarshal(def, &sc.Definition)
 	}
 	return sc, err
 }
 
+// Scorecard kinds (applies_to, migration 100).
+const (
+	ForAgents   = "agents"
+	ForAIAgents = "ai_agents"
+)
+
+// Scope is who a scorecard scores: people (queues) or AI agents.
+type Scope struct {
+	AppliesTo  string   // ForAgents (default) or ForAIAgents
+	AIAgentIDs []string // ForAIAgents only
+}
+
 // CreateScorecard stores version 1.
-func (s *Store) CreateScorecard(ctx context.Context, tid string, def qa.Scorecard, active, isDefault bool, queues []string, by string) (ScorecardRow, error) {
+func (s *Store) CreateScorecard(ctx context.Context, tid string, def qa.Scorecard, active, isDefault bool, queues []string, scope Scope, by string) (ScorecardRow, error) {
 	if queues == nil {
 		queues = []string{}
+	}
+	if scope.AppliesTo == "" {
+		scope.AppliesTo = ForAgents
+	}
+	if scope.AIAgentIDs == nil {
+		scope.AIAgentIDs = []string{}
 	}
 	b, _ := json.Marshal(def)
 	var id string
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		if isDefault {
-			if _, err := tx.Exec(ctx, `UPDATE insight_scorecards SET is_default = false WHERE is_default`); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE insight_scorecards SET is_default = false WHERE is_default AND applies_to = $1`, scope.AppliesTo); err != nil {
 				return err
 			}
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO insight_scorecards (tenant_id, name, active, is_default, queue_ids)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`, tid, def.Name, active, isDefault, queues).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO insight_scorecards (tenant_id, name, active, is_default, queue_ids, applies_to, ai_agent_ids)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, tid, def.Name, active, isDefault, queues, scope.AppliesTo,
+			scope.AIAgentIDs).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO insight_scorecard_versions (tenant_id, scorecard_id, version, definition, created_by)
@@ -938,7 +980,8 @@ func (s *Store) CreateScorecard(ctx context.Context, tid string, def qa.Scorecar
 }
 
 // UpdateScorecard writes a new version when def is non-nil, and updates flags.
-func (s *Store) UpdateScorecard(ctx context.Context, tid, id string, def *qa.Scorecard, active, isDefault *bool, queues []string, by string) (ScorecardRow, error) {
+// aiAgents, when non-nil, replaces the AI agents of an ai_agents scorecard. The kind never changes.
+func (s *Store) UpdateScorecard(ctx context.Context, tid, id string, def *qa.Scorecard, active, isDefault *bool, queues, aiAgents []string, by string) (ScorecardRow, error) {
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		var cur int
 		if err := tx.QueryRow(ctx, `SELECT current_version FROM insight_scorecards WHERE id = $1 FOR UPDATE`, id).Scan(&cur); err != nil {
@@ -955,12 +998,14 @@ func (s *Store) UpdateScorecard(ctx context.Context, tid, id string, def *qa.Sco
 			}
 		}
 		if isDefault != nil && *isDefault {
-			if _, err := tx.Exec(ctx, `UPDATE insight_scorecards SET is_default = false WHERE is_default AND id <> $1`, id); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE insight_scorecards SET is_default = false WHERE is_default AND id <> $1
+				AND applies_to = (SELECT applies_to FROM insight_scorecards WHERE id = $1)`, id); err != nil {
 				return err
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE insight_scorecards SET active = COALESCE($2, active), is_default = COALESCE($3, is_default),
-			queue_ids = COALESCE($4, queue_ids), updated_at = now() WHERE id = $1`, id, active, isDefault, queues)
+			queue_ids = COALESCE($4, queue_ids), ai_agent_ids = COALESCE($5, ai_agent_ids), updated_at = now() WHERE id = $1`,
+			id, active, isDefault, queues, aiAgents)
 		return err
 	})
 	if err != nil {
@@ -1018,14 +1063,14 @@ func (s *Store) ListScorecards(ctx context.Context, tid string) ([]ScorecardRow,
 // listing the queue, else the default. With none, the built-in starter
 // scorecard is created as the default.
 func (s *Store) ScorecardsFor(ctx context.Context, tid, queueID string) ([]ScorecardRow, error) {
-	all, err := s.ListScorecards(ctx, tid)
+	all, err := s.scorecardsOf(ctx, tid, ForAgents)
 	if err != nil {
 		return nil, err
 	}
 	if len(all) == 0 {
 		def := qa.Default()
 		_ = def.Validate()
-		sc, err := s.CreateScorecard(ctx, tid, def, true, true, nil, "system")
+		sc, err := s.CreateScorecard(ctx, tid, def, true, true, nil, Scope{AppliesTo: ForAgents}, "system")
 		if errors.Is(err, ErrConflict) { // created concurrently
 			return s.ScorecardsFor(ctx, tid, queueID)
 		}
@@ -1054,6 +1099,82 @@ func (s *Store) ScorecardsFor(ctx context.Context, tid, queueID string) ([]Score
 	return dflt, nil
 }
 
+// scorecardsOf lists the scorecards of one kind.
+func (s *Store) scorecardsOf(ctx context.Context, tid, kind string) ([]ScorecardRow, error) {
+	all, err := s.ListScorecards(ctx, tid)
+	if err != nil {
+		return nil, err
+	}
+	var out []ScorecardRow
+	for _, sc := range all {
+		if sc.AppliesTo == kind {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+
+// ScorecardsForAI returns the active AI-agent scorecards for one AI agent: those naming it, else the
+// default one. A company with no AI-agent scorecard gets the starter one (qa.DefaultAI) as its default.
+func (s *Store) ScorecardsForAI(ctx context.Context, tid, aiAgentID string) ([]ScorecardRow, error) {
+	all, err := s.scorecardsOf(ctx, tid, ForAIAgents)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		def := qa.DefaultAI()
+		_ = def.Validate()
+		sc, err := s.CreateScorecard(ctx, tid, def, true, true, nil, Scope{AppliesTo: ForAIAgents}, "system")
+		if errors.Is(err, ErrConflict) {
+			return s.ScorecardsForAI(ctx, tid, aiAgentID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []ScorecardRow{sc}, nil
+	}
+	var forAgent, dflt []ScorecardRow
+	for _, sc := range all {
+		if !sc.Active {
+			continue
+		}
+		for _, a := range sc.AIAgentIDs {
+			if a == aiAgentID {
+				forAgent = append(forAgent, sc)
+				break
+			}
+		}
+		if sc.IsDefault {
+			dflt = append(dflt, sc)
+		}
+	}
+	if len(forAgent) > 0 {
+		return forAgent, nil
+	}
+	return dflt, nil
+}
+
+// MergeAIFacts adds what an AI agent's session reported to its conversation (set keys replace, others stay).
+func (s *Store) MergeAIFacts(ctx context.Context, tid, convID string, facts map[string]any) error {
+	b, _ := json.Marshal(facts)
+	return mapErr(s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE insight_conversations SET ai_facts = coalesce(ai_facts, '{}') || $2::jsonb, updated_at = now()
+			WHERE id = $1`, convID, b)
+		return err
+	}))
+}
+
+// CountAIFact adds one to a counter in the conversation's AI facts (tools_failed, tools_denied, provider_failures).
+func (s *Store) CountAIFact(ctx context.Context, tid, convID, name string) error {
+	return mapErr(s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE insight_conversations
+			SET ai_facts = jsonb_set(coalesce(ai_facts, '{}'), ARRAY[$2::text], to_jsonb(coalesce((ai_facts->>$2)::int, 0) + 1)),
+			    updated_at = now()
+			WHERE id = $1`, convID, name)
+		return err
+	}))
+}
+
 // ---------- evaluations ----------
 
 // Evaluation is a QA evaluation of one conversation.
@@ -1066,6 +1187,7 @@ type Evaluation struct {
 	ScorecardVersion  int               `json:"scorecard_version"`
 	AgentExtension    *string           `json:"agent_extension"`
 	AgentID           *string           `json:"agent_id"`
+	AIAgentID         *string           `json:"ai_agent_id"` // an AI agent's conversation (100)
 	QueueID           *string           `json:"queue_id"`
 	ContactID         *string           `json:"contact_id"`
 	Status            string            `json:"status"`
@@ -1096,7 +1218,7 @@ type EvalEvent struct {
 
 const evCols = `e.id, e.conversation_id, c.call_id, e.scorecard_id, s.name, e.scorecard_version, e.agent_extension, e.agent_id,
 	e.queue_id, c.contact_id, e.status, e.evaluator, e.score_pct, e.passed, e.auto_fail, e.needs_review, e.answers, e.overrides,
-	e.sections, e.model, e.customer_sentiment, e.evaluated_at`
+	e.sections, e.model, e.customer_sentiment, e.evaluated_at, e.ai_agent_id`
 const evFrom = ` FROM insight_evaluations e JOIN insight_conversations c ON c.id = e.conversation_id
 	JOIN insight_scorecards s ON s.id = e.scorecard_id`
 
@@ -1105,7 +1227,7 @@ func scanEval(r pgx.Row) (Evaluation, error) {
 	var ans, ov, sec []byte
 	err := r.Scan(&e.ID, &e.ConversationID, &e.CallID, &e.ScorecardID, &e.ScorecardName, &e.ScorecardVersion, &e.AgentExtension,
 		&e.AgentID, &e.QueueID, &e.ContactID, &e.Status, &e.Evaluator, &e.ScorePct, &e.Passed, &e.AutoFail, &e.NeedsReview,
-		&ans, &ov, &sec, &e.Model, &e.CustomerSentiment, &e.EvaluatedAt)
+		&ans, &ov, &sec, &e.Model, &e.CustomerSentiment, &e.EvaluatedAt, &e.AIAgentID)
 	if err == nil {
 		_ = json.Unmarshal(ans, &e.Answers)
 		_ = json.Unmarshal(ov, &e.Overrides)
@@ -1123,13 +1245,14 @@ func (s *Store) SaveEvaluation(ctx context.Context, tid string, conv Conversatio
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		var existed bool
 		err := tx.QueryRow(ctx, `INSERT INTO insight_evaluations (tenant_id, conversation_id, scorecard_id, scorecard_version,
-			  agent_extension, agent_id, queue_id, score_pct, passed, auto_fail, needs_review, answers, sections, model, customer_sentiment)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			  agent_extension, agent_id, queue_id, score_pct, passed, auto_fail, needs_review, answers, sections, model, customer_sentiment,
+			  ai_agent_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			ON CONFLICT (conversation_id, scorecard_id, scorecard_version) DO UPDATE SET answers = EXCLUDED.answers,
 			  model = EXCLUDED.model, customer_sentiment = EXCLUDED.customer_sentiment, updated_at = now()
 			RETURNING id, (xmax <> 0)`,
 			tid, conv.ID, sc.ID, sc.CurrentVersion, conv.AgentExtension, conv.AgentID, conv.QueueID, res.ScorePct, res.Passed,
-			res.AutoFail, res.NeedsReview, ans, sec, nullIf(model), conv.CustomerSentiment).Scan(&id, &existed)
+			res.AutoFail, res.NeedsReview, ans, sec, nullIf(model), conv.CustomerSentiment, aiAgentOf(conv)).Scan(&id, &existed)
 		if err != nil {
 			return err
 		}
@@ -1148,6 +1271,13 @@ func (s *Store) SaveEvaluation(ctx context.Context, tid string, conv Conversatio
 		return Evaluation{}, err
 	}
 	return s.Evaluation(ctx, tid, id)
+}
+
+func aiAgentOf(c Conversation) *string {
+	if c.HandledByAI() {
+		return c.AIAgentID
+	}
+	return nil
 }
 
 // Rescore recomputes an evaluation from its answers and overrides.
@@ -1210,6 +1340,8 @@ type EvaluationFilter struct {
 	CallID          string
 	Status          string
 	ScorecardID     string
+	AIAgentID       string // one AI agent's evaluations
+	HandledBy       string // "ai" (AI agents' evaluations) or "people"; "" for both
 	NeedsReview     *bool
 	Limit, Offset   int
 }
@@ -1236,6 +1368,15 @@ func (s *Store) ListEvaluations(ctx context.Context, tid string, f EvaluationFil
 	}
 	if f.NeedsReview != nil {
 		add("e.needs_review = $%d", *f.NeedsReview)
+	}
+	if f.AIAgentID != "" {
+		add("e.ai_agent_id = $%d", f.AIAgentID)
+	}
+	switch f.HandledBy {
+	case "ai":
+		q += " AND e.ai_agent_id IS NOT NULL"
+	case "people":
+		q += " AND e.ai_agent_id IS NULL"
 	}
 	args = append(args, f.Limit, f.Offset)
 	q += fmt.Sprintf(" ORDER BY e.evaluated_at DESC, e.id LIMIT $%d OFFSET $%d", len(args)-1, len(args))

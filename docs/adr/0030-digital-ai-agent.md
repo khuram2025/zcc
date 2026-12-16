@@ -75,6 +75,13 @@ explicit; "Back to <agent>" releases it.
 
 Reports and the Inbox header ("AI resolved today") read only this column.
 
+For conversation scoring (conv-intel, migration 100), `conversation.message_sent` of an AI answer carries
+`ai_agent_id`, and `conversation.ended` (except a transfer) carries `ai` when an AI agent worked on the
+conversation: `agent_id, state, outcome, handover_reason, language, turns, tool_calls, tools_denied,
+tools_failed` (counts only, never arguments or results). A conversation no person took is scored with the AI
+agents' scorecard; one a person took is the person's, scored with the people's scorecard (the AI's lines stay
+system lines there, so the person is never credited with them).
+
 ### 5. Email drafts
 
 On email, the AI never sends by default. It writes a draft into `chn_ai_drafts` (one ready draft per

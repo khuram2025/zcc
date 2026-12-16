@@ -113,6 +113,14 @@ Commands, request/reply, queue group `voice-agent`:
 `zc.<tid>.voice.cmd.{session_open,takeover,whisper,approve,end}`. The same actions are on
 REST under `/api/v1/tenants/{tid}/voice/sessions/{sid}/…` for supervisors.
 
+conv-intel consumes `voice.started`, `voice.utterance`, `voice.tool_failed`, `voice.tool_denied`,
+`voice.provider_failed` and `voice.ended` (durable consumer `conv-intel-voice`, migration 100): each session
+becomes a conversation with call id `ai:<session_id>` (redacted lines, no live copilot or compliance timers),
+its facts (outcome, handoff reason, disclosure, tool and provider problems) are kept with it, and the post-call
+job scores it with the AI agents' scorecards (`applies_to = ai_agents`, starter "AI agent conversation"). A call
+handed to a person keeps its own conversation for the person's part, scored with the people's scorecards.
+Test calls (P2-04) publish nothing and are not scored.
+
 `voice` carries personal data (transcripts, caller numbers) and is added to ADR 0003's
 list of domains with retention limits.
 

@@ -242,6 +242,17 @@ func (s *Service) messageEvent(ctx context.Context, c model.Conversation, m mode
 		"attachments": atts, "sent_at": at, "status": m.Status, "customer_id": c.CustomerID,
 		"agent_id": nullable(m.AgentID), "user_id": nullable(m.AgentUserID),
 	}
+	if m.Author == "bot" {
+		// The AI agent that wrote an AI answer (its registry id), for conversation scoring.
+		var mc struct {
+			AI struct {
+				AgentID string `json:"agent_id"`
+			} `json:"ai"`
+		}
+		if json.Unmarshal(m.Content, &mc) == nil && mc.AI.AgentID != "" {
+			data["ai_agent_id"] = mc.AI.AgentID
+		}
+	}
 	if c.Channel == model.ChannelEmail {
 		var mc model.MessageContent
 		_ = json.Unmarshal(m.Content, &mc)
@@ -257,10 +268,49 @@ func (s *Service) messageStatusEvent(ctx context.Context, c model.Conversation, 
 }
 
 func (s *Service) endedEvent(ctx context.Context, c model.Conversation, reason string) {
-	s.publish(ctx, c.TenantID, "ended", c, map[string]any{
+	data := map[string]any{
 		"conversation_id": c.ID, "contact_id": nullable(c.ContactID), "queue_id": nullable(c.QueueID),
 		"channel": c.Channel, "reason": reason, "agent_id": nullable(c.AgentID), "resolved_by": nullable(c.ResolvedBy),
+	}
+	if reason != model.EndTransferred {
+		if ai := s.aiEndSummary(ctx, c); ai != nil {
+			data["ai"] = ai
+		}
+	}
+	s.publish(ctx, c.TenantID, "ended", c, data)
+}
+
+// aiEndSummary is what the AI agent's session on a conversation came to, for conversation scoring
+// (conv-intel scores AI-handled conversations with an AI scorecard, migration 100): nil when no AI
+// agent worked on it. Counts only; no arguments, results or text.
+func (s *Service) aiEndSummary(ctx context.Context, c model.Conversation) map[string]any {
+	var out map[string]any
+	_ = s.Store.InTenant(ctx, c.TenantID, func(tx *store.Tx) error {
+		sess, err := tx.AISession(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		steps, err := tx.AISteps(ctx, c.ID, 500)
+		if err != nil {
+			return err
+		}
+		denied, failed := 0, 0
+		for _, st := range steps {
+			switch st.Status {
+			case "denied":
+				denied++
+			case "failed":
+				failed++
+			}
+		}
+		out = map[string]any{
+			"agent_id": sess.AgentID, "state": sess.State, "outcome": nullable(sess.Outcome),
+			"handover_reason": nullable(sess.HandoverReason), "language": nullable(sess.Language),
+			"turns": sess.Turns, "tool_calls": sess.ToolCalls, "tools_denied": denied, "tools_failed": failed,
+		}
+		return nil
 	})
+	return out
 }
 
 func nullable(s string) any {

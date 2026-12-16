@@ -18,8 +18,31 @@ func (s *Server) qualityCoverage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	ai, err := s.Store.AIHandledCoverage(r.Context(), r.PathValue("tenant_id"), from, to)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"from": from, "to": to, "target_seconds": int(store.ScoreWithin.Seconds()),
-		"overall": all, "languages": by})
+		"overall": all, "languages": by, "ai_handled": ai})
+}
+
+// aiAgentScores is quality per AI agent over a period (AI-handled conversations, migration 100).
+func (s *Server) aiAgentScores(w http.ResponseWriter, r *http.Request) {
+	from, to, ok := period(w, r)
+	if !ok {
+		return
+	}
+	lang, ok := language(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.Store.AIAgentScores(r.Context(), r.PathValue("tenant_id"), from, to, lang)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"from": from, "to": to, "items": items})
 }
 
 // qualityAgreement compares AI scores with people's reviewed scores (P2-13: 85% within 10 points).

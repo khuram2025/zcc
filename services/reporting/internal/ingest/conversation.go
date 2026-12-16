@@ -62,8 +62,12 @@ func refreshConversation(ctx context.Context, tx pgx.Tx, e *Envelope) error {
 	return err
 }
 
+// ConversationModelVersion is the version of the conversation rules in the newest migration (069 = 2).
+// Rows built with older rules are rebuilt by the builder.
+const ConversationModelVersion = 2
+
 // ConversationBuilder backfills conversations for calls that have none (calls
-// recorded before migration 068, or demo data written straight to rpt_calls) and
+// recorded before migration 068, demo data written straight to rpt_calls, rows built with older rules) and
 // closes conversations whose call never ended.
 type ConversationBuilder struct {
 	DB    *store.Store
@@ -88,8 +92,9 @@ func (b *ConversationBuilder) RunOnce(ctx context.Context) (int, error) {
 			if err := tx.QueryRow(ctx, `SELECT count(rpt_conversation_refresh($1::uuid, c.call_id)) FROM (
 			    SELECT call_id FROM rpt_calls c WHERE c.direction IN ('inbound', 'outbound')
 			      AND c.ended_at IS NOT NULL
-			      AND NOT EXISTS (SELECT 1 FROM rpt_conversations v WHERE v.tenant_id = c.tenant_id AND v.call_id = c.call_id)
-			    ORDER BY c.started_at DESC LIMIT $2) c`, tid, batch).Scan(&built); err != nil {
+			      AND NOT EXISTS (SELECT 1 FROM rpt_conversations v WHERE v.tenant_id = c.tenant_id AND v.call_id = c.call_id
+			                        AND v.model_version >= $3)
+			    ORDER BY c.started_at DESC LIMIT $2) c`, tid, batch, ConversationModelVersion).Scan(&built); err != nil {
 				return err
 			}
 			return tx.QueryRow(ctx, `SELECT rpt_conversation_close_stale($1::uuid)`, tid).Scan(&closed)

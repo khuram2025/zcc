@@ -104,9 +104,16 @@ channels' API (`POST /customers/resolve {kind, value}` → `customer_id`), so th
 - reporting's conversation builder backfills calls that have no conversation (older calls, demo data written
   straight to `rpt_calls`) once a minute, 2000 calls per tenant per round (`REPORTING_CONVERSATIONS=off` stops it).
 
+`069_conversation_csat_fcr.sql` adds CSAT (the post-call survey's 1-5 answer to a question tagged `csat`, `rating`,
+`satisfaction` or `score`; a finished survey updates its conversation through a trigger) and first-contact resolution
+(resolved, and no other conversation from the same customer number within `rpt_settings.fcr_days`; provisional until
+a repeat contact turns it false). The number is not stored: `contact_key` is a per-company hash of its last nine
+digits, hidden from report readers. `model_version` records the rules a row was built with; the builder rebuilds
+older rows.
+
 Version 1 (build plan P1-01) covers voice calls with an outside party. Still to come: digital conversations from
 channels events, `customer_id` through channels' resolve API (P1-02), reason/topics/sentiment from conv-intel
-(P2-14), CSAT from the survey results and first-contact resolution.
+(P2-14).
 
 ## Open questions
 

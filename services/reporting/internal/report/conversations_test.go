@@ -33,6 +33,7 @@ func TestConversations(t *testing.T) {
 		aiAgent  = "c0000000-0000-4000-8000-0000000000a2"
 		lost     = "c0000000-0000-4000-8000-0000000000a3"
 		internal = "c0000000-0000-4000-8000-0000000000a4"
+		repeat   = "c0000000-0000-4000-8000-0000000000a5"
 		contact  = "d0000000-0000-4000-8000-0000000000b2"
 		contact3 = "d0000000-0000-4000-8000-0000000000b3"
 		agent    = "e0000000-0000-4000-8000-000000000001"
@@ -61,7 +62,12 @@ func TestConversations(t *testing.T) {
 		ev("zc.queue.contact.abandoned", at(341), "", map[string]any{"contact_id": contact3, "queue_id": q, "wait_seconds": 40}),
 		ev("zc.call.ended", at(341), "", map[string]any{"call_id": lost, "direction": "inbound", "started_at": at(300), "answered_at": at(301),
 			"ended_at": at(341), "duration_sec": 41, "billsec": 40, "hangup_cause": "NORMAL_CLEARING"}),
-		// 4. An internal call is not a conversation.
+		// 4. The first caller calls again the next day (number written differently); 1002 answers directly.
+		ev("zc.call.answered", at(86405), "", map[string]any{"call_id": repeat, "direction": "inbound", "answered_by_extension": "1002"}),
+		ev("zc.call.ended", at(86465), "", map[string]any{"call_id": repeat, "direction": "inbound", "caller_id_number": "0015550100",
+			"destination_number": "1002", "started_at": at(86400), "answered_at": at(86405), "ended_at": at(86465), "duration_sec": 65,
+			"billsec": 60, "extensions": []string{"1002"}, "answered_by_extension": "1002", "hangup_cause": "NORMAL_CLEARING"}),
+		// 5. An internal call is not a conversation.
 		ev("zc.call.ended", at(400), "", map[string]any{"call_id": internal, "direction": "internal", "started_at": at(390), "answered_at": at(391),
 			"ended_at": at(400), "duration_sec": 10, "billsec": 9, "extensions": []string{"1001", "1002"}, "answered_by_extension": "1002"}),
 	}
@@ -79,15 +85,17 @@ func TestConversations(t *testing.T) {
 		handled, resolved, outcome, lang string
 		wait, talk, ai                   *float64
 		segs                             string
+		csat                             *int16
+		fcr                              *bool
 	}
 	get := func(call string) (conv, bool) {
 		var c conv
 		var lang *string
 		err := f.DB.Admin.QueryRow(ctx, `SELECT handled_by, resolved_by, coalesce(outcome, ''), language, wait_seconds, talk_seconds, ai_seconds,
-		    (SELECT string_agg(kind || ':' || coalesce(outcome, ''), ',' ORDER BY seq) FROM rpt_conversation_segments s
-		      WHERE s.tenant_id = v.tenant_id AND s.conversation_id = v.conversation_id)
-		    FROM rpt_conversations v WHERE tenant_id = $1 AND call_id = $2`, f.Tenant, call).
-			Scan(&c.handled, &c.resolved, &c.outcome, &lang, &c.wait, &c.talk, &c.ai, &c.segs)
+		    coalesce((SELECT string_agg(kind || ':' || coalesce(outcome, ''), ',' ORDER BY seq) FROM rpt_conversation_segments s
+		      WHERE s.tenant_id = v.tenant_id AND s.conversation_id = v.conversation_id), '')
+		    , csat, first_contact_resolution FROM rpt_conversations v WHERE tenant_id = $1 AND call_id = $2`, f.Tenant, call).
+			Scan(&c.handled, &c.resolved, &c.outcome, &lang, &c.wait, &c.talk, &c.ai, &c.segs, &c.csat, &c.fcr)
 		if err == pgx.ErrNoRows {
 			return c, false
 		}
@@ -119,6 +127,33 @@ func TestConversations(t *testing.T) {
 	if c, ok := get(internal); ok {
 		t.Fatalf("internal call became a conversation: %+v", c)
 	}
+	// First-contact resolution: the AI resolved the first call, but the same customer called again the next day.
+	fcr := func(call string) string {
+		c, ok := get(call)
+		if !ok || c.fcr == nil {
+			return "null"
+		}
+		if *c.fcr {
+			return "yes"
+		}
+		return "no"
+	}
+	if got := fcr(aiOnly) + "," + fcr(repeat) + "," + fcr(aiAgent) + "," + fcr(lost); got != "no,yes,yes,no" {
+		t.Fatalf("first-contact resolution (ai-only, repeat, ai-then-agent, abandoned) = %s", got)
+	}
+	// CSAT: a survey that finishes after the call reaches its conversation straight away.
+	f.DB.Exec(t, `INSERT INTO csat_responses (tenant_id, flow_id, campaign_slug, call_id, status, end_reason, answers, started_at, ended_at)
+	    VALUES ($1, gen_random_uuid(), 'post-call-csat', $2, 'completed', 'finished', '[{"tag":"rating","value":"4"},{"tag":"solved","value":"1"}]', $3, $4)`,
+		f.Tenant, aiAgent, at(270), at(290))
+	if c, _ := get(aiAgent); c.csat == nil || *c.csat != 4 {
+		t.Fatalf("CSAT after the survey: %v", c.csat)
+	}
+	// ... and a rebuild keeps it.
+	apply()
+	if c, _ := get(aiAgent); c.csat == nil || *c.csat != 4 {
+		t.Fatalf("CSAT after a rebuild: %v", c.csat)
+	}
+
 	// The conversation id of a UUID call is the call id.
 	var id string
 	if err := f.DB.Admin.QueryRow(ctx, `SELECT conversation_id::text FROM rpt_conversations WHERE call_id = $1`, aiOnly).Scan(&id); err != nil || id != aiOnly {
@@ -141,13 +176,20 @@ func TestConversations(t *testing.T) {
 	if n, err := b.RunOnce(ctx); err != nil || n != 0 {
 		t.Fatalf("second backfill built %d, %v", n, err)
 	}
+	// Rows built with older rules are rebuilt.
+	f.DB.Exec(t, `UPDATE rpt_conversations SET model_version = 1, first_contact_resolution = NULL WHERE call_id = $1`, aiOnly)
+	if n, err := b.RunOnce(ctx); err != nil || n != 1 || fcr(aiOnly) != "no" {
+		t.Fatalf("rebuild of an old row built %d (fcr %s), %v", n, fcr(aiOnly), err)
+	}
 
 	// The report catalog reads them as zen_report_reader.
 	per := semantic.Period{From: "2026-11-02", To: "2026-11-02"}
 	r := f.Run(t, f.Tenant, semantic.Spec{Period: per, Metrics: []string{"conversations", "resolved_by_ai", "resolved_by_agent",
-		"ai_resolution_rate_pct", "conversation_resolution_rate_pct"}, Dimensions: []string{"handled_by"}})
+		"ai_resolution_rate_pct", "conversation_resolution_rate_pct", "csat_avg", "conversations_rated", "fcr_rate_pct"}, Dimensions: []string{"handled_by"}})
+	// 2026-11-02 holds the AI-only, AI-then-agent, abandoned and backfilled calls (the repeat call is the next day).
 	if val(t, r.Totals, "conversations") != 4 || val(t, r.Totals, "resolved_by_ai") != 1 || val(t, r.Totals, "resolved_by_agent") != 2 ||
-		val(t, r.Totals, "ai_resolution_rate_pct") != 25 || val(t, r.Totals, "conversation_resolution_rate_pct") != 75 || len(r.Rows) != 4 {
+		val(t, r.Totals, "ai_resolution_rate_pct") != 25 || val(t, r.Totals, "conversation_resolution_rate_pct") != 75 || len(r.Rows) != 4 ||
+		val(t, r.Totals, "csat_avg") != 4 || val(t, r.Totals, "conversations_rated") != 1 || val(t, r.Totals, "fcr_rate_pct") != 50 {
 		t.Fatalf("conversation report: totals %v rows %v", r.Totals, r.Rows)
 	}
 

@@ -504,6 +504,11 @@ func (s *Server) undoRun(ctx context.Context, tid, runID, by string) (map[string
 	if ok, err := s.Store.MarkActionRunUndone(ctx, tid, runID, by, time.Now()); err != nil || !ok {
 		s.Log.Warn("mark run undone", "run", runID, "ok", ok, "err", err)
 	}
+	if plan.Object == "booking" { // the booking changed (cancelled or moved back): its reminders no longer fit (P4-06)
+		if _, err := s.Store.CancelRemindersFor(ctx, tid, "booking", plan.ID, "booking changed"); err != nil {
+			s.Log.Error("cancel booking reminders", "booking", plan.ID, "err", err)
+		}
+	}
 	return map[string]any{"undone": true, "run_id": runID, "tool": run.Tool, "says": plan.Says, "record": recordView(after)}, o, nil
 }
 

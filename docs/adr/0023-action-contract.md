@@ -260,6 +260,18 @@ Nothing runs until the agent presses Run.
   dialled after DNS, redirects are not followed and listed internal targets never go through a proxy.
   `INTEGRATIONS_ALLOW_PRIVATE_NETWORKS` still governs only the built-in connectors.
 
+### 12. Reminders and bookings (P4-06)
+
+`schedule_reminder` (effect `confirm`, risk low, 30 a minute) lets an AI agent arrange an SMS, WhatsApp or e-mail
+reminder: `channel`, `customer_phone` or `customer_email`, `customer_name`, `send_at`, `message` (3-500
+characters, no card-like digit runs) and an optional `booking_id`. With a booking, the booking must exist and not
+be cancelled, `send_at` must be before its start, the start becomes `not_after` and the reminder is linked
+(`ref_object` booking). The run inserts into `chn_reminders` (ADR 0009 section 9) with the run's idempotency key, so
+a replayed grant does not schedule twice. It has no undo of its own: staff cancel it in the Reminders list, and
+changing the booking cancels it. `change_booking` moves (`start`) or cancels
+(`cancel`) a booking and cancels its scheduled reminders; its undo restores the booking but not the reminders
+(the agent schedules a new one). Undoing a booking write also cancels the booking's reminders.
+
 ## Consequences
 
 - A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the

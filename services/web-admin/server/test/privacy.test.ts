@@ -100,7 +100,7 @@ suite("Customer data erasure (P6-06)", () => {
     const r = await admin.post(`/tenants/${acme}/privacy/erase`, { phones: ["(555) 019-4321"] });
     expect(r.status).toBe(200);
     expect(r.body.dry_run).toBe(true);
-    expect(r.body.counts).toMatchObject({ customers: 2, chats: 1, transcripts: 1, call_records: 2, campaign_records: 1, recordings: 1 });
+    expect(r.body.counts).toMatchObject({ customers: 2, chats: 1, transcripts: 1, call_records: 2, campaign_records: 1, recordings: 1, reminders: 2 });
     expect(r.body.recordings.filter((x: { legal_hold: boolean }) => x.legal_hold)).toHaveLength(1);
     expect(await scan(acme)).toEqual(before);
     expect(deletes).toHaveLength(0);

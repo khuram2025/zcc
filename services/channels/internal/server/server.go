@@ -91,6 +91,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/customers/{id}/timeline", s.authed(s.timeline, agents))
 
 	mux.HandleFunc("GET "+t+"/surveys", s.authed(s.listSurveys, supervisors))
+	mux.HandleFunc("GET "+t+"/reminders", s.authed(s.listReminders, supervisors))
+	mux.HandleFunc("POST "+t+"/reminders", s.authed(s.scheduleReminder, agents))
+	mux.HandleFunc("POST "+t+"/reminders/{id}/cancel", s.authed(s.cancelReminder, agents))
+	mux.HandleFunc("GET "+t+"/reminder_settings", s.authed(s.getReminderSettings, supervisors))
+	mux.HandleFunc("PUT "+t+"/reminder_settings", s.authed(s.putReminderSettings, admins))
 	mux.HandleFunc("GET "+t+"/surveys/voice/check", s.authed(s.checkVoiceSurvey, servicesOnly))
 	mux.HandleFunc("POST "+t+"/surveys/voice", s.authed(s.recordVoiceSurvey, servicesOnly))
 
@@ -645,6 +650,8 @@ func (s *Server) patchCustomer(w http.ResponseWriter, r *http.Request) {
 		Language    *string          `json:"language"`
 		AddIdentity *model.Identity  `json:"add_identity"`
 		Identities  []model.Identity `json:"-"`
+		// MessagesOptOut: true records that the customer wants no reminders or other messages; false clears it.
+		MessagesOptOut *bool `json:"messages_opt_out"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -669,6 +676,16 @@ func (s *Server) patchCustomer(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := tx.UpdateCustomer(r.Context(), c); err != nil {
 			return err
+		}
+		if b.MessagesOptOut != nil {
+			var at *time.Time
+			if *b.MessagesOptOut {
+				now := time.Now().UTC()
+				at = &now
+			}
+			if err := tx.SetMessagesOptOut(r.Context(), c.ID, at, "staff"); err != nil {
+				return err
+			}
 		}
 		if b.AddIdentity != nil {
 			id, err := core.NormalizeIdentity(*b.AddIdentity)

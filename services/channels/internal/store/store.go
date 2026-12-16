@@ -322,8 +322,8 @@ func (t *Tx) AddIdentity(ctx context.Context, customerID string, id model.Identi
 func (t *Tx) Customer(ctx context.Context, id string) (model.Customer, error) {
 	var c model.Customer
 	var name, lang, merged *string
-	err := t.tx.QueryRow(ctx, `SELECT id::text, display_name, language, merged_into::text, created_at, updated_at
-	  FROM chn_customers WHERE id = $1`, id).Scan(&c.ID, &name, &lang, &merged, &c.CreatedAt, &c.UpdatedAt)
+	err := t.tx.QueryRow(ctx, `SELECT id::text, display_name, language, merged_into::text, messages_opted_out_at, created_at, updated_at
+	  FROM chn_customers WHERE id = $1`, id).Scan(&c.ID, &name, &lang, &merged, &c.MessagesOptedOutAt, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return c, mapErr(err)
 	}

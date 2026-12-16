@@ -82,6 +82,10 @@ INSERT INTO dialer_dnc (tenant_id, list, phone_e164, source) SELECT tid, 'privac
 
 -- Public API callback request, directory contact, an action result and a sent webhook that name the customer.
 INSERT INTO api_callback_requests (tenant_id, phone, name, note) SELECT tid, e164, 'Pat Erase', 'privacy-' || tag FROM seed;
+INSERT INTO chn_reminders (tenant_id, channel, to_address, customer_name, text, send_at, due_at, source)
+  SELECT tid, 'sms', e164, 'Pat Erase', 'Pat Erase, your visit is tomorrow.', now() + interval '1 day', now() + interval '1 day', 'ai' FROM seed
+  UNION ALL
+  SELECT tid, 'email', email, 'Pat Erase', 'Your documents are ready.', now() + interval '1 day', now() + interval '1 day', 'person' FROM seed;
 INSERT INTO contacts (tenant_id, display_name, phone_e164, email) SELECT tid, 'Pat Erase ' || tag, e164, email FROM seed;
 INSERT INTO integration_action_runs (tenant_id, tool, idempotency_key, args_sha256, status, result, conversation_id, source)
 SELECT tid, 'crm_lookup_contact', 'privacy-' || tag, repeat('0', 64), 'succeeded',

@@ -188,6 +188,7 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	go svc.RunOutbox(ctx, 5*time.Second)
+	go svc.RunReminders(ctx, 5*time.Second)
 	go svc.RunTimers(ctx, 2*time.Second)
 	go poller.Run(ctx, time.Minute)
 

@@ -401,6 +401,18 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 				return err
 			}
 		}
+		// STOP over SMS or WhatsApp: no more reminders or other messages on any channel (P4-06); START undoes it.
+		if acct.Kind == model.ChannelSMS || acct.Kind == model.ChannelWhatsApp {
+			if stop, start := messagesOptOutKeyword(in.Text); stop {
+				if err := tx.SetMessagesOptOut(ctx, custID, &now, acct.Kind); err != nil {
+					return err
+				}
+			} else if start {
+				if err := tx.SetMessagesOptOut(ctx, custID, nil, ""); err != nil {
+					return err
+				}
+			}
+		}
 		conv, err := s.findConversation(ctx, tx, acct, custID, in)
 		switch {
 		case errors.Is(err, store.ErrNotFound):

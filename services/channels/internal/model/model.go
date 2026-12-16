@@ -86,8 +86,10 @@ type Customer struct {
 	Language    string     `json:"language,omitempty"`
 	Identities  []Identity `json:"identities"`
 	MergedInto  string     `json:"merged_into,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// MessagesOptedOutAt: the customer asked for no reminders or other messages (any channel, P4-06).
+	MessagesOptedOutAt *time.Time `json:"messages_opted_out_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // Account is a channel entry point: a web chat widget, a WhatsApp number or a mailbox.
@@ -411,4 +413,50 @@ type AIDraft struct {
 	DecidedBy        string     `json:"decided_by,omitempty"`
 	DecidedAt        *time.Time `json:"decided_at"`
 	CreatedAt        time.Time  `json:"created_at"`
+}
+
+// Reminder is one scheduled message to one customer (P4-06, migration 105).
+type Reminder struct {
+	ID             string     `json:"id"`
+	Channel        string     `json:"channel"` // sms, whatsapp, email
+	To             string     `json:"to"`
+	CustomerName   string     `json:"customer_name,omitempty"`
+	Subject        string     `json:"subject,omitempty"`
+	Text           string     `json:"text"`
+	SendAt         time.Time  `json:"send_at"`
+	DueAt          time.Time  `json:"due_at"`
+	NotAfter       *time.Time `json:"not_after,omitempty"`
+	RefObject      string     `json:"ref_object,omitempty"`
+	RefID          string     `json:"ref_id,omitempty"`
+	Status         string     `json:"status"` // scheduled, sent, cancelled, skipped, failed
+	Reason         string     `json:"reason,omitempty"`
+	ConversationID string     `json:"conversation_id,omitempty"`
+	MessageID      string     `json:"message_id,omitempty"`
+	Source         string     `json:"source"` // ai, person, api
+	CreatedBy      string     `json:"created_by,omitempty"`
+	IdempotencyKey string     `json:"-"`
+	CreatedAt      time.Time  `json:"created_at"`
+	SentAt         *time.Time `json:"sent_at,omitempty"`
+}
+
+// Reminder states.
+const (
+	RemScheduled = "scheduled"
+	RemSent      = "sent"
+	RemCancelled = "cancelled"
+	RemSkipped   = "skipped"
+	RemFailed    = "failed"
+)
+
+// ReminderSettings are a company's reminder rules: quiet hours in its time zone and the account per channel.
+type ReminderSettings struct {
+	Enabled           bool   `json:"enabled"`
+	TimeZone          string `json:"time_zone"`
+	QuietStart        string `json:"quiet_start"` // HH:MM local; equal start and end means no quiet hours
+	QuietEnd          string `json:"quiet_end"`
+	SMSAccountID      string `json:"sms_account_id,omitempty"`
+	WhatsAppAccountID string `json:"whatsapp_account_id,omitempty"`
+	EmailAccountID    string `json:"email_account_id,omitempty"`
+	WhatsAppTemplate  string `json:"whatsapp_template,omitempty"`
+	WhatsAppLanguage  string `json:"whatsapp_language,omitempty"`
 }

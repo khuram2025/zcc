@@ -368,6 +368,7 @@ paths:
                 display_name: { type: string, maxLength: 200 }
                 language: { type: string, example: ar }
                 add_identity: { $ref: "#/components/schemas/Identity" }
+                messages_opt_out: { type: boolean, description: "true: no reminders or other outbound messages (channel staff); false clears it" }
       responses:
         "200": { description: Customer, content: { application/json: { schema: { $ref: "#/components/schemas/Customer" } } } }
         "422": { $ref: "#/components/responses/Problem" }
@@ -521,6 +522,79 @@ paths:
       responses:
         "201": { description: Stored, content: { application/json: { schema: { $ref: "#/components/schemas/Survey" } } } }
         "200": { description: The call already had an answer (returned) }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/reminders:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Reminders, newest send time first (tenant_admin, supervisor); at most 200
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [scheduled, sent, cancelled, skipped, failed] } }
+        - { name: ref_object, in: query, schema: { type: string }, description: "Business record kind, such as booking" }
+        - { name: ref_id, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string }, description: Phone number or e-mail address (normalised) }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Reminders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Reminder" } }
+        "400": { $ref: "#/components/responses/Problem" }
+    post:
+      summary: Schedule a reminder (agents and above, or a service token)
+      description: >-
+        Sent within seconds of its due time over SMS, the company's WhatsApp template or e-mail. A send time in
+        quiet hours (reminder settings, company time zone) moves to the end of quiet hours; when that is after
+        not_after the request is refused (422 on send_at). At send time a customer who opted out of messages
+        (STOP on any channel, or staff) or a number on a do-not-call list is skipped with a reason. The same
+        idempotency_key returns the first reminder with 200. The integrations service's schedule_reminder action
+        writes the same table directly with source ai (ADR 0009 section 12).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, to, text, send_at]
+              properties:
+                channel: { type: string, enum: [sms, whatsapp, email] }
+                to: { type: string, description: "E.164 number, or an e-mail address for email" }
+                customer_name: { type: string, maxLength: 200 }
+                subject: { type: string, maxLength: 200, description: E-mail only }
+                text: { type: string, minLength: 1, maxLength: 1000, description: No card-like 13-19 digit runs }
+                send_at: { type: string, format: date-time }
+                not_after: { type: string, format: date-time, description: Latest acceptable send time (for example a booking's start) }
+                ref_object: { type: string, pattern: "^[a-z_]{1,40}$" }
+                ref_id: { type: string, maxLength: 200 }
+                idempotency_key: { type: string, maxLength: 200 }
+      responses:
+        "201": { description: Scheduled, content: { application/json: { schema: { $ref: "#/components/schemas/Reminder" } } } }
+        "200": { description: Same idempotency_key (the first reminder) }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/reminders/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: Cancel a scheduled reminder (agents and above)
+      responses:
+        "200": { description: Cancelled, content: { application/json: { schema: { $ref: "#/components/schemas/Reminder" } } } }
+        "409": { description: "not_scheduled: already sent, skipped or cancelled", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /api/v1/tenants/{tenant_id}/reminder_settings:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Reminder settings (tenant_admin, supervisor); defaults when never saved
+      responses:
+        "200": { description: Settings, content: { application/json: { schema: { $ref: "#/components/schemas/ReminderSettings" } } } }
+    put:
+      summary: Replace the reminder settings (tenant_admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ReminderSettings" } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/ReminderSettings" } } } }
         "422": { $ref: "#/components/responses/Problem" }
 
   # ---------------------------------------------------------------- channel accounts
@@ -793,6 +867,41 @@ components:
       description: RFC 9457 problem
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    Reminder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        channel: { type: string, enum: [sms, whatsapp, email] }
+        to: { type: string }
+        customer_name: { type: string }
+        subject: { type: string }
+        text: { type: string }
+        send_at: { type: string, format: date-time }
+        due_at: { type: string, format: date-time, description: send_at moved past quiet hours }
+        not_after: { type: string, format: date-time }
+        ref_object: { type: string }
+        ref_id: { type: string }
+        status: { type: string, enum: [scheduled, sent, cancelled, skipped, failed] }
+        reason: { type: string, description: "Why skipped, failed or cancelled; skips start with a code such as opted_out: or do_not_call:" }
+        conversation_id: { type: string, description: Conversation the message went into (a closed one with close_reason reminder when none was open) }
+        message_id: { type: string }
+        source: { type: string, enum: [ai, person, api] }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        sent_at: { type: string, format: date-time }
+    ReminderSettings:
+      type: object
+      required: [enabled, time_zone, quiet_start, quiet_end]
+      properties:
+        enabled: { type: boolean, description: "When false, due reminders are skipped" }
+        time_zone: { type: string, example: Asia/Riyadh }
+        quiet_start: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", example: "21:00" }
+        quiet_end: { type: string, example: "08:00", description: Equal to quiet_start means no quiet hours }
+        sms_account_id: { type: string, description: Empty means the only switched-on SMS account }
+        whatsapp_account_id: { type: string }
+        email_account_id: { type: string }
+        whatsapp_template: { type: string, description: "Approved template; body parameters {{1}} customer name, {{2}} reminder text" }
+        whatsapp_language: { type: string, example: en }
     Survey:
       type: object
       properties:
@@ -874,6 +983,7 @@ components:
         language: { type: string }
         identities: { type: array, items: { $ref: "#/components/schemas/Identity" } }
         merged_into: { type: string, format: uuid }
+        messages_opted_out_at: { type: string, format: date-time, description: "Asked for no messages (STOP over SMS/WhatsApp, or staff); START clears it" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Merge:

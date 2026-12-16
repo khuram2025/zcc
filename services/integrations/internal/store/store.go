@@ -142,6 +142,8 @@ type Store interface {
 	WriteQueue
 	// Webhooks: outbound webhook subscriptions and deliveries (migration 085).
 	Webhooks
+	// Reminders: scheduled messages channels sends (migration 105).
+	Reminders
 
 	Ping(ctx context.Context) error
 	Close()

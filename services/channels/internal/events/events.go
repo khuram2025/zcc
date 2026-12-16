@@ -71,6 +71,7 @@ func TenantFromSubject(subject string) string {
 var StreamEvents = []string{
 	"created", "status_changed", "offered", "accepted", "offer_declined", "ended",
 	"message_received", "message_sent", "message_status",
+	"reminder.*", // reminder.scheduled|sent|skipped|failed|cancelled (P4-06)
 }
 
 // CoreOnly reports whether an event type is published on core NATS only.

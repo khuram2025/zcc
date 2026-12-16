@@ -10,7 +10,7 @@
 #   unmerge  the merge is undone: e-mail and conversation go back, the card count drops, a second undo is
 #            refused (409), audit customer.unmerged
 #   timing   card under 300 ms in the service (Server-Timing) and under 1 s end to end, for this customer and
-#            for the busiest caller of the Northwind demo company (if present)
+#            for the Northwind demo customer with the most calls (if present)
 #   access   an agent gets the card but not the merge list or undo; another company does not find the customer
 #   tests/phase2l_test.sh        all checks
 # Tenant acme. A chat account "Phase 2l chat" (bot off) is created or re-enabled and disabled at the end; the
@@ -99,7 +99,7 @@ if want card; then
   check card "$(jq -r '[.open_conversations[].id] | join(",")' <<<"$K")" "$C1" "the open chat"
   check card "$(jq -r '[.timeline[] | select(.kind == "call") | .call_id + ":" + (.direction // "") + ":" + ((.answered // false)|tostring)] | join(",")' <<<"$K")" \
     "$CALL_IN:in:true,$CALL_MISSED:in:false,$CALL_OUT:out:true" "calls from and to the number (any written form), newest first"
-  check card "$(jq -r '.last_contact.kind' <<<"$K")" "call" "last contact is the call two hours ago"
+  check card "$(jq -r '.last_contact.kind + ":" + (.last_contact.conversation_id // "")' <<<"$K")" "conversation:$C1" "last contact is the chat just now (newer than the call two hours ago)"
   check card "$(jq -r '"\(.counts_90d.calls)/\(.counts_90d.conversations)"' <<<"$K")" "3/1" "90-day counts"
   check card "$(jq -r '"\(.satisfaction.answers)/\(.satisfaction.average)/\(.satisfaction.last_channel)"' <<<"$K")" "1/5/chat" "satisfaction"
   check card "$(code GET "/customers/card?phone=abc")" "400" "an invalid number is refused"
@@ -128,6 +128,7 @@ if want unmerge && [ -n "$MID" ]; then
   check unmerge "$(code POST "/customers/$X1/unmerge" "{\"merge_id\":\"$MID\"}")" "200" "undo"
   check unmerge "$(card "email=$EMAIL" | jq -r '.customer.id')" "$X2" "e-mail back on the second customer"
   K=$(card "phone=$PHONE")
+  info "after undo: $(jq -c '{open: [.open_conversations[]?.id], merges}' <<<"$K")"
   check unmerge "$(jq -r '[.open_conversations[].id] | join(",") + "|" + (.merges|tostring)' <<<"$K")" "$C1|0" "first customer has only its own chat again"
   check unmerge "$(chapi GET "/conversations/$C2" | jq -r '.customer_id')" "$X2" "second chat belongs to the second customer"
   check unmerge "$(code POST "/customers/$X1/unmerge" "{\"merge_id\":\"$MID\"}")" "409" "a second undo is refused"
@@ -150,14 +151,15 @@ if want timing; then
   under "$TOT" 1000 && pass timing "card end to end under 1 s ($TOT ms)" || fail timing "card end to end $TOT ms"
   TN=$(admin_sql "SELECT id FROM tenants WHERE sip_domain LIKE 'northwind%' ORDER BY created_at LIMIT 1")
   if [ -n "$TN" ]; then
-    BUSY=$(admin_sql "SELECT caller_id_number FROM cdrs WHERE tenant_id = '$TN' AND caller_id_number ~ '^\+?[0-9]{8,}$' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    # the customer of the demo company with the most calls
+    BUSY=$(admin_sql "SELECT i.value FROM chn_customer_identities i JOIN cdrs d ON d.tenant_id = i.tenant_id AND d.caller_id_number IN (i.value, ltrim(i.value, '+'))
+      WHERE i.tenant_id = '$TN' AND i.kind = 'phone' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
     NW=$(tok supervisor $SUP_ID "$TN")
     read -r SVC TOT ST <<<"$(timed "phone=$(jq -rn --arg p "$BUSY" '$p|@uri')" "$NW" "$TN")"
     read -r SVC TOT ST <<<"$(timed "phone=$(jq -rn --arg p "$BUSY" '$p|@uri')" "$NW" "$TN")"
-    info "Northwind busiest caller ($(admin_sql "SELECT count(*) FROM cdrs WHERE tenant_id = '$TN' AND caller_id_number = '$BUSY'") calls): service ${SVC} ms, end to end ${TOT} ms, status $ST"
-    if [ "$ST" = 404 ]; then pass timing "Northwind: number has no customer record (404), lookup ${TOT} ms"; fi
-    if [ "$ST" = 200 ]; then under "$SVC" 300 && pass timing "Northwind busiest caller: service $SVC ms" || fail timing "Northwind busiest caller: service $SVC ms"; fi
-    [ "$ST" = 200 ] || [ "$ST" = 404 ] || fail timing "Northwind card status $ST"
+    info "Northwind customer $BUSY ($(admin_sql "SELECT count(*) FROM cdrs WHERE tenant_id = '$TN' AND caller_id_number IN ('$BUSY', ltrim('$BUSY', '+'))") calls): service ${SVC} ms, end to end ${TOT} ms, status $ST"
+    check timing "$ST" "200" "Northwind customer with the most calls has a card"
+    under "$SVC" 300 && pass timing "Northwind card in the service under 300 ms ($SVC ms)" || fail timing "Northwind card in the service $SVC ms"
     under "$TOT" 1000 && pass timing "Northwind end to end under 1 s ($TOT ms)" || fail timing "Northwind end to end $TOT ms"
   else info "no Northwind demo company: skipped its timing"; fi
 fi

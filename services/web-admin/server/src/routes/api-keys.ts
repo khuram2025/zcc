@@ -13,7 +13,7 @@ import { newKey, SCOPES, type ApiKeyAuth } from "../public/keys.js";
  * The key is returned once; the server keeps only its hash.
  */
 
-const MANAGERS: Role[] = ["tenant_admin", "developer"];
+const MANAGERS: Role[] = ["tenant_admin", "developer", "integration_admin"];
 
 const createBody = z.object({
   name: z.string().trim().min(1).max(80),

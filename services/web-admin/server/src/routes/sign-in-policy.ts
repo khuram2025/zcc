@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant } from "../auth/principal.js";
 import { companyRules, describeRules, type SignInRules } from "../auth/policy.js";
 import { audit } from "../lib/audit.js";
 import { parse, z } from "../lib/validate.js";
@@ -45,7 +45,7 @@ export async function signInPolicyRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>("/tenants/:tid/sign-in-policy", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     return view(tid);
   });
 

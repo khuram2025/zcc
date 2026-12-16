@@ -34,11 +34,11 @@ import { supervisorScope } from "../auth/scope.js";
  */
 
 type P = { Params: { tid: string; id: string; item: string }; Querystring: Record<string, string | undefined> };
-const COACHES: Role[] = ["tenant_admin", "supervisor"];
-const PEOPLE: Role[] = ["tenant_admin", "supervisor", "agent"];
+const COACHES: Role[] = ["tenant_admin", "supervisor", "quality"];
+const PEOPLE: Role[] = ["tenant_admin", "supervisor", "quality", "agent"];
 const MAX_CLIP_MS = 300_000;
 
-const isCoach = (roles: Role[]) => roles.includes("tenant_admin") || roles.includes("supervisor");
+const isCoach = (roles: Role[]) => roles.includes("tenant_admin") || roles.includes("supervisor") || roles.includes("quality");
 
 const NewClip = z.object({
   call_id: z.string().uuid("A recorded call id"),

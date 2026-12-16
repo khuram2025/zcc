@@ -153,6 +153,28 @@ them; SAML is left for a customer that has only SAML.
 - The access report shows each person's scope ("sees"), and the rule change is audited
   (`security.access_policy_changed`) and kept in the settings history.
 
+### 9. Quality reviewer, integration administrator and auditor (migration 116)
+
+- Three more company roles, so narrow jobs need not be given an administrator's or supervisor's reach. The
+  database check on `web_users.roles` and on single sign-on default roles allows them; group-to-role maps can
+  name them.
+- `quality`: team call history and its totals, recording playback of any call, coaching, and in conversation
+  intelligence the reviews, scorecards, quality and insight reports (`qa` routes); in the recordings service
+  the list, history and integrity check. Nothing live (wallboard, listening in, approvals), no settings, no
+  pause/resume of a live recording, no reports from the reporting service.
+- `integration_admin`: API keys in web-admin and every route of the integrations service (connections, custom
+  actions, outbound allow list, write queue, webhooks). Nothing else to change.
+- `auditor`: read only. The audit log and its integrity status, sign-in and access settings (two-step rule,
+  password and session rules, single sign-on providers without secrets, who supervisors see), the access report
+  and CSV (each reading is itself audited), the people list, customer-data requests and retention, and in the
+  ops service the settings history and export. Every write refuses them (403), and the console shows the
+  Sign-in and access page read-only.
+- The access report gains `security_review`, `quality_reviews` and `integrations`. Capabilities another service
+  decides carry `service` (where the role list lives) instead of a probe; `access.test.ts` requires one or
+  the other.
+- The console menu (layout/AppShell.tsx) decides which pages a role reaches; until it lists the new roles the
+  pages answer "not allowed" for them although the API works. The change is a small patch for the menu's owner.
+
 ## Consequences
 
 - No outside service, no new dependency (Node's crypto; the QR encoder is about 200 lines in the console).

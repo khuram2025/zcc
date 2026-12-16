@@ -1,4 +1,6 @@
-export type Role = "platform_admin" | "tenant_admin" | "supervisor" | "agent" | "developer";
+export type Role = "platform_admin" | "tenant_admin" | "supervisor" | "agent" | "developer" | "quality" | "integration_admin" | "auditor";
+/** Company roles in the order the console offers them (migration 116 added the last three). */
+export const COMPANY_ROLES: Role[] = ["agent", "supervisor", "tenant_admin", "developer", "quality", "integration_admin", "auditor"];
 
 export interface Me {
   user: { id: string; tenant_id: string | null; email: string; display_name: string; roles: Role[]; sip_subscriber_id: string | null; extension: string | null; recording_playback_allowed?: boolean; recording_delete_allowed?: boolean };
@@ -46,4 +48,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   supervisor: "Supervisor",
   agent: "Agent",
   developer: "Developer",
+  quality: "Quality reviewer",
+  integration_admin: "Integration admin",
+  auditor: "Auditor",
 };

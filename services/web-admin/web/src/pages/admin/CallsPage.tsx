@@ -52,7 +52,7 @@ function CallList({recordings,number}:{recordings:boolean;number:string}) {
   const { data: me } = useMe();
   const roles = rolesIn(me);
   const admin = roles.has("tenant_admin");
-  const privileged = admin || roles.has("supervisor");
+  const privileged = admin || roles.has("supervisor") || roles.has("quality");
   const insights = useServiceAvailable("conv-intel");
   const query = useInfiniteQuery({
     queryKey: ["cdrs", tid, search],

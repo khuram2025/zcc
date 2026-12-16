@@ -39,7 +39,7 @@ components:
         code: { type: string }
         detail: { type: string }
         errors: { type: array, items: { type: object, properties: { field: { type: string }, message: { type: string } } } }
-    Role: { type: string, enum: [platform_admin, tenant_admin, supervisor, agent, developer] }
+    Role: { type: string, enum: [platform_admin, tenant_admin, supervisor, agent, developer, quality, integration_admin, auditor] }
     Extension:
       type: object
       properties:
@@ -620,7 +620,7 @@ paths:
   /tenants/{tid}/api-keys:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:
-      summary: "API keys (tenant_admin, developer): {items:[{id, name, key_hint, scopes, rate_per_minute, expires_at, revoked_at, last_used_at, created_at, created_by, status active|revoked|expired}]}. Never the key or its hash."
+      summary: "API keys (tenant_admin, developer, integration_admin): {items:[{id, name, key_hint, scopes, rate_per_minute, expires_at, revoked_at, last_used_at, created_at, created_by, status active|revoked|expired}]}. Never the key or its hash."
       responses: { "200": { description: OK } }
     post:
       summary: "Creates a key {name, scopes[], rate_per_minute? (1-6000, default 120), expires_in_days? (1-730)}. The answer carries `key` (zck_<prefix>_<secret>) once; only its SHA-256 is kept. Audited api_key.created."

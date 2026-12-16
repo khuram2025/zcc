@@ -90,7 +90,8 @@ type Tab = "overview" | "connected" | "catalogue" | "actions" | "developers" | "
 export function IntegrationsPage() {
   const tid = useTenantId();
   const { data: me } = useMe();
-  const isAdmin = rolesIn(me).has("tenant_admin");
+  // Integration administrators (migration 116) run integrations like an administrator.
+  const isAdmin = rolesIn(me).has("tenant_admin") || rolesIn(me).has("integration_admin");
   const isDeveloper = isAdmin || rolesIn(me).has("developer");
   const [tab, setTab] = useState<Tab>("overview");
   const navigate = useNavigate();
@@ -116,7 +117,7 @@ export function IntegrationsPage() {
         actions={
           <>
             <Button variant="secondary" onClick={() => setTab("permissions")}><KeyRound className="h-4 w-4" />Permissions</Button>
-            {isAdmin && <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit"))}><FileText className="h-4 w-4" />Audit log</Button>}
+            {rolesIn(me).has("tenant_admin") && <Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit"))}><FileText className="h-4 w-4" />Audit log</Button>}
             {isAdmin && <Button onClick={() => setTab("catalogue")}><Plus className="h-4 w-4" />Connect a system</Button>}
           </>
         }

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
 import { Mfa } from "../auth/mfa.js";
 import { verifyPassword } from "../auth/password.js";
-import { requireTenant, requireUser } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant, requireUser } from "../auth/principal.js";
 import { isUuid } from "../lib/db.js";
 import { audit } from "../lib/audit.js";
 import { Problem, badRequest, notFound } from "../lib/problem.js";
@@ -80,7 +80,7 @@ export async function mfaRoutes(api: FastifyInstance, ctx: Ctx) {
   // The company's rule and who of its administrators has it.
   api.get<P>("/tenants/:tid/security", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     return ctx.db.tenant(tid, async (c) => {
       const pol = (await c.query("SELECT require_for_admins, updated_at FROM auth_mfa_policy WHERE tenant_id = $1", [tid])).rows[0];
       const admins = (await c.query(

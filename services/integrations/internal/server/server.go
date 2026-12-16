@@ -135,9 +135,11 @@ type access struct {
 }
 
 var (
-	anyone      = access{roles: []string{"*"}, services: true}
-	admins      = access{roles: []string{"tenant_admin"}}
-	supervisors = access{roles: []string{"tenant_admin", "supervisor"}}
+	anyone = access{roles: []string{"*"}, services: true}
+	// Integration administrators (migration 116) run everything here: connections, custom actions, the
+	// outbound allow list, the write queue and webhooks; nothing else in the company.
+	admins      = access{roles: []string{"tenant_admin", "integration_admin"}}
+	supervisors = access{roles: []string{"tenant_admin", "supervisor", "integration_admin"}}
 	agents      = access{roles: []string{"tenant_admin", "supervisor", "agent"}, services: true}
 	services    = access{services: true}
 )

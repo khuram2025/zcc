@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant, type Role } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant, type Role } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
 import { parse, z } from "../lib/validate.js";
 import { csvCell } from "./users-bulk.js";
@@ -15,23 +15,27 @@ export interface Capability {
   label: string;
   roles: Role[];
   /** A request that needs exactly this capability: allowed unless 403. ":tid" is the company. */
-  probe: { method: "GET" | "POST" | "PUT"; url: string; body?: unknown };
+  probe?: { method: "GET" | "POST" | "PUT"; url: string; body?: unknown };
+  /** For a capability another service decides: where its role list lives (and the test that checks it). */
+  service?: string;
 }
 
 export const CAPABILITIES: Capability[] = [
   { key: "people_and_security", label: "Add people, give roles, set sign-in rules", roles: ["tenant_admin"],
-    probe: { method: "GET", url: "/tenants/:tid/security" } },
+    probe: { method: "PUT", url: "/tenants/:tid/security", body: {} } },
+  { key: "security_review", label: "Read sign-in rules, single sign-on and this report", roles: ["tenant_admin", "auditor"],
+    probe: { method: "GET", url: "/tenants/:tid/access-report" } },
   { key: "phone_system", label: "Change extensions, lines, routing and IVRs", roles: ["tenant_admin"],
     probe: { method: "POST", url: "/tenants/:tid/extensions", body: {} } },
-  { key: "audit_log", label: "Read the audit log", roles: ["tenant_admin"],
+  { key: "audit_log", label: "Read the audit log and settings history", roles: ["tenant_admin", "auditor"],
     probe: { method: "GET", url: "/tenants/:tid/audit" } },
   { key: "customer_data", label: "Erase customer data, set retention", roles: ["tenant_admin"],
-    probe: { method: "GET", url: "/tenants/:tid/privacy/requests" } },
+    probe: { method: "POST", url: "/tenants/:tid/privacy/erase", body: {} } },
   { key: "view_setup", label: "See extensions and lines", roles: ["tenant_admin", "supervisor"],
     probe: { method: "GET", url: "/tenants/:tid/extensions" } },
-  { key: "analytics", label: "Call analytics and team call history", roles: ["tenant_admin", "supervisor"],
+  { key: "analytics", label: "Call analytics and team call history", roles: ["tenant_admin", "supervisor", "quality"],
     probe: { method: "GET", url: "/tenants/:tid/analytics/calls/summary" } },
-  { key: "coaching", label: "Coach agents, review their calls", roles: ["tenant_admin", "supervisor"],
+  { key: "coaching", label: "Coach agents, review their calls", roles: ["tenant_admin", "supervisor", "quality"],
     probe: { method: "GET", url: "/tenants/:tid/coaching/moments" } },
   { key: "live", label: "Watch live calls and queues", roles: ["tenant_admin", "supervisor", "agent"],
     probe: { method: "GET", url: "/tenants/:tid/live/snapshot" } },
@@ -39,12 +43,17 @@ export const CAPABILITIES: Capability[] = [
     probe: { method: "PUT", url: "/tenants/:tid/agent/state", body: {} } },
   { key: "phone", label: "Calls, voicemail, team chat and meetings", roles: ["tenant_admin", "supervisor", "agent", "developer"],
     probe: { method: "GET", url: "/tenants/:tid/directory" } },
-  { key: "api_keys", label: "Create API keys, connect other systems", roles: ["tenant_admin", "developer"],
+  { key: "quality_reviews", label: "Score calls, scorecards and quality reports", roles: ["tenant_admin", "supervisor", "quality"],
+    service: "conv-intel (qa roles in services/conv-intel/internal/server/server.go)" },
+  { key: "api_keys", label: "Create API keys", roles: ["tenant_admin", "developer", "integration_admin"],
     probe: { method: "GET", url: "/tenants/:tid/api-keys" } },
+  { key: "integrations", label: "Connect other systems, webhooks", roles: ["tenant_admin", "integration_admin"],
+    service: "integrations (admins in services/integrations/internal/server/server.go)" },
 ];
 
 const ROLE_NAME: Record<Role, string> = {
   platform_admin: "System administrator", tenant_admin: "Administrator", supervisor: "Supervisor", agent: "Agent", developer: "Developer",
+  quality: "Quality reviewer", integration_admin: "Integration administrator", auditor: "Auditor",
 };
 
 interface Person {
@@ -84,7 +93,7 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<{ Params: { tid: string } }>("/tenants/:tid/access-report", async (req) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     const r = await load(tid, principal.id, "json");
     return {
       generated_at: new Date().toISOString(),
@@ -105,7 +114,7 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<{ Params: { tid: string } }>("/tenants/:tid/access-report.csv", async (req, reply) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     const r = await load(tid, principal.id, "csv");
     const head = ["name", "email", "roles", "status", "two_step_sign_in", "single_sign_on", "last_sign_in", "extension", "queues", "supervises", "sees",
       "recording_playback", "recording_delete", ...CAPABILITIES.map((cap) => cap.label)];
@@ -164,7 +173,7 @@ export async function accessPolicyRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>("/tenants/:tid/access-policy", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     return view(tid);
   });
 

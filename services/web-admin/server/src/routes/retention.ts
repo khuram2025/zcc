@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
 import type { Db, Tx } from "../lib/db.js";
 import { Problem, badRequest, notFound } from "../lib/problem.js";
@@ -91,7 +91,7 @@ async function otherStores(tx: Tx, tid: string) {
 export async function retentionRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<{ Params: { tid: string } }>("/tenants/:tid/privacy/retention", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     return ctx.db.tenant(tid, async (tx) => {
       const stores = await settings(tx, tid);
       const last = await tx.query<RunRow>(

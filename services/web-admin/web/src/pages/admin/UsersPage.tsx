@@ -24,9 +24,13 @@ const ROLE_INFO: Array<{ role: Role; text: string }> = [
   { role: "supervisor", text: "Wallboard, listen, whisper and barge" },
   { role: "tenant_admin", text: "Manages extensions, users and settings" },
   { role: "developer", text: "API keys, webhooks and flow drafts" },
+  { role: "quality", text: "Scores calls, scorecards, coaching and recordings; nothing live" },
+  { role: "integration_admin", text: "Integrations, API keys and webhooks only" },
+  { role: "auditor", text: "Reads the audit log, sign-in settings and who can do what; changes nothing" },
 ];
 const ROLE_TONE: Record<Role, "primary" | "info" | "warning" | "neutral" | "success"> = {
   platform_admin: "warning", tenant_admin: "primary", supervisor: "info", agent: "success", developer: "neutral",
+  quality: "info", integration_admin: "neutral", auditor: "neutral",
 };
 
 export function UsersPage() {

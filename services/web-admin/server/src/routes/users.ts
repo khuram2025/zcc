@@ -30,7 +30,7 @@ export const Profile = {
 };
 const PROFILE_KEYS = ["first_name", "last_name", "mobile", "language", "time_zone"] as const;
 
-export const roles = z.array(z.enum(TENANT_ROLES as [Role, ...Role[]])).min(1, "Pick at least one role").max(4);
+export const roles = z.array(z.enum(TENANT_ROLES as [Role, ...Role[]])).min(1, "Pick at least one role").max(7);
 const NewUser = z.object({
   email: z.email().max(254).transform((s) => s.toLowerCase()),
   display_name: z.string().trim().min(1).max(120),
@@ -64,7 +64,7 @@ const COLS = `u.id, u.email, u.display_name, u.roles, u.disabled, u.last_login_a
 export async function userRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P>("/tenants/:tid/users", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
+    await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "auditor"]);
     const r = await ctx.db.tenant(tid, (c) =>
       c.query(`SELECT ${COLS} FROM web_users u LEFT JOIN sip_subscribers s ON s.id = u.sip_subscriber_id ORDER BY u.display_name`),
     );
@@ -73,7 +73,7 @@ export async function userRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>("/tenants/:tid/users/:id", async (req) => {
     const { tid, id } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
+    await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "auditor"]);
     if (!isUuid(id)) throw notFound("User");
     const r = await ctx.db.tenant(tid, (c) =>
       c.query(`SELECT ${COLS} FROM web_users u LEFT JOIN sip_subscribers s ON s.id = u.sip_subscriber_id WHERE u.id = $1`, [id]),

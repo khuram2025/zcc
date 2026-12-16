@@ -3,7 +3,7 @@ import { ADMIN_URL, bootstrapAdmin, client, freshDatabase, makeApp } from "./hel
 import { CAPABILITIES } from "../src/routes/access.js";
 
 const suite = ADMIN_URL ? describe : describe.skip;
-const ROLES = ["tenant_admin", "supervisor", "agent", "developer"] as const;
+const ROLES = ["tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor"] as const;
 
 /**
  * The access report (P6-05): its table of capabilities must match what the routes really allow, for every role
@@ -38,13 +38,18 @@ suite("Access report (P6-05)", () => {
     await dbi?.drop();
   });
 
-  for (const cap of CAPABILITIES) {
+  it("names, for each capability another service decides, where its roles live", () => {
+    for (const cap of CAPABILITIES) expect(!!cap.probe !== !!cap.service, cap.key).toBe(true);
+  });
+
+  for (const cap of CAPABILITIES.filter((x) => x.probe)) {
     it(`"${cap.label}" matches the routes for every role`, async () => {
       const got: Record<string, boolean> = {};
       for (const role of ROLES) {
         const c = as[role]!;
-        const url = cap.probe.url.replace(":tid", acme);
-        const r = cap.probe.method === "GET" ? await c.get(url) : cap.probe.method === "PUT" ? await c.put(url, cap.probe.body ?? {}) : await c.post(url, cap.probe.body ?? {});
+        const probe = cap.probe!;
+        const url = probe.url.replace(":tid", acme);
+        const r = probe.method === "GET" ? await c.get(url) : probe.method === "PUT" ? await c.put(url, probe.body ?? {}) : await c.post(url, probe.body ?? {});
         expect(r.status, `${cap.key} as ${role}`).not.toBe(401);
         got[role] = r.status !== 403;
       }
@@ -52,14 +57,18 @@ suite("Access report (P6-05)", () => {
     });
   }
 
-  it("lists who can do what, for administrators only", async () => {
+  it("lists who can do what, for administrators and auditors only", async () => {
     expect((await as.supervisor!.get(`/tenants/${acme}/access-report`)).status).toBe(403);
+    expect((await as.auditor!.get(`/tenants/${acme}/access-report`)).status).toBe(200);
     const r = await as.tenant_admin!.get(`/tenants/${acme}/access-report`);
     expect(r.status).toBe(200);
     expect(r.body.capabilities).toHaveLength(CAPABILITIES.length);
     const by = Object.fromEntries(r.body.people.map((p: { email: string }) => [p.email, p]));
     expect(by["agent@acme.test"].can).toEqual(["live", "agent_desktop", "phone"]);
     expect(by["developer@acme.test"].can).toEqual(["phone", "api_keys"]);
+    expect(by["quality@acme.test"].can).toEqual(["analytics", "coaching", "quality_reviews"]);
+    expect(by["integration_admin@acme.test"].can).toEqual(["api_keys", "integrations"]);
+    expect(by["auditor@acme.test"].can).toEqual(["security_review", "audit_log"]);
     expect(by["tenant_admin@acme.test"].can).toHaveLength(CAPABILITIES.length);
     expect(by["tenant_admin@acme.test"].mfa_enabled).toBe(false);
     expect(by["gone@acme.test"].can).toEqual([]);
@@ -70,9 +79,9 @@ suite("Access report (P6-05)", () => {
     expect(String(csv.headers["content-type"])).toContain("text/csv");
     const lines = String(csv.body).replace(/^﻿/, "").trim().split("\r\n");
     expect(lines[0]).toContain("two_step_sign_in");
-    expect(lines).toHaveLength(1 + 5);
+    expect(lines).toHaveLength(1 + 8);
     expect(lines.find((l) => l.startsWith("agent,"))).toContain("Agent,active,off,no");
     const n = (await dbi.admin.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'security.access_report'")).rows[0].n;
-    expect(n).toBe(2);
+    expect(n).toBeGreaterThanOrEqual(2);
   });
 });

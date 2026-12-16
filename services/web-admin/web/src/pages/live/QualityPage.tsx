@@ -39,7 +39,7 @@ export function QualityPage() {
   const { data: me } = useMe();
   const roles = rolesIn(me);
   const admin = roles.has("tenant_admin");
-  const privileged = admin || roles.has("supervisor");
+  const privileged = admin || roles.has("supervisor") || roles.has("quality");
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(params.get("evaluation") ? "reviews" : params.get("tab") === "coaching" ? "coaching" : privileged && params.get("lab")==="1" ? "lab" : "scores");
   const [days, setDays] = useState("30");

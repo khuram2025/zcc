@@ -74,7 +74,7 @@ function plainIssue(x: { path: PropertyKey[]; message: string }): string {
   const col = String(x.path[0] ?? "row");
   switch (col) {
     case "email": return "email: not a valid e-mail address";
-    case "roles": return "roles: use admin, supervisor, agent or developer, separated by ;";
+    case "roles": return "roles: use admin, supervisor, agent, developer, quality, integration_admin or auditor, separated by ;";
     case "ring_seconds": return "ring_seconds: a number from 5 to 120";
     case "voicemail_email": return "voicemail_email: off, notify, attach or attach_delete";
     case "disabled": return "disabled: yes or no";
@@ -93,7 +93,7 @@ function toRecord(header: string[], cells: string[]): Record<string, unknown> {
     // Undo the ' that export puts before cells starting with = + - @ (spreadsheet formula guard).
     const v = (cells[i] ?? "").trim().replace(/^'(?=[=+\-@])/, "");
     if (v === "") return;
-    if (h === "roles") o.roles = v.split(/[;|]/).map((x) => x.trim().toLowerCase().replace(/^admin$/, "tenant_admin")).filter(Boolean);
+    if (h === "roles") o.roles = v.split(/[;|]/).map((x) => x.trim().toLowerCase().replace(/[ -]+/g, "_").replace(/^admin$/, "tenant_admin")).filter(Boolean);
     else o[h] = v;
   });
   return o;

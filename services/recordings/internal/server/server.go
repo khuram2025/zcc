@@ -44,8 +44,11 @@ func (s *Server) Handler() http.Handler {
 
 	const t = "/api/v1/tenants/{tenant_id}"
 	people := roles("agent", "supervisor", "tenant_admin")
-	sup := roles("supervisor", "tenant_admin")
 	admin := roles("tenant_admin")
+	// Quality reviewers (migration 116) list and play every recording and its history; they cannot pause or
+	// resume a live recording, hold or delete.
+	readers := roles("agent", "supervisor", "quality", "tenant_admin")
+	review := roles("supervisor", "quality", "tenant_admin")
 
 	mux.HandleFunc("GET "+t+"/recording-storage", s.authed(admin, func(w http.ResponseWriter, r *http.Request) {
 		state, err := s.Engine.Storage(r.Context(), r.PathValue("tenant_id"))
@@ -55,13 +58,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, 200, state)
 	}))
-	mux.HandleFunc("GET "+t+"/recording-policy", s.authed(people, s.getPolicy))
+	mux.HandleFunc("GET "+t+"/recording-policy", s.authed(readers, s.getPolicy))
 	mux.HandleFunc("PUT "+t+"/recording-policy", s.authed(admin, s.putPolicy))
 
-	mux.HandleFunc("GET "+t+"/recordings", s.authed(people, s.list))
-	mux.HandleFunc("GET "+t+"/recordings/{id}", s.authed(people, s.get))
-	mux.HandleFunc("GET "+t+"/recordings/{id}/events", s.authed(sup, s.events))
-	mux.HandleFunc("POST "+t+"/recordings/{id}/verify", s.authed(sup, s.verify))
+	mux.HandleFunc("GET "+t+"/recordings", s.authed(readers, s.list))
+	mux.HandleFunc("GET "+t+"/recordings/{id}", s.authed(readers, s.get))
+	mux.HandleFunc("GET "+t+"/recordings/{id}/events", s.authed(review, s.events))
+	mux.HandleFunc("POST "+t+"/recordings/{id}/verify", s.authed(review, s.verify))
 	mux.HandleFunc("PUT "+t+"/recordings/{id}/legal-hold", s.authed(admin, s.setHold))
 	mux.HandleFunc("DELETE "+t+"/recordings/{id}/legal-hold", s.authed(admin, s.clearHold))
 	mux.HandleFunc("DELETE "+t+"/recordings/{id}", s.authed(admin, s.delete))
@@ -163,7 +166,7 @@ func (s *Server) authed(allow access, h http.HandlerFunc) http.HandlerFunc {
 // agentOnly reports whether the caller is limited to their own calls (an
 // agent without a supervisor or admin role).
 func agentOnly(c *auth.Claims) bool {
-	return !c.IsService() && !c.HasRole("platform_admin") && !c.HasRole("tenant_admin") && !c.HasRole("supervisor")
+	return !c.IsService() && !c.HasRole("platform_admin") && !c.HasRole("tenant_admin") && !c.HasRole("supervisor") && !c.HasRole("quality")
 }
 
 // ownExt is the agent's own extension ("" when they have none).

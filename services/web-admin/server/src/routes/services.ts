@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant, requireUser, isPlatformAdmin } from "../auth/principal.js";
+import { TENANT_ROLES, requireTenant, requireUser, isPlatformAdmin } from "../auth/principal.js";
 import type { Audience } from "../auth/jwt.js";
 import { Problem, forbidden, notFound } from "../lib/problem.js";
 import { isUuid } from "../lib/db.js";
@@ -190,7 +190,7 @@ export async function serviceRoutes(api: FastifyInstance, ctx: Ctx) {
       if (m) {
         tid = m[1]!;
         if (!isUuid(tid)) throw notFound("Tenant");
-        roles = (await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "agent", "developer"])).roles;
+        roles = (await requireTenant(req, ctx.db, tid, TENANT_ROLES)).roles;
         // A supervisor limited to their own queues (migration 115): no supervisor role for services that cannot
         // filter by queue yet, so they refuse instead of showing other queues.
         if (roles.includes("supervisor")) roles = rolesForService(roles, await supervisorScope(ctx.db, tid, user), def.aud);

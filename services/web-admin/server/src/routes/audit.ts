@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Ctx } from "../app.js";
 import type { Db } from "../lib/db.js";
 import type { Bus } from "../events/bus.js";
-import { requireTenant } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant } from "../auth/principal.js";
 import { audit, decodeCursor, encodeCursor, limitOf } from "../lib/audit.js";
 import { Problem } from "../lib/problem.js";
 import { makeEvent } from "../events/envelope.js";
@@ -97,7 +97,7 @@ const CSV_COLUMNS: Array<[string, (r: Row) => unknown]> = [
 export async function auditRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P & Q>("/tenants/:tid/audit", async (req, reply: FastifyReply) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     const args: unknown[] = [];
     const where = auditFilters(req.query, args);
 
@@ -133,7 +133,7 @@ export async function auditRoutes(api: FastifyInstance, ctx: Ctx) {
   // Last check of this company's chain (nightly or on demand), and entries waiting to be sealed.
   api.get<P>("/tenants/:tid/audit/integrity", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     return ctx.db.tenant(tid, async (c) => {
       const last = await c.query(`SELECT ${CHECK_COLS} FROM audit_checks ORDER BY at DESC, id DESC LIMIT 1`);
       const nightly = await c.query(`SELECT ${CHECK_COLS} FROM audit_checks WHERE kind = 'nightly' ORDER BY at DESC, id DESC LIMIT 1`);

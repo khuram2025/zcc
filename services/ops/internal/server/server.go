@@ -92,9 +92,11 @@ type access struct {
 var (
 	admins      = access{roles: []string{"tenant_admin", "platform_admin"}}
 	supervisors = access{roles: []string{"tenant_admin", "supervisor", "platform_admin"}}
-	anyone      = access{roles: []string{"tenant_admin", "supervisor", "agent", "developer", "platform_admin"}}
-	siteAdmins  = access{roles: []string{"tenant_admin", "platform_admin"}, site: true}
-	siteView    = access{roles: []string{"tenant_admin", "supervisor", "platform_admin"}, site: true}
+	anyone      = access{roles: []string{"tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor", "platform_admin"}}
+	// Auditors (migration 116) read the settings history and export; they never revert or import.
+	readers    = access{roles: []string{"tenant_admin", "auditor", "platform_admin"}}
+	siteAdmins = access{roles: []string{"tenant_admin", "platform_admin"}, site: true}
+	siteView   = access{roles: []string{"tenant_admin", "supervisor", "platform_admin"}, site: true}
 )
 
 // siteCompany returns the company that owns the appliance.
@@ -190,13 +192,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST "+t+"system/licence", s.authed(siteAdmins, s.licenceInstall))
 	mux.HandleFunc("DELETE "+t+"system/licence/{id}", s.authed(siteAdmins, s.licenceRemove))
 	mux.HandleFunc("GET "+t+"system/licence/check", s.authed(anyone, s.licenceCheck))
-	mux.HandleFunc("GET "+t+"config/tables", s.authed(admins, s.configTables))
-	mux.HandleFunc("GET "+t+"config/changes", s.authed(admins, s.changeList))
-	mux.HandleFunc("GET "+t+"config/changes/{id}", s.authed(admins, s.changeGet))
+	mux.HandleFunc("GET "+t+"config/tables", s.authed(readers, s.configTables))
+	mux.HandleFunc("GET "+t+"config/changes", s.authed(readers, s.changeList))
+	mux.HandleFunc("GET "+t+"config/changes/{id}", s.authed(readers, s.changeGet))
 	mux.HandleFunc("POST "+t+"config/changes/{id}/revert", s.authed(admins, s.changeRevert))
-	mux.HandleFunc("GET "+t+"config/export", s.authed(admins, s.configExport))
+	mux.HandleFunc("GET "+t+"config/export", s.authed(readers, s.configExport))
 	mux.HandleFunc("POST "+t+"config/import", s.authed(admins, s.configImport))
-	mux.HandleFunc("GET "+t+"config/imports", s.authed(admins, s.importList))
+	mux.HandleFunc("GET "+t+"config/imports", s.authed(readers, s.importList))
 	return mux
 }
 

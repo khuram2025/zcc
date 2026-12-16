@@ -18,7 +18,8 @@ const EVENT = "zc:view-mode";
 /** Admin roles that see the "Admin settings" switch. */
 export function canAdmin(me: Me | null | undefined): boolean {
   const r = me?.user.roles ?? [];
-  return r.includes("platform_admin") || r.includes("tenant_admin") || r.includes("supervisor") || r.includes("developer");
+  return r.includes("platform_admin") || r.includes("tenant_admin") || r.includes("supervisor") || r.includes("developer")
+    || r.includes("quality") || r.includes("integration_admin") || r.includes("auditor");
 }
 
 /**

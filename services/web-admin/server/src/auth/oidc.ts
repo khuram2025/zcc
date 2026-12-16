@@ -93,8 +93,8 @@ export function groupsOf(c: JWTPayload, claim: string): string[] {
   return [];
 }
 
-export type TenantRole = "tenant_admin" | "supervisor" | "agent" | "developer";
-const ORDER: TenantRole[] = ["tenant_admin", "supervisor", "agent", "developer"];
+export type TenantRole = "tenant_admin" | "supervisor" | "agent" | "developer" | "quality" | "integration_admin" | "auditor";
+const ORDER: TenantRole[] = ["tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor"];
 
 /** The union of the roles of every mapped group the person is in, else the default roles. Group names match without case. */
 export function rolesFor(groups: string[], map: Array<{ group: string; roles: TenantRole[] }>, defaults: TenantRole[]): TenantRole[] {

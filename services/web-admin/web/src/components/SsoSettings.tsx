@@ -12,15 +12,15 @@ import { Field, Input, PasswordInput } from "@/components/ui/input";
 import { CopyField, Skeleton } from "@/components/ui/misc";
 import { ROLE_LABEL } from "@/lib/types";
 
-type Role = "tenant_admin" | "supervisor" | "agent" | "developer";
-const ROLES: Role[] = ["tenant_admin", "supervisor", "agent", "developer"];
+type Role = "tenant_admin" | "supervisor" | "agent" | "developer" | "quality" | "integration_admin" | "auditor";
+const ROLES: Role[] = ["tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor"];
 export interface SsoProvider {
   id: string; name: string; issuer: string; client_id: string; scopes: string; groups_claim: string;
   role_map: { group: string; roles: Role[] }[]; default_roles: Role[]; create_users: boolean; email_domains: string[];
   enabled: boolean; has_secret: boolean; people: number;
 }
 
-export function SsoCard({ tid }: { tid: string }) {
+export function SsoCard({ tid, readOnly = false }: { tid: string; readOnly?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["sso", tid], queryFn: () => api<{ items: SsoProvider[]; callback_url: string }>(`/tenants/${tid}/sso/providers`) });
   const [editing, setEditing] = useState<SsoProvider | "new" | null>(null);
@@ -39,9 +39,10 @@ export function SsoCard({ tid }: { tid: string }) {
       <CardHeader
         title="Single sign-on"
         description="People sign in with their work account (Microsoft Entra ID, Okta, Google Workspace, Keycloak or any OpenID Connect provider). Their groups decide their roles at each sign-in."
-        action={<Button size="sm" onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add provider</Button>}
+        action={readOnly ? undefined : <Button size="sm" onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add provider</Button>}
       />
-      <CardBody className="space-y-4">
+      <CardBody>
+        <fieldset disabled={readOnly} className="min-w-0 space-y-4">
         {!q.data ? <Skeleton className="h-16" /> : (
           <>
             {q.data.items.length === 0 && <p className="text-[13px] text-muted-fg">No provider yet. People sign in with their password.</p>}
@@ -65,6 +66,7 @@ export function SsoCard({ tid }: { tid: string }) {
             <CopyField label="Redirect address to register at the provider" value={q.data.callback_url} />
           </>
         )}
+        </fieldset>
       </CardBody>
       {editing && <ProviderDialog tid={tid} provider={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void refresh(); }} />}
       <Dialog open={!!removing} onOpenChange={(v) => !v && setRemoving(null)} title={`Remove ${removing?.name}?`}

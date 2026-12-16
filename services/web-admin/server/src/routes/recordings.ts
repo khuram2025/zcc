@@ -95,7 +95,7 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
 
   async function serve(req: FastifyRequest<P>, reply: FastifyReply, by: { id: string } | { uuid: string }) {
     const { tid } = req.params;
-    const { principal, roles } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "agent"]);
+    const { principal, roles } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "quality", "agent"]);
     // A supervisor limited to their own queues (migration 115) hears only those queues' calls and their agents'.
     const scope = await supervisorScope(ctx.db, tid, principal);
 
@@ -130,7 +130,7 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
       return { ...cdr, ext, mine, inScope };
     });
     if (!row) throw notFound("Call");
-    const privileged = roles.includes("tenant_admin") || (roles.includes("supervisor") && row.inScope);
+    const privileged = roles.includes("tenant_admin") || roles.includes("quality") || (roles.includes("supervisor") && row.inScope);
     if (!privileged && !row.mine) {
       throw forbidden("You can only play recordings of your own calls");
     }

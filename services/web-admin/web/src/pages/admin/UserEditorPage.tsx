@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Copy, PhoneForwarded, Save } from "lucide-react";
 import { api, ApiError, errorText, patch } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
-import { ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
+import { COMPANY_ROLES, ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
 import { svc, useServiceAvailable } from "@/lib/svc";
 import { relative } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -67,7 +67,7 @@ const LANGUAGES = [
   { value: "", label: "Company default" }, { value: "en", label: "English" }, { value: "ar", label: "Arabic" }, { value: "ur", label: "Urdu" },
   { value: "hi", label: "Hindi" }, { value: "fr", label: "French" }, { value: "de", label: "German" }, { value: "es", label: "Spanish" }, { value: "tr", label: "Turkish" },
 ];
-const TENANT_ROLES: Role[] = ["agent", "supervisor", "tenant_admin", "developer"];
+const TENANT_ROLES: Role[] = COMPANY_ROLES;
 
 type Tab = "general" | "calls" | "voicemail" | "callcenter" | "phones" | "options";
 

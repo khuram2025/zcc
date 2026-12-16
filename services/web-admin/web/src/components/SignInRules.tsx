@@ -30,7 +30,8 @@ const num = (s: string) => (s.trim() === "" ? null : Number(s));
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const duration = (mins: number) => (mins % 1440 === 0 ? `${mins / 1440} day${mins === 1440 ? "" : "s"}` : mins % 60 === 0 ? `${mins / 60} hour${mins === 60 ? "" : "s"}` : `${mins} minutes`);
 
-export function SignInRulesCard({ tid }: { tid: string }) {
+/** readOnly: an auditor (migration 116) sees the rules; the server refuses changes anyway. */
+export function SignInRulesCard({ tid, readOnly = false }: { tid: string; readOnly?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["sign-in-policy", tid], queryFn: () => api<SignInPolicy>(`/tenants/${tid}/sign-in-policy`) });
   const [d, setD] = useState<Draft | null>(null);
@@ -79,7 +80,8 @@ export function SignInRulesCard({ tid }: { tid: string }) {
       <CardHeader title="Passwords and sessions" description="Rules for passwords people type, what happens after wrong ones, and how long a sign-in lasts. Stricter rules apply to new passwords; current ones keep working until changed." />
       <CardBody>
         {!p || !d ? <Skeleton className="h-40" /> : (
-          <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <fieldset disabled={readOnly} className="min-w-0 space-y-6">
             <fieldset className="space-y-4">
               <legend className="mb-2 text-[13.5px] font-semibold">Passwords</legend>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -157,6 +159,7 @@ export function SignInRulesCard({ tid }: { tid: string }) {
                 </ul>
               )}
             </div>
+            </fieldset>
           </form>
         )}
       </CardBody>

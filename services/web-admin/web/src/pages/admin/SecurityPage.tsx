@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RotateCcw, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorText, post } from "@/lib/api";
-import { tenantPath, useMe, useTenantId } from "@/lib/session";
+import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +36,8 @@ export function SecurityPage() {
   const [resetting, setResetting] = useState<Security["admins"][number] | null>(null);
   const s = q.data;
   const missing = s ? s.admins.filter((a) => !a.disabled && !a.mfa_enabled) : [];
+  // Auditors (migration 116) read this page; only administrators change it.
+  const readOnly = !rolesIn(me).has("tenant_admin");
 
   async function setRequired(v: boolean) {
     setSaving(true);
@@ -54,13 +56,16 @@ export function SecurityPage() {
     <div className="mx-auto max-w-5xl px-6 py-8">
       <PageHeader title="Sign-in and access" description="How people sign in, and who can do what in this company."
         actions={<Button variant="secondary" onClick={() => navigate(tenantPath(tid, "audit"))}><ArrowLeft className="size-4" /> Audit log</Button>} />
+      {readOnly && (
+        <p className="mb-4 rounded-lg border border-border px-3 py-2.5 text-[13px]" data-testid="security-read-only">You can read these settings and the report. Only administrators change them.</p>
+      )}
       <Card data-testid="security-mfa">
         <CardHeader title="Two-step sign-in" description="After the password, a 6-digit code from an authenticator app. Each person turns it on under Account." />
         <CardBody className="space-y-5">
           {!s ? <Skeleton className="h-24" /> : (
             <>
               <div className="flex items-start gap-3">
-                <Switch id="mfa-required" checked={s.mfa_required_for_admins} disabled={saving} onCheckedChange={setRequired} />
+                <Switch id="mfa-required" checked={s.mfa_required_for_admins} disabled={saving || readOnly} onCheckedChange={setRequired} />
                 <label htmlFor="mfa-required" className="text-[13.5px]">
                   <span className="font-medium">Require it for administrators</span>
                   <span className="block text-[12.5px] text-muted-fg">
@@ -85,7 +90,7 @@ export function SecurityPage() {
                       </Td>
                       <Td>{a.mfa_enabled ? <MfaOn /> : <Badge tone={s.mfa_required_for_admins ? "warning" : "neutral"}>Off</Badge>}</Td>
                       <Td className="text-right">
-                        {a.mfa_enabled && a.id !== me?.user.id && (
+                        {!readOnly && a.mfa_enabled && a.id !== me?.user.id && (
                           <Button variant="ghost" size="sm" onClick={() => setResetting(a)}><RotateCcw className="h-4 w-4" />Reset</Button>
                         )}
                       </Td>
@@ -102,11 +107,11 @@ export function SecurityPage() {
         </CardBody>
       </Card>
 
-      <SignInRulesCard tid={tid} />
+      <SignInRulesCard tid={tid} readOnly={readOnly} />
 
-      <SsoCard tid={tid} />
+      <SsoCard tid={tid} readOnly={readOnly} />
 
-      <SupervisorScopeCard tid={tid} />
+      <SupervisorScopeCard tid={tid} readOnly={readOnly} />
 
       <AccessReportCard tid={tid} />
 

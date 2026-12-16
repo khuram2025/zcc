@@ -23,7 +23,7 @@ const OPTIONS: { value: See; label: string; hint: string }[] = [
   { value: "own_queues", label: "Only the queues they supervise", hint: "Set on each queue under Routing > Queues, in Supervisors and notifications. Administrators still see everything." },
 ];
 
-export function SupervisorScopeCard({ tid }: { tid: string }) {
+export function SupervisorScopeCard({ tid, readOnly = false }: { tid: string; readOnly?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["access-policy", tid], queryFn: () => api<AccessPolicy>(`/tenants/${tid}/access-policy`) });
   const [see, setSee] = useState<See | null>(null);
@@ -53,7 +53,8 @@ export function SupervisorScopeCard({ tid }: { tid: string }) {
       <CardHeader title="Who supervisors see" description="Supervisors can watch the whole contact center, or only the queues they look after." />
       <CardBody>
         {!p || !see ? <Skeleton className="h-32" /> : (
-          <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <fieldset disabled={readOnly} className="min-w-0 space-y-5">
             <fieldset className="space-y-3">
               <legend className="sr-only">Supervisors see</legend>
               {OPTIONS.map((o) => (
@@ -104,6 +105,7 @@ export function SupervisorScopeCard({ tid }: { tid: string }) {
                 <p className="mt-2 break-words text-[12.5px] text-muted-fg">Queues with no supervisor: {p.queues_without_supervisor.join(", ")}.</p>
               )}
             </div>
+            </fieldset>
           </form>
         )}
       </CardBody>

@@ -64,8 +64,10 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	const t = "/api/v1/tenants/{tenant_id}"
-	people := roles("agent", "supervisor", "tenant_admin")
+	people := roles("agent", "supervisor", "quality", "tenant_admin")
 	sup := roles("supervisor", "tenant_admin")
+	// Quality reviewers (migration 116): reviews, scorecards, quality and insight reports; nothing live, no settings.
+	qa := roles("quality", "supervisor", "tenant_admin")
 	admin := roles("tenant_admin")
 	feeders := roles("tenant_admin", "developer")
 
@@ -90,33 +92,33 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/use", s.authed(people, s.useSuggestion))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/rephrase", s.authed(people, s.rephrase))
 	mux.HandleFunc("GET "+t+"/conversations/{call_id}/detected", s.authed(people, s.detected))
-	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
+	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(qa, s.rescoreConversation))
 
 	mux.HandleFunc("GET "+t+"/evaluations", s.authed(people, s.listEvaluations))
 	mux.HandleFunc("GET "+t+"/evaluations/{id}", s.authed(people, s.getEvaluation))
-	mux.HandleFunc("POST "+t+"/evaluations/{id}/reviews", s.authed(sup, s.humanAction("reviewed")))
+	mux.HandleFunc("POST "+t+"/evaluations/{id}/reviews", s.authed(qa, s.humanAction("reviewed")))
 	mux.HandleFunc("POST "+t+"/evaluations/{id}/disputes", s.authed(people, s.humanAction("disputed")))
-	mux.HandleFunc("POST "+t+"/evaluations/{id}/resolutions", s.authed(sup, s.humanAction("resolved")))
+	mux.HandleFunc("POST "+t+"/evaluations/{id}/resolutions", s.authed(qa, s.humanAction("resolved")))
 
-	mux.HandleFunc("GET "+t+"/scorecards", s.authed(sup, s.listScorecards))
-	mux.HandleFunc("POST "+t+"/scorecards", s.authed(sup, s.createScorecard))
-	mux.HandleFunc("GET "+t+"/scorecards/{id}", s.authed(sup, s.getScorecard))
-	mux.HandleFunc("PATCH "+t+"/scorecards/{id}", s.authed(sup, s.patchScorecard))
-	mux.HandleFunc("GET "+t+"/scorecards/{id}/calibration", s.authed(sup, s.calibration))
+	mux.HandleFunc("GET "+t+"/scorecards", s.authed(qa, s.listScorecards))
+	mux.HandleFunc("POST "+t+"/scorecards", s.authed(qa, s.createScorecard))
+	mux.HandleFunc("GET "+t+"/scorecards/{id}", s.authed(qa, s.getScorecard))
+	mux.HandleFunc("PATCH "+t+"/scorecards/{id}", s.authed(qa, s.patchScorecard))
+	mux.HandleFunc("GET "+t+"/scorecards/{id}/calibration", s.authed(qa, s.calibration))
 
 	mux.HandleFunc("GET "+t+"/transcripts/search", s.authed(people, s.searchTranscripts))
 	mux.HandleFunc("GET "+t+"/quality/agents", s.authed(people, s.agentScores))
-	mux.HandleFunc("GET "+t+"/quality/coverage", s.authed(sup, s.qualityCoverage))
-	mux.HandleFunc("GET "+t+"/quality/ai-agents", s.authed(sup, s.aiAgentScores))
-	mux.HandleFunc("GET "+t+"/quality/agreement", s.authed(sup, s.qualityAgreement))
-	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(sup, s.insightsOverview))
-	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(sup, s.topics))
-	mux.HandleFunc("GET "+t+"/insights/mood", s.authed(sup, s.mood))
-	mux.HandleFunc("GET "+t+"/insights/topic-signals", s.authed(sup, s.topicSignals))
-	mux.HandleFunc("GET "+t+"/insights/topics/{key}/conversations", s.authed(sup, s.topicConversations))
-	mux.HandleFunc("GET "+t+"/insights/topics/{key}/audience", s.authed(sup, s.topicAudience))
+	mux.HandleFunc("GET "+t+"/quality/coverage", s.authed(qa, s.qualityCoverage))
+	mux.HandleFunc("GET "+t+"/quality/ai-agents", s.authed(qa, s.aiAgentScores))
+	mux.HandleFunc("GET "+t+"/quality/agreement", s.authed(qa, s.qualityAgreement))
+	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(qa, s.insightsOverview))
+	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(qa, s.topics))
+	mux.HandleFunc("GET "+t+"/insights/mood", s.authed(qa, s.mood))
+	mux.HandleFunc("GET "+t+"/insights/topic-signals", s.authed(qa, s.topicSignals))
+	mux.HandleFunc("GET "+t+"/insights/topics/{key}/conversations", s.authed(qa, s.topicConversations))
+	mux.HandleFunc("GET "+t+"/insights/topics/{key}/audience", s.authed(qa, s.topicAudience))
 	mux.HandleFunc("POST "+t+"/ask/why", s.authed(sup, s.askWhy))
-	mux.HandleFunc("GET "+t+"/insights/managed-topics", s.authed(sup, s.listManagedTopics))
+	mux.HandleFunc("GET "+t+"/insights/managed-topics", s.authed(qa, s.listManagedTopics))
 	mux.HandleFunc("PUT "+t+"/insights/managed-topics/{key}", s.authed(admin, s.putManagedTopic))
 	mux.HandleFunc("DELETE "+t+"/insights/managed-topics/{key}", s.authed(admin, s.deleteManagedTopic))
 
@@ -202,7 +204,7 @@ func (s *Server) authed(allow access, h http.HandlerFunc) http.HandlerFunc {
 // agentOnly reports whether the caller sees only their own conversations
 // (an agent without a supervisor or admin role).
 func agentOnly(c *auth.Claims) bool {
-	return !c.IsService() && !c.HasRole("platform_admin") && !c.HasRole("tenant_admin") && !c.HasRole("supervisor")
+	return !c.IsService() && !c.HasRole("platform_admin") && !c.HasRole("tenant_admin") && !c.HasRole("supervisor") && !c.HasRole("quality")
 }
 
 // ownExtensions returns the caller's extensions when they are limited to
@@ -906,7 +908,7 @@ func (s *Server) humanAction(kind string) http.HandlerFunc {
 			return
 		}
 		role := "agent"
-		for _, r := range []string{"tenant_admin", "supervisor", "platform_admin"} {
+		for _, r := range []string{"tenant_admin", "supervisor", "quality", "platform_admin"} {
 			if c.HasRole(r) {
 				role = r
 				break

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant } from "../auth/principal.js";
 import { audit } from "../lib/audit.js";
 import { Problem, badRequest } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
@@ -114,7 +114,7 @@ export async function privacyRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<{ Params: { tid: string } }>("/tenants/:tid/privacy/requests", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     const rows = await ctx.db.tenant(tid, (tx) => tx.query(
       `SELECT id, kind, subject_hash, status, counts, kept, reference, requested_by, created_at, completed_at
          FROM privacy_requests WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 100`, [tid]));

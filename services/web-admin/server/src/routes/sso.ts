@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { Ctx } from "../app.js";
 import { hashPassword } from "../auth/password.js";
 import { rulesFor, sessionFields } from "../auth/policy.js";
-import { requireTenant } from "../auth/principal.js";
+import { SECURITY_READERS, requireTenant } from "../auth/principal.js";
 import { authorizeUrl, discover, emailOf, finish, forgetProvider, groupsOf, randomToken, rolesFor, type TenantRole } from "../auth/oidc.js";
 import { audit } from "../lib/audit.js";
 import { isUuid } from "../lib/db.js";
@@ -21,7 +21,7 @@ import { SESSION_COOKIE } from "./auth.js";
 
 const SSO_COOKIE = "zc_sso";
 const PENDING_SECONDS = 600;
-const ROLE = z.enum(["tenant_admin", "supervisor", "agent", "developer"]);
+const ROLE = z.enum(["tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor"]);
 const Provider = z.object({
   name: z.string().trim().min(1).max(80),
   issuer: z.string().trim().url().max(400).regex(/^https?:\/\//, "Use the provider's https:// issuer address").transform((s) => s.replace(/\/+$/, "")),
@@ -30,8 +30,8 @@ const Provider = z.object({
   client_secret: z.string().max(2000).optional(),
   scopes: z.string().trim().regex(/^openid( [A-Za-z0-9_.:/-]+){0,20}$/, "Must start with openid").optional(),
   groups_claim: z.string().trim().regex(/^[A-Za-z0-9_.:/-]{1,100}$/).optional(),
-  role_map: z.array(z.object({ group: z.string().trim().min(1).max(200), roles: z.array(ROLE).min(1).max(4) })).max(200).optional(),
-  default_roles: z.array(ROLE).max(4).optional(),
+  role_map: z.array(z.object({ group: z.string().trim().min(1).max(200), roles: z.array(ROLE).min(1).max(7) })).max(200).optional(),
+  default_roles: z.array(ROLE).max(7).optional(),
   create_users: z.boolean().optional(),
   email_domains: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, "A domain such as example.com")).max(20).optional(),
   enabled: z.boolean().optional(),
@@ -129,7 +129,7 @@ export async function ssoRoutes(api: FastifyInstance, ctx: Ctx) {
 
   api.get<P>("/tenants/:tid/sso/providers", async (req) => {
     const { tid } = req.params;
-    await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
+    await requireTenant(req, ctx.db, tid, SECURITY_READERS);
     const rows = (await ctx.db.tenant(tid, (c) => c.query(`SELECT ${COLS},
       (SELECT count(*)::int FROM auth_sso_identities i WHERE i.provider_id = p.id) AS people FROM auth_sso_providers p ORDER BY name`))).rows;
     // has_secret through a definer function: the app role cannot read the column.

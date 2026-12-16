@@ -1,7 +1,7 @@
 import { recordedSql } from "../lib/recording-status.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Ctx } from "../app.js";
-import { requireTenant } from "../auth/principal.js";
+import { REVIEWERS, requireTenant } from "../auth/principal.js";
 import { supervisorScope, type SupervisorScope } from "../auth/scope.js";
 import { audit, limitOf } from "../lib/audit.js";
 import { Problem } from "../lib/problem.js";
@@ -252,7 +252,7 @@ export function csvField(v: unknown): string {
 export async function analyticsCallRoutes(api: FastifyInstance, ctx: Ctx) {
   api.get<P & Q>("/tenants/:tid/analytics/calls", async (req, reply: FastifyReply) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, REVIEWERS);
     const qs = req.query;
     const args: unknown[] = [];
     const where = filters(qs, args, await supervisorScope(ctx.db, tid, principal));
@@ -290,7 +290,7 @@ export async function analyticsCallRoutes(api: FastifyInstance, ctx: Ctx) {
   // Totals for the same filters (the cards above the list).
   api.get<P & Q>("/tenants/:tid/analytics/calls/summary", async (req) => {
     const { tid } = req.params;
-    const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor"]);
+    const { principal } = await requireTenant(req, ctx.db, tid, REVIEWERS);
     const args: unknown[] = [];
     const scope = await supervisorScope(ctx.db, tid, principal);
     const where = filters(req.query, args, scope);

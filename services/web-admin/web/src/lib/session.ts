@@ -34,7 +34,7 @@ export const isPlatform = (me: Me | null | undefined) => !!me?.user.roles.includ
 /** Roles the user effectively has in a tenant (platform admins hold all tenant roles). */
 export function rolesIn(me: Me | null | undefined): Set<Role> {
   if (!me) return new Set();
-  if (isPlatform(me)) return new Set<Role>(["platform_admin", "tenant_admin", "supervisor", "agent", "developer"]);
+  if (isPlatform(me)) return new Set<Role>(["platform_admin", "tenant_admin", "supervisor", "agent", "developer", "quality", "integration_admin", "auditor"]);
   return new Set(me.user.roles);
 }
 
@@ -123,5 +123,8 @@ export function tenantHome(me: Me, tid: string): string {
   const t = me.tenants.find((x) => x.id === tid) ?? tid;
   if (r.has("tenant_admin") || r.has("developer")) return tenantPath(t, "overview");
   if (r.has("supervisor")) return tenantPath(t, "wallboard");
+  if (r.has("quality")) return tenantPath(t, "quality");
+  if (r.has("integration_admin")) return tenantPath(t, "integrations");
+  if (r.has("auditor")) return tenantPath(t, "audit/security");
   return userHome(me, tid);
 }

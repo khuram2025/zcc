@@ -26,6 +26,7 @@ import { recordingRoutes } from "./routes/recordings.js";
 import { liveRoutes } from "./routes/live.js";
 import { aiAgentRoutes } from "./routes/ai-agents.js";
 import { aiAgentRegistryRoutes } from "./routes/ai-agent-registry.js";
+import { aiEvalRoutes } from "./routes/ai-evals.js";
 import { phoneRoutes } from "./routes/phone.js";
 import { callHistoryRoutes } from "./routes/call-history.js";
 import { analyticsCallRoutes } from "./routes/analytics-calls.js";
@@ -171,6 +172,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site }): Prom
     await liveRoutes(api, ctx);
     await aiAgentRoutes(api, ctx);
     await aiAgentRegistryRoutes(api, ctx);
+    await aiEvalRoutes(api, ctx);
     await serviceRoutes(api, ctx);
     await recordingRoutes(api, ctx);
     await phoneRoutes(api, ctx);

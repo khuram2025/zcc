@@ -84,7 +84,8 @@ customer and expect the scan to find only the do-not-call entry, and the other c
 
 - New tables that keep customer data must be added to the function and the seed; the scan catches a table
   that was forgotten only if the seed puts data there.
-- The function scans a company's CDRs by number (no index on a computed number): about one second per few
-  hundred thousand calls, fine for a request made by hand.
+- The function scans a company's call tables by number (no index on a computed number; under RLS an expression
+  index on a non-leakproof function would not be used anyway): about 5 s for 225,000 calls (Northwind demo on
+  the 4-vCPU build server), so a preview plus an erasure take about 10 s. Fine for a request made by hand.
 - Later increments: the data-flow statement (every outside service, including cloud AI and WhatsApp), a
   secrets-in-logs scan, retention settings per store, and a console screen.

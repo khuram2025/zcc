@@ -142,6 +142,7 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 		}
 		var req struct {
 			Route    string `json:"route"`
+			System   string `json:"system"`
 			Messages []struct {
 				Content string `json:"content"`
 			} `json:"messages"`
@@ -165,6 +166,14 @@ func fakeGateway(realTenant string, bodies chan string) *httptest.Server {
 			cites := []string{"not-offered"}
 			if m := artRe.FindStringSubmatch(req.Messages[0].Content); m != nil {
 				cites = append(cites, m[1])
+			}
+			if strings.Contains(req.System, "Write ONE short reply") { // copilot reply (P2-09)
+				if strings.Contains(req.Messages[0].Content, "<language>ar</language>") {
+					out = map[string]any{"reply": "أعتذر عن الانقطاع، سأحجز لك زيارة فني.", "english": "Sorry about the drops, I will book a technician visit for you.", "citations": cites}
+				} else {
+					out = map[string]any{"reply": "Sorry about the drops. I will book a technician visit for you.", "english": "ignored for English", "citations": cites}
+				}
+				break
 			}
 			out = map[string]any{"suggestions": []map[string]any{
 				{"kind": "reply", "title": "Offer a router restart", "text": "Ask the customer to restart the router for 30 seconds while you check the line.", "citations": cites},
@@ -589,6 +598,9 @@ func TestConversationIntelligence(t *testing.T) {
 			kinds = append(kinds, m["source"].(string)+":"+m["kind"].(string))
 			if m["source"] == "model" {
 				cites := m["citations"].([]any)
+				if m["language"] != nil && len(cites) == 0 {
+					continue // a P2-09 reply without a matching article: nothing to cite (TestCopilotReply checks citations)
+				}
 				if len(cites) != 1 || cites[0].(map[string]any)["article_id"] != artID {
 					t.Fatalf("model citations must be limited to offered articles: %+v", cites)
 				}

@@ -96,7 +96,9 @@ All use the ADR 0003 envelope, `correlationid` = `call_id`, `subject` = `call/<c
 | `segment_transcribed` | `segment_id`, `seq`, `speaker` (customer, agent, system, unknown), `text`, `lang`, `start_ms`, `end_ms`, `confidence` |
 | `live.segment_partial` | core NATS only, not stored: `speaker`, `text`, `lang`, `start_ms`, `end_ms` |
 | `sentiment_scored` | `speaker` (always `customer`), `score` (-1..1), `label`, `trend` (rising, steady, falling), `method`, `at`, `segment_end_ms` |
-| `suggestion_made` | `suggestion_id`, `kind` (reply, next_action, knowledge, compliance, action), `source` (rule, knowledge, model), `title`, `text`, `citations [{article_id, title}]`; kind action also `action {tool, arguments}` (P2-11) |
+| `suggestion_made` | `suggestion_id`, `kind` (reply, next_action, knowledge, compliance, action), `source` (rule, knowledge, model), `title`, `text`, `citations [{article_id, title}]`; kind action also `action {tool, arguments}` (P2-11); P2-09 replies also `language`, `english` (the reply in English when the customer's language is not English), `rephrase_of` |
+| `suggestion_used` | the agent pressed Use reply (P2-09): `suggestion_id`, `by`, `at` |
+| `detected_updated` | core NATS and stream, the live "detected so far" chips (P2-09): `chips [{kind, label, value}]` (kind language, reference, email, sentiment, wants_person) |
 | `action_run` | a copilot action the agent ran (P2-11, ADR 0023 section 9): `copilot_action_id`, `tool`, `status` (succeeded, failed, refused, needs_approval, needs_confirmation), `summary` (chip text), `reason`, `run_id`, `suggestion_id`, `by`, `approval_id`, `approved_by`, `at` |
 | `approval_requested` | an agent's copilot action waits for a supervisor (ADR 0023 section 9, migration 082): `copilot_approval_id`, `call_id`, `tool`, `status` pending, `requested_by`, `agent_extension`, `approver_roles`, `reasons`, `expires_at` (no arguments) |
 | `approval_decided` | a supervisor approved or refused it: the same fields with `status`, `decided_by`, `decided_role`, and `copilot_action_id`, `run_status`, `summary` of the resulting run |
@@ -161,6 +163,29 @@ Call insights live in `insight_call_insights` (migration 021).
 Speech provider keys chosen in the console (ADR 0016) are read from the AI
 gateway per tenant and task (`stt-live`, `stt-batch`), cached for 60 s and
 never logged; without picks the service's own `SPEECH_PROVIDERS` apply.
+
+### 10. Suggested reply in the customer's language (P2-09, added 2026-12-16)
+
+Each finished customer sentence on a live call starts one suggested reply
+(kind `reply`), at most one in flight per call; a sentence that arrives
+meanwhile replaces the waiting one, so the agent always sees a reply to the
+latest thing said. The customer's language comes from the segment's `lang`,
+else the conversation's, else the script of the text. The knowledge base is
+searched with the last two customer lines in that language, falling back to
+any language. With a model (gateway configured and `model_suggestions` on) the
+reply is asked for as JSON `{reply, english, citations}` within an 1800 ms
+budget, `english` kept only when the language is not English and citations
+only to articles offered. Without a model (mock or no key) the reply is the
+best-matching passage of the article, so there is no English line.
+Rephrase (`POST .../suggestions/{id}/rephrase`, live calls only) asks the model
+for another wording or takes the next passage; `rephrase_of` links it.
+Use reply (`POST .../suggestions/{id}/use`) stamps `used_at` / `used_by` once
+and publishes `suggestion_used`. "Detected so far" chips (language, order or
+reference numbers, e-mail, customer sentiment, asked for a person) are kept in
+memory per live call, published as `detected_updated` when they change and
+served at `GET .../conversations/{call_id}/detected`. Migration 106 adds
+`language`, `english`, `rephrase_of`, `used_at`, `used_by` to
+`insight_suggestions`.
 
 ## Consequences
 

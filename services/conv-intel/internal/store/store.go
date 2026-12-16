@@ -571,6 +571,11 @@ type Suggestion struct {
 	DedupeKey string     `json:"-"`
 	// Action is the proposal of a kind "action" suggestion (P2-11).
 	Action *ProposedAction `json:"action,omitempty"`
+	// Language of a reply (the customer's) and, when that is not English, the same reply in English (P2-09).
+	Language   string     `json:"language,omitempty"`
+	English    string     `json:"english,omitempty"`
+	RephraseOf string     `json:"rephrase_of,omitempty"`
+	UsedAt     *time.Time `json:"used_at,omitempty"`
 }
 
 // ProposedAction is a catalogue action the copilot proposes, with draft
@@ -593,9 +598,11 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 	}
 	ok := false
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key, action)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
-			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200), act).
+		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key, action,
+			  language, english, rephrase_of)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
+			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200), act,
+			nullIf(g.Language), nullIf(trunc(SafeText(g.English), 2000)), nullIf(g.RephraseOf)).
 			Scan(&g.ID, &g.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -610,7 +617,8 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 func (s *Store) Suggestions(ctx context.Context, tid, convID string) ([]Suggestion, error) {
 	var out []Suggestion
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at, action FROM insight_suggestions
+		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at, action,
+			  coalesce(language, ''), coalesce(english, ''), coalesce(rephrase_of::text, ''), used_at FROM insight_suggestions
 			WHERE conversation_id = $1 ORDER BY created_at`, convID)
 		if err != nil {
 			return err
@@ -618,7 +626,8 @@ func (s *Store) Suggestions(ctx context.Context, tid, convID string) ([]Suggesti
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Suggestion, error) {
 			var g Suggestion
 			var cit, act []byte
-			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt, &act)
+			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt, &act,
+				&g.Language, &g.English, &g.RephraseOf, &g.UsedAt)
 			_ = json.Unmarshal(cit, &g.Citations)
 			if len(act) > 0 {
 				g.Action = &ProposedAction{}
@@ -640,6 +649,38 @@ func (s *Store) SuggestionFeedback(ctx context.Context, tid, convID, id string, 
 		}
 		return err
 	}))
+}
+
+// UseSuggestion records that the agent used a suggestion (Use reply, P2-09) and returns it.
+func (s *Store) UseSuggestion(ctx context.Context, tid, convID, id, by string) (Suggestion, error) {
+	var g Suggestion
+	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
+		var cit []byte
+		err := tx.QueryRow(ctx, `UPDATE insight_suggestions SET used_at = coalesce(used_at, now()), used_by = coalesce(used_by, $3)
+			WHERE id = $1 AND conversation_id = $2
+			RETURNING id, kind, source, title, text, citations, coalesce(language, ''), coalesce(english, ''), used_at, created_at`,
+			id, convID, trunc(by, 200)).Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Language, &g.English, &g.UsedAt, &g.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		_ = json.Unmarshal(cit, &g.Citations)
+		return err
+	})
+	return g, mapErr(err)
+}
+
+// Suggestion returns one suggestion of a conversation.
+func (s *Store) Suggestion(ctx context.Context, tid, convID, id string) (Suggestion, error) {
+	all, err := s.Suggestions(ctx, tid, convID)
+	if err != nil {
+		return Suggestion{}, err
+	}
+	for _, g := range all {
+		if g.ID == id {
+			return g, nil
+		}
+	}
+	return Suggestion{}, ErrNotFound
 }
 
 // Alert is a supervisor alert on a live call.

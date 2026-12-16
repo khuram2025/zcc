@@ -326,6 +326,51 @@ paths:
       responses:
         "204": { description: Recorded }
 
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/suggestions/{id}/use:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: The agent used a suggested reply (P2-09); stamps used_at once and publishes suggestion_used
+      responses:
+        "200":
+          description: The suggestion
+          content: { application/json: { schema: { $ref: "#/components/schemas/Suggestion" } } }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/suggestions/{id}/rephrase:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }, { $ref: "#/components/parameters/Id" }]
+    post:
+      summary: Another wording of a suggested reply on a live call (P2-09)
+      responses:
+        "201":
+          description: The new suggestion (rephrase_of names the first)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Suggestion" } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/tenants/{tenant_id}/conversations/{call_id}/detected:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
+    get:
+      summary: What the copilot has detected so far on a live call (P2-09)
+      responses:
+        "200":
+          description: Detected chips (empty once the call has ended and the service restarted)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  live: { type: boolean }
+                  chips:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [language, reference, email, sentiment, wants_person, topic] }
+                        label: { type: string }
+                        value: { type: string }
+        "404": { $ref: "#/components/responses/Problem" }
+
   /api/v1/tenants/{tenant_id}/conversations/{call_id}/evaluations:
     parameters: [{ $ref: "#/components/parameters/TenantId" }, { $ref: "#/components/parameters/CallId" }]
     post:
@@ -1281,6 +1326,10 @@ components:
         citations: { type: array, items: { type: object, properties: { article_id: { type: string }, title: { type: string } } } }
         useful: { type: [boolean, "null"] }
         created_at: { type: string, format: date-time }
+        language: { type: string, description: "kind reply (P2-09): the customer's language, e.g. ar, en" }
+        english: { type: string, description: The reply in English when language is not en (model replies only) }
+        rephrase_of: { type: string, description: The suggestion this one rewords }
+        used_at: { type: string, format: date-time, description: When the agent pressed Use reply }
         action:
           type: object
           description: kind action only, the proposed catalogue action and draft arguments

@@ -87,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/copilot/approvals", s.authed(sup, s.listApprovals))
 	mux.HandleFunc("POST "+t+"/copilot/approvals/{id}/decision", s.authed(sup, s.decideApproval))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/feedback", s.authed(people, s.feedback))
+	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/use", s.authed(people, s.useSuggestion))
+	mux.HandleFunc("POST "+t+"/conversations/{call_id}/suggestions/{id}/rephrase", s.authed(people, s.rephrase))
+	mux.HandleFunc("GET "+t+"/conversations/{call_id}/detected", s.authed(people, s.detected))
 	mux.HandleFunc("POST "+t+"/conversations/{call_id}/evaluations", s.authed(sup, s.rescoreConversation))
 
 	mux.HandleFunc("GET "+t+"/evaluations", s.authed(people, s.listEvaluations))
@@ -706,6 +709,48 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+// useSuggestion: the agent pressed Use reply (P2-09).
+func (s *Server) useSuggestion(w http.ResponseWriter, r *http.Request) {
+	conv, ok := s.conversation(w, r)
+	if !ok {
+		return
+	}
+	g, err := s.Engine.UseReply(r.Context(), r.PathValue("tenant_id"), conv, r.PathValue("id"), claimsFrom(r.Context()).Subject)
+	s.respond(w, 200, g, err)
+}
+
+// rephrase: another wording of a suggested reply on a live call (P2-09).
+func (s *Server) rephrase(w http.ResponseWriter, r *http.Request) {
+	conv, ok := s.conversation(w, r)
+	if !ok {
+		return
+	}
+	g, err := s.Engine.Rephrase(r.Context(), r.PathValue("tenant_id"), conv.CallID, r.PathValue("id"))
+	switch {
+	case errors.Is(err, engine.ErrNotLive):
+		problem(w, 409, "conversation_ended", "The call has ended", "")
+	case errors.Is(err, engine.ErrNotReply):
+		problem(w, 422, "not_a_reply", "Only a suggested reply can be rephrased", "")
+	case errors.Is(err, engine.ErrNoOtherWording):
+		problem(w, 404, "no_other_wording", "No other wording was found", "Without a model, rephrasing uses the next passage of the knowledge base.")
+	default:
+		s.respond(w, 201, g, err)
+	}
+}
+
+// detected: what the copilot has detected so far on a live call (P2-09).
+func (s *Server) detected(w http.ResponseWriter, r *http.Request) {
+	conv, ok := s.conversation(w, r)
+	if !ok {
+		return
+	}
+	chips := s.Engine.Detected(r.PathValue("tenant_id"), conv.CallID)
+	if chips == nil {
+		chips = []engine.Chip{}
+	}
+	writeJSON(w, 200, map[string]any{"live": conv.Status != "ended", "chips": chips})
 }
 
 func (s *Server) rescoreConversation(w http.ResponseWriter, r *http.Request) {

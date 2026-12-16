@@ -80,6 +80,9 @@ type liveConv struct {
 	streamID    string
 	timers      []*time.Timer
 	mixed       bool
+	replyBusy   bool           // a suggested reply is being written (P2-09)
+	replyNext   *store.Segment // the newest customer sentence that came in meanwhile
+	detected    map[string]Chip
 }
 
 func key(tid, callID string) string { return tid + "/" + callID }

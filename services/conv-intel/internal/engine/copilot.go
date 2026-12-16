@@ -27,6 +27,13 @@ func (e *Engine) analyze(ctx context.Context, lc *liveConv, seg store.Segment) {
 	switch seg.Speaker {
 	case "customer":
 		e.customerSentiment(ctx, lc, seg)
+		lc.mu.Lock()
+		changed := lc.detect(seg, customerLanguage(seg, lc.conv), personRe.MatchString(seg.Text))
+		lc.mu.Unlock()
+		if changed {
+			e.publishDetected(lc)
+		}
+		e.reply(lc, seg)
 		if p, ok := matchPhrase(seg.Text, st.EscalationPhrases); ok {
 			e.raiseAlert(ctx, lc, "escalation_risk", "critical", fmt.Sprintf("Customer mentioned %q", p))
 			e.suggest(ctx, lc, store.Suggestion{Kind: "next_action", Source: "rule", DedupeKey: "rule:escalation",
@@ -127,10 +134,27 @@ func (e *Engine) suggest(ctx context.Context, lc *liveConv, g store.Suggestion) 
 	if !ok {
 		return
 	}
-	e.Pub.Publish(lc.tid, events.Event{Name: "suggestion_made", CallID: conv.CallID, Data: map[string]any{
+	e.publishSuggestion(lc, g)
+}
+
+func (e *Engine) publishSuggestion(lc *liveConv, g store.Suggestion) {
+	lc.mu.Lock()
+	conv := lc.conv
+	lc.mu.Unlock()
+	data := map[string]any{
 		"call_id": conv.CallID, "suggestion_id": g.ID, "kind": g.Kind, "source": g.Source, "title": g.Title, "text": g.Text,
 		"citations": g.Citations, "action": g.Action, "agent_extension": conv.AgentExtension, "queue_id": conv.QueueID,
-	}})
+	}
+	if g.Language != "" {
+		data["language"] = g.Language
+	}
+	if g.English != "" {
+		data["english"] = g.English
+	}
+	if g.RephraseOf != "" {
+		data["rephrase_of"] = g.RephraseOf
+	}
+	e.Pub.Publish(lc.tid, events.Event{Name: "suggestion_made", CallID: conv.CallID, Data: data})
 }
 
 func (e *Engine) complianceDue(tid, callID string, p store.CompliancePrompt) {

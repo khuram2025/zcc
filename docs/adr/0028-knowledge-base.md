@@ -96,6 +96,29 @@ documents and sections; every signed-in person may search. Search scope: `agent=
 ai_agents` (the voice agent's default), `audience=any` (supervisors, admins, services), otherwise the
 copilot's sets. Events `insight.knowledge_document_published|unpublished|deleted` on ZC_INSIGHT.
 
+### 7. Large knowledge bases (migration 119)
+
+Measured with 20,000 synthetic sections (1,000 articles, 1,536-dimension vectors) next to a small second
+company (`make test-kb-scale`), one search took 9 to 30 s. Three causes, three changes:
+
+- Under FORCE RLS the GIN indexes on `tsv` and `match_text` were never used (`@@` and `%>` are not
+  leakproof, so they ran row by row after the company check). `kb_fts_ids(tsquery)` and
+  `kb_trgm_ids(words, per_word)` run the match as `zen_definer`, whose read policy on `kb_chunks` is
+  `true`, so the planner uses the index; the company comes from `app_current_tenant()` inside the function.
+- The full-text query's CTEs were inlined and each word's document frequency was counted once per
+  section. They are materialised now.
+- The embedding search computed a dot product over every vector in SQL. A stored column keeps each
+  vector's sign bits (`embedding_bits`); the 1,000 sections nearest by Hamming distance are fetched and
+  scored exactly in the service.
+
+Two limits only large knowledge bases notice: the spelling search skips a word found as written in 200
+or more sections (full text covers it), and scores at most 200 sections per word. The trigram index has
+GIN fast update off: 3,000 sections waiting in its pending list made a spelling search take 12 s.
+
+Result at 20,000 sections: 0.15 to 0.48 s per search, the small company 35 ms; top 5 identical to
+scoring every vector. Below 1,000 sections in scope nothing changes: the 200-question evaluation below
+gives the same answers, question for question.
+
 ## Results
 
 The evaluation set (`services/conv-intel/testdata/kbeval`): 50 synthetic help articles (25 topics, each

@@ -565,12 +565,32 @@ const (
 	candidates    = 60
 	// fuzzyThreshold is pg_trgm's word similarity a query word needs in a section.
 	fuzzyThreshold = 0.55
+	// fuzzyPerWord: the spelling search scores at most this many sections for each query word (the
+	// first found; kb_trgm_ids, migration 119), so a common word does not check half the knowledge base.
+	fuzzyPerWord = 200
 )
 
 // MinSimilarity is the cosine similarity below which the embedding search ignores a section, so a
 // question about nothing in the knowledge base does not get its nearest neighbours as answers.
 // It suits the mock embedder; a real model needs its own value (KB_MIN_SIMILARITY).
 var MinSimilarity = 0.3
+
+// MeaningShortlist is how many sections the embedding search scores exactly (here, not in SQL): the
+// ones nearest to the question by the sign bits of their vectors (Hamming distance, migration 119).
+// Knowledge bases with up to this many sections in scope are scored in full.
+var MeaningShortlist = 1000
+
+// signBits is a vector's sign bits as kb_embedding_bits writes them: '1' for a value above zero.
+func signBits(v []float32) string {
+	b := make([]byte, len(v))
+	for i, x := range v {
+		b[i] = '0'
+		if x > 0 {
+			b[i] = '1'
+		}
+	}
+	return string(b)
+}
 
 func (s *Store) embedder() kbtext.Embedder {
 	if s.Embedder != nil {
@@ -640,21 +660,30 @@ func (s *Store) KBSearch(ctx context.Context, tid string, q KBQuery) ([]SearchHi
 		// 1. full text, weighted like BM25 without length normalisation: every query word a section
 		// holds adds its inverse document frequency among the sections in scope (rare words count, common
 		// ones like "order" barely), half again when it is in the title or a heading (weight A).
-		keyword, err = collect(kbScope+`, terms AS (
+		// kb_fts_ids finds the matching sections through the GIN index (migration 119); the CTEs are
+		// materialised so each word's document frequency is counted once, not once per section.
+		keyword, err = collect(kbScope+`, terms AS MATERIALIZED (
 			  SELECT tq FROM (SELECT plainto_tsquery('kb_text', t) AS tq FROM unnest($5::text[]) t) x WHERE numnode(tq) > 0
-			), total AS (
+			), total AS MATERIALIZED (
 			  SELECT count(*)::float8 AS n FROM kb_chunks c WHERE c.document_id IN (SELECT id FROM docs)
-			), idf AS (
-			  SELECT tq, ln(1 + ((SELECT n FROM total) - df + 0.5) / (df + 0.5)) AS w
-			    FROM (SELECT tq, (SELECT count(*) FROM kb_chunks c WHERE c.document_id IN (SELECT id FROM docs) AND c.tsv @@ terms.tq) AS df
-			            FROM terms) z
-			), cand AS (
-			  SELECT c.id, c.tsv FROM kb_chunks c
-			   WHERE c.document_id IN (SELECT id FROM docs) AND c.tsv @@ websearch_to_tsquery('kb_text', $6)
+			), df AS MATERIALIZED (
+			  SELECT tq, (SELECT count(*) FROM kb_chunks c WHERE c.id IN (SELECT f FROM kb_fts_ids(terms.tq) f)
+			                AND c.document_id IN (SELECT id FROM docs))::float8 AS df
+			    FROM terms
+			), idf AS MATERIALIZED (
+			  SELECT tq, ln(1 + ((SELECT n FROM total) - df + 0.5) / (df + 0.5)) AS w FROM df
+			), cand AS MATERIALIZED (
+			  -- tsv || '' keeps an unpacked copy, so the scoring below does not unpack it once per word
+			  SELECT c.id, c.tsv || ''::tsvector AS tsv FROM kb_chunks c
+			   WHERE c.id IN (SELECT f FROM kb_fts_ids(websearch_to_tsquery('kb_text', $6)) f)
+			     AND c.document_id IN (SELECT id FROM docs)
 			)
-			SELECT cand.id::text, sum(idf.w * CASE WHEN ts_filter(cand.tsv, '{a}') @@ idf.tq THEN 1.5 ELSE 1 END)
-			  FROM cand JOIN idf ON cand.tsv @@ idf.tq
-			 GROUP BY cand.id ORDER BY 2 DESC, 1 LIMIT `+fmt.Sprint(candidates), terms, strings.Join(terms, " or "))
+			SELECT id, score FROM (
+			  SELECT cand.id::text AS id,
+			         (SELECT sum(idf.w * CASE WHEN ts_filter(cand.tsv, '{a}') @@ idf.tq THEN 1.5 ELSE 1 END)
+			            FROM idf WHERE cand.tsv @@ idf.tq) AS score
+			    FROM cand) s
+			 WHERE score IS NOT NULL ORDER BY 2 DESC, 1 LIMIT `+fmt.Sprint(candidates), terms, strings.Join(terms, " or "))
 		if err != nil {
 			return err
 		}
@@ -668,37 +697,79 @@ func (s *Store) KBSearch(ctx context.Context, tid string, q KBQuery) ([]SearchHi
 		if len(long) > 8 {
 			long = long[:8]
 		}
+		// A word found as written in fuzzyPerWord sections or more is spelled the way the knowledge base
+		// spells it: full text covers it, and a spelling search would score an arbitrary few hundred of
+		// its sections. Only knowledge bases with that many sections are affected.
+		if len(long) > 0 {
+			rows, err := tx.Query(ctx, `SELECT t FROM unnest($1::text[]) WITH ORDINALITY u(t, n)
+			  WHERE (SELECT count(*) FROM (SELECT 1 FROM kb_fts_ids(plainto_tsquery('kb_text', t)) LIMIT $2) x) < $2
+			  ORDER BY n`, long, fuzzyPerWord)
+			if err != nil {
+				return err
+			}
+			if long, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+				return err
+			}
+		}
 		if len(long) > 0 {
 			if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL pg_trgm.word_similarity_threshold = %.2f`, fuzzyThreshold)); err != nil {
 				return err
 			}
-			var ors []string
-			for i := range long {
-				ors = append(ors, fmt.Sprintf("c.match_text %%> $%d", 6+i))
-			}
-			extra := []any{long}
-			for _, t := range long {
-				extra = append(extra, t)
-			}
-			fuzzy, err = collect(kbScope+`SELECT c.id::text,
-				  (SELECT coalesce(sum(w), 0) FROM (SELECT word_similarity(t, c.match_text) w FROM unnest($5::text[]) t) x WHERE w >= `+
-				fmt.Sprintf("%.2f", fuzzyThreshold)+`)
-				FROM kb_chunks c
-				WHERE c.document_id IN (SELECT id FROM docs) AND (`+strings.Join(ors, " OR ")+`)
-				ORDER BY 2 DESC, c.id LIMIT `+fmt.Sprint(candidates), extra...)
+			// kb_trgm_ids: sections with a word similar to one of these and the sum of those words'
+			// similarities (GIN trigram index, migration 119)
+			fuzzy, err = collect(kbScope+`SELECT c.id::text, f.similarity
+				FROM kb_trgm_ids($5::text[], $6) f JOIN kb_chunks c ON c.id = f.id
+				WHERE c.document_id IN (SELECT id FROM docs)
+				ORDER BY 2 DESC, c.id LIMIT `+fmt.Sprint(candidates), long, fuzzyPerWord)
 			if err != nil {
 				return err
 			}
 		}
-		// 3. embeddings of the current model, cosine (vectors are unit length)
+		// 3. embeddings of the current model, cosine (vectors are unit length), computed for the
+		// MeaningShortlist sections whose sign bits are nearest to the question's
 		if len(vecs) == 1 && len(vecs[0]) > 0 {
-			meaning, err = collect(kbScope+`SELECT id, sim FROM (
-				  SELECT c.id::text AS id, (SELECT sum(a * b) FROM unnest(c.embedding, $5::real[]) AS t(a, b)) AS sim
-				    FROM kb_chunks c
-				   WHERE c.document_id IN (SELECT id FROM docs) AND c.embedding_model = $6) v
-				WHERE sim >= $7 ORDER BY sim DESC, id LIMIT `+fmt.Sprint(candidates), vecs[0], emb.Model(), MinSimilarity)
+			q := vecs[0]
+			bits := signBits(q)
+			rows, err := tx.Query(ctx, kbScope+`SELECT c.id::text, c.embedding FROM kb_chunks c
+				WHERE c.document_id IN (SELECT id FROM docs) AND c.embedding_model = $5
+				  AND length(c.embedding_bits) = length($6::text)
+				ORDER BY bit_count(c.embedding_bits # $6::text::bit varying), c.id
+				LIMIT `+fmt.Sprint(MeaningShortlist), append(append([]any{}, args...), emb.Model(), bits)...)
 			if err != nil {
 				return err
+			}
+			type vec struct {
+				id string
+				v  []float32
+			}
+			short, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (vec, error) {
+				var x vec
+				return x, r.Scan(&x.id, &x.v)
+			})
+			if err != nil {
+				return err
+			}
+			for _, x := range short {
+				if len(x.v) != len(q) {
+					continue
+				}
+				// float32 products summed in order, as Postgres sums real * real
+				var sim float32
+				for i := range q {
+					sim += float32(x.v[i] * q[i])
+				}
+				if float64(sim) >= MinSimilarity {
+					meaning = append(meaning, ranked{x.id, float64(sim)})
+				}
+			}
+			sort.SliceStable(meaning, func(i, j int) bool {
+				if meaning[i].score != meaning[j].score {
+					return meaning[i].score > meaning[j].score
+				}
+				return meaning[i].id < meaning[j].id
+			})
+			if len(meaning) > candidates {
+				meaning = meaning[:candidates]
 			}
 		}
 		// fuse

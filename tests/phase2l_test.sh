@@ -129,7 +129,7 @@ if want unmerge && [ -n "$MID" ]; then
   check unmerge "$(card "email=$EMAIL" | jq -r '.customer.id')" "$X2" "e-mail back on the second customer"
   K=$(card "phone=$PHONE")
   info "after undo: $(jq -c '{open: [.open_conversations[]?.id], merges}' <<<"$K")"
-  check unmerge "$(jq -r '[.open_conversations[].id] | join(",") + "|" + (.merges|tostring)' <<<"$K")" "$C1|0" "first customer has only its own chat again"
+  check unmerge "$(jq -r '([.open_conversations[].id] | join(",")) + "|" + (.merges|tostring)' <<<"$K")" "$C1|0" "first customer has only its own chat again"
   check unmerge "$(chapi GET "/conversations/$C2" | jq -r '.customer_id')" "$X2" "second chat belongs to the second customer"
   check unmerge "$(code POST "/customers/$X1/unmerge" "{\"merge_id\":\"$MID\"}")" "409" "a second undo is refused"
   check unmerge "$(admin_sql "SELECT count(*) FROM audit_log WHERE tenant_id = '$TA' AND action = 'customer.unmerged' AND target = 'customer:$X1'")" "1" "audit row customer.unmerged"

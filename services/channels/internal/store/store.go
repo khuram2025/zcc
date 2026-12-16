@@ -437,7 +437,27 @@ type TimelineItem struct {
 // newest first. Phone identities are E.164; cdrs may hold numbers with or without
 // "+", so both forms are matched.
 func (t *Tx) Timeline(ctx context.Context, customerID string, before time.Time, limit int) ([]TimelineItem, error) {
+	// The calls are read per number spelling through the cdrs caller / destination indexes (an OR join made the
+	// planner walk the company's whole call history by time), and the AI agent through the call index of
+	// rpt_ai_sessions (an ORDER BY started_at LIMIT 1 there made it walk the sessions by time).
 	rows, err := t.tx.Query(ctx, `
+	  WITH nums AS (
+	    SELECT DISTINCT ON (n.v) n.v, i.value AS orig
+	      FROM chn_customer_identities i
+	     CROSS JOIN LATERAL unnest(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')]) AS n(v)
+	     WHERE i.customer_id = $1 AND i.kind = 'phone'
+	     ORDER BY n.v, i.value),
+	  calls AS (
+	    SELECT d.call_uuid, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'in' AS dir, n.orig
+	      FROM nums n CROSS JOIN LATERAL (
+	        SELECT * FROM cdrs d WHERE d.caller_id_number = n.v AND d.start_stamp < $2
+	         ORDER BY d.start_stamp DESC LIMIT $3) d
+	    UNION ALL
+	    SELECT d.call_uuid, d.start_stamp, d.end_stamp, d.billsec, d.answer_stamp, 'out', n.orig
+	      FROM nums n CROSS JOIN LATERAL (
+	        SELECT * FROM cdrs d WHERE d.destination_number = n.v AND d.start_stamp < $2
+	           AND NOT coalesce(d.caller_id_number = ANY (SELECT v FROM nums), false)
+	         ORDER BY d.start_stamp DESC LIMIT $3) d)
 	  SELECT 'conversation', c.created_at, c.id::text, c.channel, c.status, coalesce(c.subject, ''),
 	         coalesce((SELECT left(m.text, 140) FROM chn_messages m WHERE m.conversation_id = c.id
 	                    ORDER BY m.created_at DESC, m.id DESC LIMIT 1), ''),
@@ -445,16 +465,11 @@ func (t *Tx) Timeline(ctx context.Context, customerID string, before time.Time, 
 	    FROM chn_conversations c
 	   WHERE c.customer_id = $1 AND c.created_at < $2
 	  UNION ALL
-	  SELECT 'call', d.start_stamp, '', 'voice', '', '', '', d.end_stamp, '', d.call_uuid::text,
-	         CASE WHEN ltrim(d.caller_id_number, '+') = ltrim(i.value, '+') THEN 'in' ELSE 'out' END,
-	         i.value, d.billsec, d.answer_stamp IS NOT NULL, coalesce(ai.agent_name, '')
-	    FROM chn_customer_identities i
-	    -- Both spellings of the number (with and without "+"), so the cdrs caller / destination indexes are used.
-	    JOIN cdrs d ON (d.caller_id_number = ANY(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')])
-	                 OR d.destination_number = ANY(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')]))
-	    LEFT JOIN LATERAL (SELECT a.agent_name FROM rpt_ai_sessions a WHERE a.call_id = d.call_uuid::text
-	                        ORDER BY a.started_at LIMIT 1) ai ON true
-	   WHERE i.customer_id = $1 AND i.kind = 'phone' AND d.start_stamp < $2
+	  SELECT 'call', k.start_stamp, '', 'voice', '', '', '', k.end_stamp, '', k.call_uuid::text, k.dir, k.orig,
+	         k.billsec, k.answer_stamp IS NOT NULL,
+	         coalesce((SELECT (array_agg(a.agent_name ORDER BY a.started_at))[1] FROM rpt_ai_sessions a
+	                    WHERE a.call_id = k.call_uuid::text AND a.call_id IS NOT NULL), '')
+	    FROM calls k
 	  ORDER BY 2 DESC LIMIT $3`, customerID, before, limit)
 	if err != nil {
 		return nil, err

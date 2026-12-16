@@ -93,10 +93,14 @@ func (t *Tx) CustomerCard(ctx context.Context, id string, timeline int) (Card, e
 	s.Average = avg
 	if err := t.tx.QueryRow(ctx, `SELECT
 	    (SELECT count(*) FROM chn_conversations WHERE customer_id = $1 AND created_at > now() - interval '90 days'),
-	    (SELECT count(*) FROM chn_customer_identities i JOIN cdrs d
-	        ON (d.caller_id_number = ANY(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')])
-	         OR d.destination_number = ANY(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')]))
-	      WHERE i.customer_id = $1 AND i.kind = 'phone' AND d.start_stamp > now() - interval '90 days'),
+	    (WITH nums AS (SELECT DISTINCT n.v FROM chn_customer_identities i
+	        CROSS JOIN LATERAL unnest(ARRAY[i.value, ltrim(i.value, '+'), '+' || ltrim(i.value, '+')]) AS n(v)
+	        WHERE i.customer_id = $1 AND i.kind = 'phone')
+	     SELECT (SELECT count(*) FROM cdrs d WHERE d.caller_id_number IN (SELECT v FROM nums)
+	               AND d.start_stamp > now() - interval '90 days')
+	          + (SELECT count(*) FROM cdrs d WHERE d.destination_number IN (SELECT v FROM nums)
+	               AND NOT coalesce(d.caller_id_number IN (SELECT v FROM nums), false)
+	               AND d.start_stamp > now() - interval '90 days')),
 	    (SELECT count(*) FROM chn_customer_merges WHERE survivor_id = $1 AND unmerged_at IS NULL)`, c.ID).
 		Scan(&card.Counts.Conversations, &card.Counts.Calls, &card.Merges); err != nil {
 		return card, err

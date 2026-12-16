@@ -47,6 +47,8 @@ type Engine struct {
 	RecordingsDir string
 	// ModelInterval is the minimum time between model suggestion calls per call.
 	ModelInterval time.Duration
+	// TopicCheckEvery is how often topic surges are checked (P2-14); 0 turns the check off.
+	TopicCheckEvery time.Duration
 
 	mu    sync.Mutex
 	live  map[string]*liveConv
@@ -81,7 +83,8 @@ func key(tid, callID string) string { return tid + "/" + callID }
 
 // New returns an engine.
 func New(st *store.Store, pub events.Publisher, log *slog.Logger) *Engine {
-	return &Engine{Store: st, Pub: pub, Log: log, live: map[string]*liveConv{}, jobs: make(chan struct{}, 1), ModelInterval: 8 * time.Second}
+	return &Engine{Store: st, Pub: pub, Log: log, live: map[string]*liveConv{}, jobs: make(chan struct{}, 1), ModelInterval: 8 * time.Second,
+		TopicCheckEvery: 5 * time.Minute}
 }
 
 // ---------- call events ----------

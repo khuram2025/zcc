@@ -109,3 +109,14 @@ No AI or speech API key exists and there is no GPU, so:
 - Supervisor features: live "join this call" ranking, coaching plans, QA sampling rules.
 - Embedding search for knowledge (full-text only today); URL / PDF / Confluence import.
 - Mid-call recording stops: `recording_ready` then arrives while the call is live and is retried for about 25 s only.
+
+## Topics and signals (P2-14)
+
+Topics found per conversation (`insight_call_insights.topics`) are counted under a folded key (lower case,
+single spaces) and passed through the company's managed list (migration 076 `insight_topics`: rename, merge
+one level deep, mark as an opportunity, hide). `GET .../insights/topics` compares a period with the one before
+(signals new_spike, rising, falling, opportunity, steady), `GET .../insights/mood` gives the daily share of
+positive and negative customers, and every `INSIGHT_TOPIC_CHECK_SECONDS` (300; 0 = off) each topic's last hour is
+compared with the same hour on the 7 days before; a surge is stored once per topic and hour
+(`insight_topic_signals`) and published as `zc.<tid>.insight.topic_signal`. Rules-based topics are deterministic;
+the model path's rerun agreement (plan: 90%) is not measured while the model is a mock.

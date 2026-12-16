@@ -93,6 +93,10 @@ func run(log *slog.Logger) error {
 
 	// Speech providers, in order.
 	eng := engine.New(st, pub, log)
+	// Topic surge check (P2-14): seconds between checks, 0 = off.
+	if v, err := strconv.Atoi(env("INSIGHT_TOPIC_CHECK_SECONDS", "300")); err == nil {
+		eng.TopicCheckEvery = time.Duration(v) * time.Second
+	}
 	router := &speech.Router{OnPremOnly: eng.OnPremOnly}
 	for _, name := range strings.Split(env("SPEECH_PROVIDERS", "mock"), ",") {
 		switch strings.TrimSpace(name) {

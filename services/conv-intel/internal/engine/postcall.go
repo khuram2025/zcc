@@ -26,6 +26,7 @@ func (e *Engine) Run(ctx context.Context) {
 	go e.silenceLoop(ctx)
 	go e.recoverLoop(ctx)
 	go e.retentionLoop(ctx)
+	go e.topicLoop(ctx)
 	e.postCallLoop(ctx)
 }
 

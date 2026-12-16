@@ -718,6 +718,8 @@ services:
       SPEECH_MOCK_SCRIPT: /speech-mock/script.json
       # summaries, call insights and AI QA questions; without a reachable gateway they fall back to rules
       AI_GATEWAY_URL: ${CONV_INTEL_AI_GATEWAY_URL:-http://ai-gateway:8091}
+      # topic surge check (P2-14): seconds between checks of each topic's last hour, 0 = off
+      INSIGHT_TOPIC_CHECK_SECONDS: ${INSIGHT_TOPIC_CHECK_SECONDS:-300}
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
       - ./secrets/speech-mock:/speech-mock:ro

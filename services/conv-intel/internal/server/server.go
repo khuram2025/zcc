@@ -88,6 +88,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/transcripts/search", s.authed(people, s.searchTranscripts))
 	mux.HandleFunc("GET "+t+"/quality/agents", s.authed(people, s.agentScores))
 	mux.HandleFunc("GET "+t+"/insights/overview", s.authed(sup, s.insightsOverview))
+	mux.HandleFunc("GET "+t+"/insights/topics", s.authed(sup, s.topics))
+	mux.HandleFunc("GET "+t+"/insights/mood", s.authed(sup, s.mood))
+	mux.HandleFunc("GET "+t+"/insights/topic-signals", s.authed(sup, s.topicSignals))
+	mux.HandleFunc("GET "+t+"/insights/managed-topics", s.authed(sup, s.listManagedTopics))
+	mux.HandleFunc("PUT "+t+"/insights/managed-topics/{key}", s.authed(admin, s.putManagedTopic))
+	mux.HandleFunc("DELETE "+t+"/insights/managed-topics/{key}", s.authed(admin, s.deleteManagedTopic))
 
 	mux.HandleFunc("GET "+t+"/knowledge/articles", s.authed(people, s.listArticles))
 	mux.HandleFunc("POST "+t+"/knowledge/articles", s.authed(admin, s.createArticle))

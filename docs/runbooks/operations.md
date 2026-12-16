@@ -75,6 +75,7 @@ failed request; call transcripts live in the database, not in logs.
 | AI agent hands every call over | **System > Alerts**: AI provider or budget alert | provider outage (falls back to people by design) or a used-up budget in AI usage |
 | Console slow | **System**: database and disk | free disk (never delete recordings or backups by hand); `docker compose logs web-admin` |
 | Disk filling up | **System > Alerts** disk rule | shorten recording retention in Recording and AI; move backups to their own disk |
+| "Single sign-on did not work" on the sign-in page | Audit log: `auth.sso_refused` entries say why (token_rejected with the reason, no role, domain); Sign-in and access > "Test" | clock on the appliance (tokens expire), the redirect address registered at the provider, the client secret (expired secrets are common in Entra ID); people can still use their password |
 | Someone lost the phone with their sign-in codes | Audit log > Sign-in and access | an administrator presses "Reset" next to them (or Users > "Reset two-step sign-in"); they set it up again at their next sign-in if it is required |
 
 ## Keys and secrets

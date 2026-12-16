@@ -18,6 +18,10 @@ export interface SessionData {
   mfa_fails?: number;
   /** What the second step will create: a browser session (cookie) or a native client's token. */
   mfa_client?: string;
+  /** A single sign-on on its way to the identity provider (ADR 0035 s6): signs nobody in. user_id is "". */
+  sso?: { provider: string; nonce: string; verifier: string; redirect_uri: string; next: string };
+  /** How the session was signed in, when not by password. */
+  via?: "sso";
 }
 
 export interface SessionStore {

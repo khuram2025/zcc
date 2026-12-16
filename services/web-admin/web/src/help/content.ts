@@ -197,12 +197,13 @@ export const TASKS: HelpTask[] = [
   },
   {
     id: "secure-sign-in",
-    title: "Turn on two-step sign-in and check who can do what",
+    title: "Secure sign-in: two-step sign-in, single sign-on, and who can do what",
     steps: [
       "Open Account (your name at the top) and press \"Turn on two-step sign-in\". Type your password, scan the QR code with an authenticator app on your phone and enter the 6-digit code it shows.",
       "Save the ten recovery codes in a safe place. Each one signs you in once if your phone is not at hand.",
       "Open Audit log > Sign-in and access. Turn on \"Require it for administrators\"; administrators without it set it up at their next sign-in.",
       "If someone loses their phone, press \"Reset\" next to their name (or \"Reset two-step sign-in\" in Users).",
+      "To let people sign in with their work account, press \"Add provider\" under \"Single sign-on\": enter the issuer address, client ID and secret from the provider's app registration, register the redirect address shown there, and map the provider's groups to roles. Press \"Test\" to check it can be reached.",
       "Under \"Who can do what\", check each person's roles, recording rights and queues. \"Download CSV\" gives the same report for a review.",
     ],
     check: "The administrators list shows \"On\" for each administrator, and the audit log lists the change of rule, each reset and each report.",
@@ -376,7 +377,7 @@ export const PAGES: PageHelp[] = [
   { path: "audit/privacy", title: "Customer data", menu: "Audit log > Customer data", audience: ["admin"], tasks: ["keep-customer-data"],
     summary: "Erase one customer's data on request, and set how long each kind of customer data is kept. Previews show what would go; only a salted fingerprint of an erasure request is kept." },
   { path: "audit/security", title: "Sign-in and access", menu: "Audit log > Sign-in and access", audience: ["admin"], tasks: ["secure-sign-in"],
-    summary: "Require two-step sign-in for administrators, reset it for someone who lost their phone, and see who can do what (download it as CSV)." },
+    summary: "Require two-step sign-in for administrators, reset it for someone who lost their phone, connect single sign-on (Entra ID, Okta or any OpenID Connect provider) with groups mapped to roles, and see who can do what (download it as CSV)." },
   { path: "wallboard", title: "Live wallboard", menu: "Contact center > Live wallboard", audience: ["supervisor"], tasks: ["watch-live", "listen-whisper-barge", "approve-copilot-action"],
     summary: "Queues, agents and AI agents live: waiting callers, service level, sentiment and alerts. Listen, whisper or barge from here." },
   { path: "ai-agents", title: "AI agents", menu: "Contact center > AI agents", audience: ["admin", "supervisor"], tasks: ["set-up-ai-agent"],

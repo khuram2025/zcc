@@ -71,7 +71,7 @@ suite("Access report (P6-05)", () => {
     const lines = String(csv.body).replace(/^﻿/, "").trim().split("\r\n");
     expect(lines[0]).toContain("two_step_sign_in");
     expect(lines).toHaveLength(1 + 5);
-    expect(lines.find((l) => l.startsWith("agent,"))).toContain("Agent,active,off");
+    expect(lines.find((l) => l.startsWith("agent,"))).toContain("Agent,active,off,no");
     const n = (await dbi.admin.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'security.access_report'")).rows[0].n;
     expect(n).toBe(2);
   });

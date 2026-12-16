@@ -7,6 +7,7 @@ import { Field, Input } from "@/components/ui/input";
 import { VoiceArtwork } from "@/components/VoiceArtwork";
 import { Logo } from "@/components/Logo";
 import { MfaSignIn } from "@/components/TwoStep";
+import { SSO_ERROR_TEXT, SsoButtons } from "@/components/SsoSettings";
 import { api, ApiError } from "@/lib/api";
 import { homePath } from "@/lib/session";
 import type { Me } from "@/lib/types";
@@ -35,13 +36,14 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  // Single sign-on came back without signing in (routes/sso.ts sends ?sso_error=<reason>).
+  const [error, setError] = useState<string | null>(() => { const e = params.get("sso_error"); return e ? (SSO_ERROR_TEXT[e] ?? SSO_ERROR_TEXT.failed!) : null; });
   const [busy, setBusy] = useState(false);
   // Second sign-in step (ADR 0035): the password was right and a code is needed (or must be set up).
   const [mfa, setMfa] = useState<{ kind: "verify" | "setup"; token: string } | null>(null);
   const qc = useQueryClient();
   const nav = useNavigate();
-  const [params] = useSearchParams();
 
   async function enter() {
     const me = await api<Me>("/auth/me");
@@ -168,6 +170,8 @@ export function LoginPage() {
               Sign in <ArrowRight size={17}/>
             </Button>
           </form>
+
+          <SsoButtons company={company ? null : tenant.trim() || null} next={params.get("next")} />
 
           <div className="mt-8 flex items-center gap-2 text-[12.5px] text-muted-fg">
             <ShieldCheck className="h-4 w-4 text-success" />

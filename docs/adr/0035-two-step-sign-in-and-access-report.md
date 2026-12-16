@@ -1,9 +1,9 @@
 # ADR 0035: Two-step sign-in for local accounts, and the access report
 
-- Status: Accepted for the build (build plan task P6-05, first part). SAML/OIDC single sign-on, directory sync
-  and queue-scoped roles are later parts of P6-05.
+- Status: Accepted for the build (build plan task P6-05, first and second parts). SAML, directory sync and
+  queue-scoped roles are later parts of P6-05.
 - Date: 2026-12-16
-- Owner: `services/web-admin` (sign-in, console), migration `111_mfa.sql`
+- Owner: `services/web-admin` (sign-in, console), migrations `111_mfa.sql` and `112_sso.sql`
 - Builds on: ADR 0003 (service contracts), ADR 0027 (audit log), ADR 0028 (public API keys)
 
 ## Context
@@ -73,6 +73,36 @@ their roles give; then the company's API keys and their scopes. Each request is 
 The capabilities come from one table in `routes/access.ts`, each with a probe request that needs exactly that
 capability. `server/test/access.test.ts` calls every probe as every role and fails when the table and the routes
 disagree, so the report cannot drift from what the system really allows.
+
+### 6. Single sign-on over OpenID Connect (migration 112)
+
+Microsoft Entra ID, Okta, Google Workspace and Keycloak all speak OpenID Connect, so one implementation covers
+them; SAML is left for a customer that has only SAML.
+
+- A company administrator adds a provider on "Sign-in and access": issuer, client ID, client secret, the groups
+  claim, group-to-role rules, roles for people in none of the groups (none = they cannot sign in), whether a first
+  sign-in adds the person (only for listed e-mail domains). The client secret is write-only for the app role
+  (column grant); `auth_sso_client_secret()` (zen_definer) hands it to web-admin at sign-in only.
+- Sign-in: `GET /auth/sso/{id}/start` redirects to the provider with `state`, `nonce` and PKCE (S256). The pending
+  sign-in is a session that signs nobody in, and `state` is also set in a short `SameSite=Lax` cookie on
+  `/api/v1/auth/sso`, so the answer must come back to the browser that started it (no login CSRF).
+  `GET /auth/sso/callback` exchanges the code with the secret and checks the ID token: signature against the
+  provider's JWKS, issuer, audience, expiry (60 s tolerance), nonce. Discovery's issuer must equal the
+  configured one.
+- `auth_sso_sign_in()` finds the person by (provider, subject), else by e-mail in the same company (then links),
+  else adds them when allowed. Roles follow the groups at every sign-in (changes audited as
+  `auth.sso_roles_changed`). Refusals (no role, disabled, no account, domain, e-mail of another company, bad
+  token) are audited as `auth.sso_refused` and send the browser to the sign-in page with a reason.
+- The provider's own sign-in (with its own second factor and conditional access) replaces the password, so
+  ZenConnect's two-step sign-in applies to password sign-ins only. People added by sign-on get a random password
+  nobody knows; they cannot use the password form.
+- The session cookie stays `SameSite=Strict`; the callback answers with a small same-site page that moves on,
+  because a redirect that started on the provider's site would not send a Strict cookie.
+- Tested against a mock provider (`services/web-admin/scripts/mock-idp.mjs`): wrong audience, issuer, nonce,
+  signature and expiry are refused. Entra ID itself needs the customer's tenant (outside).
+- Limits: Entra ID sends at most 200 groups in the token (beyond that it sends a link to Graph, which is not
+  followed); use app roles or group filtering in the app registration. An `http://` issuer is allowed for labs
+  and is flagged "not encrypted" on the page.
 
 ## Consequences
 

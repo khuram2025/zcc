@@ -6,6 +6,8 @@
  *   - required set-up while signing in: QR code and key, the first code, recovery codes shown once, then in;
  *   - Account: turning it on (password, QR, code, recovery codes) and the On state;
  *   - Sign-in and access page: the company rule switch, the reset confirmation, the access report table and CSV link;
+ *   - single sign-on (P6-05 second part): the "Sign in with" button and its link, the reason shown when the
+ *     provider's answer was refused, adding a provider (group rules, secret only sent when typed);
  *   - axe (WCAG 2.1 A/AA) light and dark at 320/768/1440 px on the code step, the set-up step and the page.
  *
  *   npm run build && npx tsx e2e/two-step.e2e.ts
@@ -39,6 +41,9 @@ let loginKind: "verify" | "setup" | "locked" = "verify";
 let mfa = { enrolled: false, required: false, setup_started: false, recovery_codes_left: 0 };
 let required = false;
 const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+const ssoProviders: Array<Record<string, unknown>> = [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID", issuer: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0",
+  client_id: "6b1f0c7e-1111-2222-3333-444444444444", scopes: "openid email profile", groups_claim: "groups", role_map: [{ group: "ZC Supervisors", roles: ["supervisor", "agent"] }],
+  default_roles: [], create_users: true, email_domains: ["northwind.demo"], enabled: true, has_secret: true, people: 4 }];
 
 function serve(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(DIST, "index.html"))) throw new Error("dist/web is missing: run npm run build first");
@@ -78,6 +83,9 @@ function serve(): Promise<{ url: string; close: () => void }> {
             { id: "00000000-0000-4000-8000-000000000003", email: "lena@northwind.demo", display_name: "Lena Brooks", disabled: false, mfa_enabled: false }] });
       }
       if (p.endsWith("/mfa/reset")) return res.writeHead(204).end();
+      if (p === "/auth/sso/providers") return json(200, { items: [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID" }] });
+      if (p === `/tenants/${TID}/sso/providers` && req.method === "POST") { ssoProviders.push({ ...body, id: "p2", has_secret: !!body.client_secret, people: 0, scopes: "openid email profile" }); return json(201, ssoProviders.at(-1)); }
+      if (p === `/tenants/${TID}/sso/providers`) return json(200, { items: ssoProviders, callback_url: "https://console.northwind.demo/api/v1/auth/sso/callback" });
       if (p === `/tenants/${TID}/access-report`) {
         const caps = [
           { key: "people_and_security", label: "Add people, give roles, set sign-in rules", roles: ["tenant_admin"] },
@@ -220,7 +228,42 @@ try {
     check(rep.includes("Sam Agent") && rep.includes("Answers: Sales, Support") && rep.includes("Supervises: Sales") && rep.includes("CRM sync: calls:read"), "the access report lists people, queues and API keys", rep);
     const sam = page.getByRole("row", { name: /Sam Agent/ });
     check(await sam.getByLabel("yes").count() === 1 && await sam.getByLabel("no").count() === 4, "an agent's row shows only the capability their role gives", await sam.innerText());
+    // Single sign-on providers on the same page.
+    const sso = page.getByTestId("sso-card");
+    const st = norm(await sso.innerText());
+    check(st.includes("Northwind Entra ID") && st.includes("1 group rule") && st.includes("adds new people from northwind.demo") && st.includes("4 signed in so far")
+      && st.includes("https://console.northwind.demo/api/v1/auth/sso/callback"), "the sign-on card lists the provider and the redirect address", st);
+    await sso.getByRole("button", { name: "Add provider" }).click();
+    const dlg = page.getByTestId("sso-dialog");
+    await dlg.getByLabel("Name on the sign-in page").fill("Okta");
+    await dlg.getByLabel("Issuer address").fill("https://acme.okta.com");
+    await dlg.getByLabel("Client ID").fill("0oa1");
+    await dlg.getByLabel("Group 1", { exact: true }).fill("Floor leads");
+    await dlg.getByRole("checkbox", { name: "Supervisor" }).first().check();
+    await page.waitForTimeout(150);
+    v = await axe(page);
+    check(v.length === 0, "axe with the provider dialog open: no violations", v);
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByTestId("sso-dialog").waitFor({ state: "hidden" });
+    const sent = posted.filter((x) => x.path.endsWith("/sso/providers")).at(-1)?.body ?? {};
+    check(sent.issuer === "https://acme.okta.com" && JSON.stringify(sent.role_map) === JSON.stringify([{ group: "Floor leads", roles: ["agent", "supervisor"] }])
+      && !("client_secret" in sent) && sent.create_users === false, "a new provider posts its group rule and no secret when none was typed", sent);
     check(errors.length === 0, "no page errors", errors);
+    await ctx.close();
+  }
+
+  // Sign-in page with single sign-on.
+  {
+    signedIn = false;
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    await page.goto(url + "/login?next=%2Fwallboard");
+    const btn = page.getByRole("link", { name: "Sign in with Northwind Entra ID" });
+    await btn.waitFor();
+    check(await btn.getAttribute("href") === "/api/v1/auth/sso/5d0c1f9e-0000-4000-8000-000000000001/start?next=%2Fwallboard", "the sign-in page offers the provider, keeping where to go next", await btn.getAttribute("href"));
+    await page.goto(url + "/login?sso_error=refused_no_role");
+    const alert = norm(await page.getByRole("alert").innerText());
+    check(alert.includes("none of your groups gives a role here"), "a refused sign-on says why", alert);
     await ctx.close();
   }
 

@@ -15,7 +15,7 @@ interface Report {
   capabilities: { key: string; label: string; roles: Role[] }[];
   people: {
     id: string; email: string; display_name: string; roles: Role[]; disabled: boolean; last_login_at: string | null; extension: string | null;
-    mfa_enabled: boolean; recording_playback: boolean; recording_delete: boolean; member_of: string[]; supervisor_of: string[]; can: string[];
+    mfa_enabled: boolean; sso?: boolean; recording_playback: boolean; recording_delete: boolean; member_of: string[]; supervisor_of: string[]; can: string[];
   }[];
   api_keys: { name: string; scopes: string[]; created_by: string | null; last_used_at: string | null; revoked_at: string | null; expires_at: string | null }[];
   notes: string[];
@@ -53,7 +53,7 @@ export function AccessReportCard({ tid }: { tid: string }) {
                       <div className="font-medium">{p.display_name}{p.disabled && <Badge className="ml-1.5">Disabled</Badge>}</div>
                       <div className="text-[12px] text-muted-fg">{p.email} · {p.roles.map((x) => ROLE_LABEL[x] ?? x).join(", ")} · signed in {relative(p.last_login_at)}</div>
                     </Td>
-                    <Td>{p.mfa_enabled ? <MfaOn /> : <Badge>Off</Badge>}</Td>
+                    <Td>{p.mfa_enabled ? <MfaOn /> : <Badge>Off</Badge>}{p.sso && <div className="mt-1 text-[11.5px] text-muted-fg">Single sign-on</div>}</Td>
                     {r.capabilities.map((c) => <Td key={c.key} className="text-center">{p.can.includes(c.key) ? yes : no}</Td>)}
                     <Td className="text-center">{p.recording_playback && !p.disabled ? yes : no}</Td>
                     <Td className="text-[12.5px]">

@@ -48,7 +48,7 @@ const ROLE_NAME: Record<Role, string> = {
 
 interface Person {
   id: string; email: string; display_name: string; roles: Role[]; disabled: boolean; last_login_at: string | null;
-  extension: string | null; mfa_enabled: boolean; recording_playback: boolean; recording_delete: boolean;
+  extension: string | null; mfa_enabled: boolean; sso: boolean; recording_playback: boolean; recording_delete: boolean;
   member_of: string[]; supervisor_of: string[];
 }
 
@@ -57,6 +57,7 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
     const people = (await c.query<Person>(
       `SELECT u.id, u.email, u.display_name, u.roles, u.disabled, u.last_login_at, s.username AS extension,
               EXISTS (SELECT 1 FROM auth_mfa m WHERE m.user_id = u.id AND m.confirmed_at IS NOT NULL) AS mfa_enabled,
+              EXISTS (SELECT 1 FROM auth_sso_identities i WHERE i.user_id = u.id) AS sso,
               u.recording_playback_allowed AS recording_playback,
               (u.recording_playback_allowed AND u.recording_delete_allowed AND 'tenant_admin' = ANY (u.roles)) AS recording_delete,
               coalesce((SELECT array_agg(q.display_name ORDER BY q.number)
@@ -97,21 +98,21 @@ export async function accessRoutes(api: FastifyInstance, ctx: Ctx) {
     const { tid } = req.params;
     const { principal } = await requireTenant(req, ctx.db, tid, ["tenant_admin"]);
     const r = await load(tid, principal.id, "csv");
-    const head = ["name", "email", "roles", "status", "two_step_sign_in", "last_sign_in", "extension", "queues", "supervises",
+    const head = ["name", "email", "roles", "status", "two_step_sign_in", "single_sign_on", "last_sign_in", "extension", "queues", "supervises",
       "recording_playback", "recording_delete", ...CAPABILITIES.map((cap) => cap.label)];
     const lines = [head.map(csvCell).join(",")];
     for (const p of r.people) {
       const has = new Set(can(p));
       lines.push([
         p.display_name, p.email, p.roles.map((x) => ROLE_NAME[x] ?? x).join("; "), p.disabled ? "disabled" : "active",
-        p.mfa_enabled ? "on" : "off", p.last_login_at ? new Date(p.last_login_at).toISOString() : "", p.extension ?? "",
+        p.mfa_enabled ? "on" : "off", p.sso ? "yes" : "no", p.last_login_at ? new Date(p.last_login_at).toISOString() : "", p.extension ?? "",
         p.member_of.join("; "), p.supervisor_of.join("; "), p.recording_playback && !p.disabled ? "yes" : "no", p.recording_delete && !p.disabled ? "yes" : "no",
         ...CAPABILITIES.map((cap) => (has.has(cap.key) ? "yes" : "no")),
       ].map(csvCell).join(","));
     }
     for (const k of r.keys) {
       lines.push([`API key: ${k.name}`, k.created_by ?? "", (k.scopes as string[]).join("; "), k.revoked_at ? "revoked" : k.expires_at && new Date(k.expires_at) < new Date() ? "expired" : "active",
-        "", k.last_used_at ? new Date(k.last_used_at).toISOString() : ""].map(csvCell).join(","));
+        "", "", k.last_used_at ? new Date(k.last_used_at).toISOString() : ""].map(csvCell).join(","));
     }
     return reply
       .type("text/csv; charset=utf-8")

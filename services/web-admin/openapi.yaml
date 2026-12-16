@@ -98,6 +98,22 @@ paths:
       security: []
       summary: "Body {mfa_token, code}. Turns it on, sets the session cookie -> {ok: true, recovery_codes: 10 one-time codes, shown once}. Wrong code as /auth/login/mfa."
       responses: { "200": { description: Signed in }, "401": { $ref: "#/components/responses/Problem" } }
+  /auth/sso/providers:
+    get:
+      security: []
+      summary: "Single sign-on providers for the sign-in page (P6-05, ADR 0035 s6, migration 112): {items:[{id, name}]}. Appliance: the one company's; multi: ?company=<short name or phone domain>."
+      responses: { "200": { description: OK } }
+  /auth/sso/{id}/start:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      security: []
+      summary: "Redirects to the provider (state, nonce, PKCE S256) and sets the short zc_sso cookie. ?next=<console path> (?login_hint optional). 30/min per IP."
+      responses: { "302": { description: "To the provider, or /login?sso_error=failed" } }
+  /auth/sso/callback:
+    get:
+      security: []
+      summary: "The provider's answer (?code&state). Checks the state cookie, exchanges the code, verifies the ID token (JWKS signature, issuer, audience, expiry, nonce), maps groups to roles and signs in: 200 with a page that moves on to next (session cookie set). Otherwise 302 /login?sso_error=refused_no_role|refused_disabled|refused_no_account|refused_domain|refused_other_company|denied|expired|failed."
+      responses: { "200": { description: Signed in }, "302": { description: "Refused, back to the sign-in page" } }
   /auth/mfa:
     get:
       summary: "The signed-in person's two-step sign-in: {enrolled, required, setup_started, recovery_codes_left}"
@@ -328,6 +344,27 @@ paths:
     post:
       summary: "Remove a person's two-step sign-in (lost phone; tenant admins). Audited auth.mfa_reset. 404 when they have none."
       responses: { "204": { description: Reset }, "403": { $ref: "#/components/responses/Problem" }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/sso/providers:
+    parameters: [{ $ref: "#/components/parameters/tid" }]
+    get:
+      summary: "The company's sign-on providers (tenant admins): {items:[{id, name, issuer, client_id, scopes, groups_claim, role_map:[{group, roles}], default_roles, create_users, email_domains, enabled, has_secret, people, callback_url}], callback_url}. The secret is never returned."
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Problem" } }
+    post:
+      summary: "Add one. Body {name, issuer (http(s) URL), client_id, client_secret?, scopes? (starts with openid), groups_claim? (default groups; dotted path), role_map?, default_roles?, create_users?, email_domains?, enabled?}. Audited security.sso_provider_created."
+      responses: { "201": { description: Created }, "403": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/sso/providers/{id}:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    put:
+      summary: "Change one (same body; client_secret absent keeps it, empty string removes it). Audited security.sso_provider_changed (secret kept|replaced|removed, never the value)."
+      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+    delete:
+      summary: "Remove one; its linked identities go with it (the people stay). Audited security.sso_provider_deleted."
+      responses: { "204": { description: Removed }, "404": { $ref: "#/components/responses/Problem" } }
+  /tenants/{tid}/sso/providers/{id}/test:
+    parameters: [{ $ref: "#/components/parameters/tid" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: "Reach the provider: discovery and signing keys -> {ok, authorization_endpoint, token_endpoint, keys, encrypted}; 422 with the reason otherwise."
+      responses: { "200": { description: OK }, "422": { $ref: "#/components/responses/Problem" } }
   /tenants/{tid}/access-report:
     parameters: [{ $ref: "#/components/parameters/tid" }]
     get:

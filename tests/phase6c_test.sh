@@ -38,7 +38,7 @@ TG=$(q "SELECT id FROM tenants WHERE sip_domain = 'globex.local'")
 TAG="p6c$(date +%s)$RANDOM"
 # A fictional number (555-01xx range) and address, unique to this run.
 PHONE="+1555019$(printf '%04d' $((RANDOM % 10000)))"
-EMAIL="pat.$TAG@example.test"
+EMAIL="pat.$(LC_ALL=C tr -dc a-z </dev/urandom | head -c 8)@example.test"   # no long digit runs: transcripts refuse card-like numbers
 NAME="Pat Erase"
 SUPID=""
 

@@ -37,6 +37,7 @@ const ROWS: { key: string; label: string; how: "erase" | "mask" }[] = [
   { key: "campaign_records", label: "Campaign records and attempts", how: "erase" },
   { key: "campaign_best_hours", label: "Best time to call statistics", how: "erase" },
   { key: "callback_requests", label: "Callback requests", how: "erase" },
+  { key: "reminders", label: "Reminders and scheduled messages", how: "erase" },
   { key: "directory_contacts", label: "Directory contacts", how: "erase" },
   { key: "favourites", label: "Agents' saved numbers", how: "erase" },
   { key: "action_results", label: "Connector results (CRM look-ups and actions)", how: "erase" },

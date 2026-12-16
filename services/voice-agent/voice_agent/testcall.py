@@ -187,7 +187,7 @@ class TestCalls:
         async with c.lock:
             mark = c.marks()
             t0 = time.monotonic()
-            await c.line.caller.say(text)
+            await c.line.caller.say(text, lang="")  # no recognizer label: the words decide (P5-07)
             timed_out = False
             try:
                 await self._wait_reply(c, TURN_TIMEOUT_S)

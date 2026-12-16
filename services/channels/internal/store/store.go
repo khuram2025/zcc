@@ -597,6 +597,13 @@ func (t *Tx) InsertConversation(ctx context.Context, c model.Conversation) error
 	return mapErr(err)
 }
 
+// SetConversationLanguage records the language the customer now writes in (P5-07), so a handover to a
+// person routes with the right language skill.
+func (t *Tx) SetConversationLanguage(ctx context.Context, id, lang string) error {
+	_, err := t.tx.Exec(ctx, `UPDATE chn_conversations SET language = $2, updated_at = now() WHERE id = $1 AND language IS DISTINCT FROM $2`, id, lang)
+	return mapErr(err)
+}
+
 // SaveConversation writes every mutable field of c.
 func (t *Tx) SaveConversation(ctx context.Context, c model.Conversation) error {
 	ct, err := t.tx.Exec(ctx, `UPDATE chn_conversations SET status = $2, subject = $3, language = $4, priority = $5,

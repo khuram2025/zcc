@@ -11,7 +11,7 @@ import (
 
 func TestDetectLanguage(t *testing.T) {
 	for in, want := range map[string]string{
-		"مرحبا، أحتاج مساعدة": "ar", "Hello, I need help": "en", "My order رقم 123": "ar", "12345": "",
+		"مرحبا، أحتاج مساعدة": "ar", "Hello, I need help": "en", "My order رقم 123": "en", "وين طلبي order 123": "ar", "12345": "", "ok": "", "abi a3ref el raseed": "ar",
 	} {
 		if got := DetectLanguage(in); got != want {
 			t.Errorf("DetectLanguage(%q) = %q, want %q", in, got, want)

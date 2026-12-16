@@ -222,6 +222,29 @@ must reach a person within 3 s, and the person must still get a brief.
 `tests/phase2o_test.sh` kills and freezes the runtime mid-call on the
 appliance.
 
+### 11. Language detection and switching (build plan P5-07)
+
+The caller's language is decided per finished caller turn, before the reply, by `voice_agent/language.py`:
+
+- **Two signals.** The recognizer's language label and the words. Arabic letters decide against any label (a
+  recognizer only writes them when it decoded Arabic); so does a sentence of four or more clear words. Arabizi
+  (Arabic in Latin letters, "abi a3ref") counts as Arabic. Words both groups say ("ok", "thank you", "yalla",
+  "inshallah", "salam alaikum") carry no language, and the label on them alone is too weak to switch.
+- **When to switch.** At once on a clear utterance (two or more words, evidence 0.9 or more), so the reply to
+  it is already in the new language; on the first telling utterance of a call that came without a language
+  (greetings do not settle it); or after two weaker utterances in a row. A call with a known language (IVR
+  choice, campaign, transfer) needs clear evidence from the start. Only the agent's `languages` count.
+- **Effects.** The system prompt, the voice and number reading, the recognizer's language hints and the
+  handoff's language skill follow `lang`; test calls show a `language` step in the debug trace. Console test
+  calls type text without a label, so the words decide.
+- **Messaging.** `services/channels` runs a port (`core/language.go`) over the customer's messages for the AI
+  agent's answer language and stores the conversation's language when it changes, so a handover routes with the
+  right `lang_<code>` skill. Both implementations are checked against `tests/data/language/calls.jsonl` (500
+  synthetic calls with noisy labels, `tests/tools/gen_language_calls.py`): right by the second utterance 99.6%,
+  switches followed in the same turn 100%, no wrong switches; the Go port decides identically on every utterance
+  and its word lists are checked against the Python ones. Real-audio accuracy waits for the recognition bake-off
+  (P5-01/P5-02); the label noise in the test calls (10% wrong, 5% missing) is an assumption until then.
+
 ## Consequences
 
 - PBX work for AI calls is: send `session_open`, connect the stream, follow the transfer

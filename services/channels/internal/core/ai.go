@@ -176,18 +176,44 @@ func botConfig(acct model.Account) model.BotConfig {
 	return cfg
 }
 
-// answerLanguage: the language of the customer's newest message when the agent speaks it, else the
-// conversation's, else the agent's default.
-func answerLanguage(a agents.Agent, c model.Conversation, last string) string {
-	for _, l := range []string{DetectLanguage(last), c.Language} {
-		if l != "" && (len(a.Def.Languages) == 0 || a.Speaks(l)) {
-			return l
+// answerLanguage: the language the customer is writing in (P5-07: the same rules as the voice agent, over all
+// their messages, so "ok" or "thank you" in an Arabic conversation does not switch it), limited to the
+// languages the agent speaks; the conversation's language is where it starts.
+func answerLanguage(a agents.Agent, c model.Conversation, texts []string) string {
+	langs := a.Def.Languages
+	if len(langs) == 0 {
+		langs = []string{"en", "ar"}
+	}
+	def := a.Def.DefaultLanguage
+	if def == "" {
+		def = "en"
+	}
+	return trackLanguage(langs, def, c.Language, texts)
+}
+
+func trackLanguage(langs []string, def, conv string, texts []string) string {
+	initial, known := def, false
+	for _, l := range langs {
+		if conv != "" && strings.EqualFold(strings.SplitN(l, "-", 2)[0], conv) {
+			initial, known = conv, true
 		}
 	}
-	if a.Def.DefaultLanguage != "" {
-		return a.Def.DefaultLanguage
+	t := NewLanguageTracker(langs, initial, known)
+	for _, x := range texts {
+		t.Observe(x, "")
 	}
-	return "en"
+	return t.Lang
+}
+
+// customerTexts: what the customer wrote in the conversation, oldest first.
+func customerTexts(history []model.Message) []string {
+	var out []string
+	for _, m := range history {
+		if m.Author == "customer" && strings.TrimSpace(m.Text) != "" {
+			out = append(out, m.Text)
+		}
+	}
+	return out
 }
 
 var yesRe = regexp.MustCompile(`(?i)^\s*(?:yes|yeah|yep|y|ok|okay|sure|confirm(?:ed)?|go ahead|please do|correct|نعم|ايوه|أيوه|ايوا|اكيد|أكيد|تمام|موافق|اوكي|أوكي|تأكيد|أكد|اكد)(?:[\s\p{P}]|$)`)
@@ -421,7 +447,7 @@ func (s *Service) botTurn(ctx context.Context, tid, convID string) {
 	}
 	cfg := botConfig(acct)
 	agent, found := s.agentFor(tid, cfg)
-	lang := answerLanguage(agent, c, last)
+	lang := answerLanguage(agent, c, customerTexts(history))
 
 	if !hadSession || sess.State != model.AIActive || sess.AgentID != agent.ID || versionOf(sess) != agent.Version {
 		name := agent.Def.Name
@@ -447,6 +473,11 @@ func (s *Service) botTurn(ctx context.Context, tid, convID string) {
 		if cur, err := tx.LockAISession(ctx, convID); err == nil && cur.State == model.AIPaused &&
 			cur.PausedUntil != nil && cur.PausedUntil.After(s.now()) {
 			return errAlready
+		}
+		if lang != c.Language {
+			if err := tx.SetConversationLanguage(ctx, c.ID, lang); err != nil {
+				return err
+			}
 		}
 		return tx.SaveAISession(ctx, sess)
 	})

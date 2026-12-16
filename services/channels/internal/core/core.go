@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/khuram2025/zenconnect/services/channels/internal/events"
 	"github.com/khuram2025/zenconnect/services/channels/internal/model"
@@ -177,22 +176,11 @@ func languageSkill(lang string) string {
 	return "lang_" + strings.SplitN(lang, "-", 2)[0]
 }
 
-// DetectLanguage is a cheap script check: Arabic script means "ar", Latin "en".
+// DetectLanguage is the language a text is clearly written in ("ar", "en"), or "" when it could be either
+// ("ok", "thank you", digits). Arabic letters, Arabizi and English words count (Detect, P5-07).
 func DetectLanguage(text string) string {
-	arabic, latin := 0, 0
-	for _, r := range text {
-		switch {
-		case unicode.Is(unicode.Arabic, r):
-			arabic++
-		case r < 0x250 && unicode.IsLetter(r):
-			latin++
-		}
-	}
-	switch {
-	case arabic > 0 && arabic >= latin/2:
-		return "ar"
-	case latin > 0:
-		return "en"
+	if d := Detect(text); d.Strength >= langOpening {
+		return d.Lang
 	}
 	return ""
 }
@@ -535,7 +523,7 @@ func (s *Service) Receive(ctx context.Context, tid string, in Inbound) (InboundR
 		if greeting == "" && res.Created && r.Bot != nil && c.Channel != model.ChannelEmail {
 			// The AI agent's own greeting (registry), in the customer's language.
 			if ag, ok := s.agentFor(tid, *r.Bot); ok && ag.ID != LegacyAgentID {
-				greeting = ag.Text(ag.Def.Greeting, answerLanguage(ag, c, in.Text))
+				greeting = ag.Text(ag.Def.Greeting, answerLanguage(ag, c, []string{in.Text}))
 			}
 		}
 		if greeting != "" && res.Created {

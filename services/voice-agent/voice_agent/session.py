@@ -32,6 +32,7 @@ from .agents import Agent, Profile, handoff_target
 from .brain import Brain, BrainUnavailable, ToolCall
 from .chunker import SentenceChunker
 from .events import CallControl, CallControlError, EventSink, now_iso
+from .language import LanguageTracker
 from .normalize import speakable
 from .providers.base import (
     ProviderError,
@@ -150,6 +151,9 @@ class VoiceSession:
         self.eot = eot or EndOfTurnPolicy()
         self.lang = info.language if info.language in agent.languages else agent.default_language
         self.languages_used = [self.lang]
+        # P5-07: follows the caller's language from the words and the recognizer's label, per finished turn.
+        self.language = LanguageTracker(agent.languages, self.lang, known=info.language in agent.languages)
+        self._turn_labels: list[str] = []
         self.history: list[dict[str, Any]] = []
         self.transcript: list[dict[str, Any]] = []
         self.trace: list[dict[str, Any]] = []  # test calls only (P2-04): tool steps with arguments and results
@@ -700,14 +704,23 @@ class VoiceSession:
         if text:
             self.turn_text = (self.turn_text + " " + text).strip()
             if r.lang:
-                self._maybe_switch_language(r.lang)
+                self._turn_labels.append(r.lang)
         self._finals.set()
+
+    def _follow_language(self, text: str, label: str | None) -> None:
+        """One finished caller turn: switch before replying when the caller changed language (P5-07)."""
+        before = self.lang
+        new = self.language.observe(text, label)
+        if new:
+            self._maybe_switch_language(new)
+            self._trace("language", **{"from": before, "to": self.lang, **self.language.last})
 
     def _maybe_switch_language(self, lang: str) -> None:
         base = lang.split("-")[0].lower()
         if base == self.lang or base not in self.agent.languages:
             return
         self.lang = base
+        self.language.lang = base
         if base not in self.languages_used:
             self.languages_used.append(base)
         if self.stt is not None:
@@ -729,7 +742,9 @@ class VoiceSession:
                 self.turn_text = text
                 self.turn_open = True
                 return
+            labels, self._turn_labels = self._turn_labels, []
             if text:
+                self._follow_language(text, labels[-1] if labels else None)
                 await self._dispatch(text)
         finally:
             self._turn_ending = False
@@ -1409,8 +1424,7 @@ class VoiceSession:
                     self.barge_ins += 1
                     await self.speaker.interrupt()
             elif ev.kind == "caller_text":
-                if ev.lang:
-                    self._maybe_switch_language(ev.lang)
+                self._follow_language(ev.text, ev.lang)
                 self.turns += 1
                 self._record("caller", ev.text)
                 self.history.append({"role": "user", "content": ev.text})

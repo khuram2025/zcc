@@ -91,7 +91,7 @@ suite("AI agent registry (P2-01)", () => {
     expect(kv().size).toBe(0);
   });
 
-  it("keeps the agent's topics that always go to a person, within the gateway's limits", async () => {
+  it("keeps the agent's topics that always go to a person and the survey switch, within limits", async () => {
     const admin = await as("admin@acme.test");
     const ok = await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ handoff: { queue: "support", topics: ["legal advice", "استشارة قانونية"] } }) });
     expect(ok.status).toBe(200);
@@ -100,6 +100,10 @@ suite("AI agent registry (P2-01)", () => {
     for (const topics of [["x"], ["y".repeat(81)], Array.from({ length: 51 }, (_, i) => `topic ${i}`)]) {
       expect((await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ handoff: { queue: "support", topics } }) })).status).toBe(422);
     }
+    // End-of-call satisfaction question (P1-03).
+    expect((await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ survey: { enabled: true, question: { en: "Score us 1 to 5?" } } }) })).status).toBe(200);
+    expect((await admin.get(`/tenants/${acme}/ai-agents/noor`)).body.draft.definition.survey).toEqual({ enabled: true, question: { en: "Score us 1 to 5?" } });
+    expect((await admin.put(`/tenants/${acme}/ai-agents/noor/draft`, { definition: def({ survey: { enabled: true, mode: "sms" } }) })).status).toBe(422);
   });
 
   it("publishes to the bucket, starts a new draft on edit, and rolls back to an older version", async () => {

@@ -30,6 +30,8 @@ export interface AgentDefinition {
   languages: string[];
   default_language: string;
   handoff?: { queue?: string; topics?: string[]; [k: string]: unknown };
+  // End-of-call satisfaction question (P1-03).
+  survey?: { enabled: boolean; question?: Record<string, string>; thanks?: Record<string, string> };
   tools?: Array<{ name: string; description: string; [k: string]: unknown }>;
   [k: string]: unknown;
 }

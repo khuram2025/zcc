@@ -187,6 +187,8 @@ try {
     await pick(page, "#ag-queue", "Billing (8002)");
     // Topics that always go to a person (P2-05): one per line; blanks and repeats are dropped.
     await dlg.locator("#ag-topics").fill("legal advice\n\n استشارة قانونية \nLegal advice\n");
+    // End-of-call satisfaction question (P1-03).
+    await dlg.locator("#ag-survey").click();
     check(await dlg.getByRole("button", { name: "Publish draft" }).isDisabled(), "publish waits until the changed draft is saved");
     await dlg.getByRole("button", { name: "Save draft" }).click();
     await page.waitForFunction(() => !document.querySelector("[role=dialog] button[disabled]")?.textContent?.includes("Publish draft"), null, { timeout: 5000 }).catch(() => {});
@@ -195,6 +197,7 @@ try {
     const billing = agents.find((a) => a.agent_id === "billing-help-en");
     check(billing?.status === "published" && billing.published_version === 1 && billing.versions[0]!.definition.handoff?.queue === "billing", "saved with the queue and published", billing && listRow(billing));
     check(JSON.stringify(billing?.versions[0]!.definition.handoff?.topics) === JSON.stringify(["legal advice", "استشارة قانونية"]), "saved the agent's always-a-person topics, cleaned", billing?.versions[0]!.definition.handoff);
+    check(JSON.stringify(billing?.versions[0]!.definition.survey) === JSON.stringify({ enabled: true }), "saved the satisfaction question switch", billing?.versions[0]!.definition.survey);
     await page.keyboard.press("Escape");
     check((await rowText(page, "Billing help (EN)")).includes("Live, version 1"), "table shows the new agent live", await rowText(page, "Billing help (EN)"));
 

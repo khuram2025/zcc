@@ -758,6 +758,7 @@ services:
       # knowledge and integration tools always call these addresses, never ones from a definition.
       VOICE_AGENT_KNOWLEDGE_URL: http://conv-intel:8102
       VOICE_AGENT_INTEGRATIONS_URL: http://integrations:8095
+      VOICE_AGENT_CHANNELS_URL: http://channels:8100   # end-of-call surveys and opt-outs (P1-03)
       VOICE_AGENT_SAMPLE_RATE: "16000"
       VOICE_AGENT_MAX_SESSIONS: ${VOICE_AGENT_MAX_SESSIONS:-20}
       AI_GATEWAY_URL: http://ai-gateway:8091

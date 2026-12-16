@@ -22,6 +22,7 @@ from .providers import ProviderRegistry
 from .registry import Registry
 from .server import App, subscribe_commands
 from .session import Deps
+from .surveys import SurveyClient
 from .testcall import TestCalls
 from .tools import ToolRunner
 
@@ -79,12 +80,15 @@ async def amain() -> None:
 
     registry = ProviderRegistry(catalog.speech_providers, tokens)
     tool_runner = ToolRunner(tokens=tokens)
+    # End-of-call satisfaction surveys (P1-03): answers and opt-outs live in the channels service.
+    surveys = SurveyClient(env("VOICE_AGENT_CHANNELS_URL"), tokens) if env("VOICE_AGENT_CHANNELS_URL") else None
 
     def deps_for(profile: Profile) -> Deps:
         s2s = registry.get(profile.s2s) if profile.mode == "speech_to_speech" and profile.s2s else None
         stt = None if s2s else registry.get(profile.stt)
         tts = registry.get(profile.tts)
-        return Deps(brain=brain, recognizer=stt, synthesizer=tts, events=sink, calls=calls, tools=tool_runner, s2s=s2s)
+        return Deps(brain=brain, recognizer=stt, synthesizer=tts, events=sink, calls=calls, tools=tool_runner, s2s=s2s,
+                    surveys=surveys)
 
     addr = env("VOICE_AGENT_ADDR", "127.0.0.1:8101")
     host, _, port = addr.rpartition(":")
@@ -138,6 +142,8 @@ async def amain() -> None:
     await manager.drain(float(env("VOICE_AGENT_DRAIN_SECONDS", "30")))
     await runner.cleanup()
     await registry.close()
+    if surveys:
+        await surveys.close()
     await tool_runner.close()
     if isinstance(brain, GatewayBrain):
         await brain.close()

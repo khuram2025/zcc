@@ -81,6 +81,21 @@ class Handoff:
 
 
 @dataclass
+class Survey:
+    """The satisfaction question at the end of a call the agent resolved (build plan P1-03). Answers go to
+    the channels service, which keeps opt-outs: a caller who said stop is never asked again."""
+
+    enabled: bool = False
+    question: dict[str, str] = field(default_factory=lambda: {
+        "en": "Before you go: how happy are you with this call? Say a number from 1 to 5, where 5 is very happy.",
+        "ar": "قبل أن تغادر: ما مدى رضاك عن هذه المكالمة؟ قل رقماً من 1 إلى 5، حيث 5 تعني راضٍ جداً.",
+    })
+    thanks: dict[str, str] = field(default_factory=lambda: {
+        "en": "Thank you for your feedback. Goodbye!", "ar": "شكراً لتقييمك. مع السلامة!",
+    })
+
+
+@dataclass
 class Agent:
     id: str
     name: str
@@ -95,6 +110,7 @@ class Agent:
     tools: list[ToolSpec] = field(default_factory=list)
     outcomes: dict[str, dict[str, Any] | None] = field(default_factory=lambda: {"resolved": {"type": "hangup"}})
     handoff: Handoff = field(default_factory=Handoff)
+    survey: Survey = field(default_factory=Survey)
     holding_phrases: dict[str, list[str]] = field(default_factory=lambda: {
         "en": ["One moment while I check that.", "Just a second, please."],
         "ar": ["لحظة من فضلك، أتحقق من ذلك.", "ثانية واحدة من فضلك."],
@@ -180,7 +196,8 @@ def build_agent(aid: str, raw: dict[str, Any], profiles: dict[str, Profile]) -> 
     a.pop("$comment", None)
     tools = [_build(ToolSpec, x, f"agent {aid} tool") for x in a.pop("tools", None) or []]
     handoff = _build(Handoff, a.pop("handoff", None) or {}, f"agent {aid} handoff")
-    agent = _build(Agent, a, f"agent {aid}", id=aid, tools=tools, handoff=handoff)
+    survey = _build(Survey, a.pop("survey", None) or {}, f"agent {aid} survey")
+    agent = _build(Agent, a, f"agent {aid}", id=aid, tools=tools, handoff=handoff, survey=survey)
     if agent.profile not in profiles:
         raise ConfigError(f"agent {aid}: unknown profile {agent.profile!r}")
     if agent.default_language not in agent.languages:

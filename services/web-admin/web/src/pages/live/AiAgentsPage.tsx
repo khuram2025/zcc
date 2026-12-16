@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { DataTable, KpiTile, StatusPill, type Column } from "@/components/ds";
 import { TestCallDialog } from "@/components/TestCallDialog";
 
@@ -299,6 +300,14 @@ function AgentDialog({ tid, aid, canEdit, onClose, onTest }: { tid: string; aid:
                       value={topicsText ?? (def.handoff?.topics ?? []).join("\n")}
                       onChange={(e) => setTopicsText(e.target.value)} />
                   </Field>
+                </div>
+                <div className="flex items-start gap-3 sm:col-span-2">
+                  <Switch id="ag-survey" checked={!!def.survey?.enabled} disabled={!canEdit}
+                    onCheckedChange={(on) => set({ survey: { ...def.survey, enabled: on } })} />
+                  <label htmlFor="ag-survey" className="text-[13px]">
+                    <span className="font-medium">Ask for a satisfaction score</span>
+                    <span className="block text-muted-fg">After a call it resolved, the AI agent asks for a score from 1 to 5. Callers who said stop, here or in a chat, are never asked.</span>
+                  </label>
                 </div>
                 <p className="text-[13px] text-muted-fg sm:col-span-2">
                   Languages: {def.languages.map(language).join(", ")}. Actions it may use: {def.tools?.length ? def.tools.map((t) => t.name).join(", ") : "none"}.

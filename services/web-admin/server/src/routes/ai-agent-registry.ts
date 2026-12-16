@@ -76,6 +76,13 @@ const Handoff = z.object({
   topics: z.array(z.string().trim().min(2).max(80)).max(50).optional(),
 }).strict();
 
+// End-of-call satisfaction question (P1-03): asked after a resolved call; answers kept by channels.
+const Survey = z.object({
+  enabled: z.boolean(),
+  question: Texts.optional(),
+  thanks: Texts.optional(),
+}).strict();
+
 const Outcome = z.union([z.null(), z.object({ type: z.enum(["hangup", "transfer"]), value: z.string().max(40).optional() }).strict()]);
 
 export const Definition = z.object({
@@ -91,6 +98,7 @@ export const Definition = z.object({
   tools: z.array(Tool).max(20).optional(),
   outcomes: z.record(Slug(40), Outcome).optional(),
   handoff: Handoff.optional(),
+  survey: Survey.optional(),
   holding_phrases: z.record(Lang, z.array(z.string().max(200)).max(5)).optional(),
   reprompt: Texts.optional(),
   max_turns: z.number().int().min(1).max(100).optional(),

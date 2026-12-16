@@ -42,6 +42,7 @@ from .providers.base import (
     Synthesizer,
 )
 from .speaker import PlayResult, Segment, Speaker
+from .surveys import SpokenAnswer, parse_spoken
 from .tools import (
     COLLECT_DTMF,
     END_CALL,
@@ -114,6 +115,8 @@ class Deps:
     tools: ToolRunner
     s2s: SpeechToSpeech | None = None
     speed: float = 1.0  # >1 only in simulations
+    # The channels service's voice survey API (P1-03); None = agents never ask for a score.
+    surveys: Any = None
 
 
 @dataclass
@@ -195,6 +198,10 @@ class VoiceSession:
         self.latencies: list[dict[str, Any]] = []
         self._approval_futs: dict[str, asyncio.Future[tuple[bool, dict[str, Any]]]] = {}
         self._pending_end: tuple[str, str] | None = None
+        # The end-of-call satisfaction question is out (P1-03): (outcome, summary) to finish with.
+        self._survey: tuple[str, str] | None = None
+        self.survey_result: str | None = None  # answered | declined | opted_out | not_stored
+        self.survey_score: int | None = None
         self._pending_handoff: tuple[str, str] | None = None
         self._pci = False
         self._finished = asyncio.Event()
@@ -436,6 +443,8 @@ class VoiceSession:
             "ai_profile": self.profile.name,
             "outputs": r.outputs,
             "latency_ms": self.latencies,
+            "survey": self.survey_result,
+            "csat": self.survey_score,
         }
 
     async def _finish(self, outcome: str, flow_outcome: str, *, reason: str | None = None, queue: str | None = None,
@@ -584,12 +593,53 @@ class VoiceSession:
             self._spawn(self._on_no_input())
 
     async def _on_no_input(self) -> None:
+        if self._survey is not None:
+            await self._survey_done(SpokenAnswer(declined=True))
+            return
         if self.reprompts >= self.agent.max_reprompts:
             await self._say_and_wait(self.agent.text(self.agent.goodbye, self.lang), interruptible=False)
             await self._finish("abandoned", "no_input", action=self.agent.outcomes.get("no_input"))
             return
         self.reprompts += 1
         self._say(self.agent.text(self.agent.reprompt, self.lang))
+
+    # ------------------------------------------------------------------ satisfaction survey (P1-03)
+    async def _maybe_survey(self, outcome: str, summary: str) -> bool:
+        """Ask for a 1-5 score before hanging up a call the agent resolved, when the agent has the survey on
+        and channels says this caller may be asked. Test calls from the console never ask."""
+        sv = self.agent.survey
+        if (not sv.enabled or self.d.surveys is None or self.info.test
+                or outcome in ("emergency", "payment") or self.agent.outcomes.get(outcome, {}) not in (None, {"type": "hangup"})):
+            return False
+        if not await self.d.surveys.may_ask(self.info.tenant_id, self.info.call_id, self.info.caller_number):
+            return False
+        self._pending_end = None
+        self._survey = (outcome, summary)
+        q = self.agent.text(sv.question, self.lang)
+        self.history.append({"role": "assistant", "content": q})
+        self._record("agent", q, survey=True)
+        self.idle_ms = 0.0
+        self._say(q)
+        return True
+
+    async def _survey_done(self, ans: SpokenAnswer) -> None:
+        if self._survey is None:
+            return
+        outcome, summary = self._survey
+        self._survey = None
+        body: dict[str, Any] = {"call_id": self.info.call_id, "caller": self.info.caller_number or "",
+                                "ai_agent_id": self.agent.id, "language": self.lang}
+        if ans.score is not None:
+            body["score"], self.survey_result = ans.score, "answered"
+        elif ans.opt_out:
+            body["opt_out"], self.survey_result = True, "opted_out"
+        else:
+            body["declined"], self.survey_result = True, "declined"
+        self.survey_score = ans.score
+        if not await self.d.surveys.record(self.info.tenant_id, body):
+            self.survey_result = "not_stored"
+        await self._say_and_wait(self.agent.text(self.agent.survey.thanks, self.lang), interruptible=False)
+        await self._finish("contained", outcome, summary=summary, action=self.agent.outcomes.get(outcome))
 
     async def _confirm_barge(self) -> None:
         self.barge_ins += 1
@@ -713,6 +763,9 @@ class VoiceSession:
         if is_emergency(text):
             await self._emergency()
             return
+        if self._survey is not None:
+            self._responder = self._spawn(self._survey_done(parse_spoken(text)))
+            return
         if self.agent.handoff.on_caller_request and not keypad and asks_for_human(text):
             self.history.append({"role": "user", "content": text})
             await self._handoff("caller_request", f"Caller asked for a person: {text}", from_responder=False)
@@ -760,6 +813,8 @@ class VoiceSession:
             if self._pending_end:
                 outcome, summary = self._pending_end
                 await self.speaker.drain()
+                if await self._maybe_survey(outcome, summary):
+                    return
                 await self._finish("contained" if outcome not in ("emergency", "payment") else "handoff", outcome,
                                    reason="policy" if outcome in ("emergency", "payment") else None,
                                    summary=summary, action=self.agent.outcomes.get(outcome))

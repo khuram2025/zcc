@@ -107,7 +107,7 @@ func TestHealthCheckAndOverview(t *testing.T) {
 	if s != 200 {
 		t.Fatalf("overview: %d %s", s, raw)
 	}
-	if m["health_interval_seconds"].(float64) != 45 {
+	if m["health_interval_seconds"].(float64) != 30 {
 		t.Errorf("interval: %v", m["health_interval_seconds"])
 	}
 	conns := m["connections"].([]any)

@@ -59,7 +59,7 @@ in front of the phone system.
   synthetic orders, bookings and cases in memory, with no network (`INTEGRATIONS_SANDBOX=0` hides it).
 
 - **Health and activity** (P3-11): every enabled connection is checked every
-  `INTEGRATIONS_HEALTH_INTERVAL` (default `45s`, `off` to stop), four at a time, 10 s each; a change
+  `INTEGRATIONS_HEALTH_INTERVAL` (default `30s`, `off` to stop; the worst case from a break to red is one interval plus the 10 s check timeout), four at a time, 10 s each; a change
   of status is stored and published as `zc.<tid>.integration.connection.status_changed` with
   `previous` and `source: health_check`, so a broken system turns red on the Integrations page within
   a minute. Reads, writes, screen pops, failures and approved runs are counted per connection, hour

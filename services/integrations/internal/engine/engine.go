@@ -46,7 +46,7 @@ type Options struct {
 	// PresenceInterval is the Teams presence poll period (default 30s).
 	PresenceInterval time.Duration
 	// HealthInterval is how often every enabled connection is checked
-	// (default 45s, so a broken connection shows within a minute even when a
+	// (default 30s, so a broken connection shows well within a minute even when a
 	// check waits 10s for an answer; negative turns the check off). A status change is
 	// stored and published as integration.connection.status_changed.
 	HealthInterval time.Duration
@@ -89,7 +89,7 @@ func New(o Options) *Engine {
 		o.PresenceInterval = 30 * time.Second
 	}
 	if o.HealthInterval == 0 {
-		o.HealthInterval = 45 * time.Second
+		o.HealthInterval = 30 * time.Second
 	}
 	if o.Now == nil {
 		o.Now = time.Now

@@ -71,7 +71,9 @@ snapshot() {  # tenant -> one line describing the rows retention may touch
 cleanup() {
   local t left
   for t in "$TA" "$TB"; do
-    sql -c "DELETE FROM tenants WHERE id = '$t'" >/dev/null </dev/null || echo "could not delete test company $t"
+    # Messages refer to their chat account without a cascade, so conversations go first.
+    sql -c "DELETE FROM chn_conversations WHERE tenant_id = '$t'" -c "DELETE FROM tenants WHERE id = '$t'" >/dev/null </dev/null ||
+      echo "could not delete test company $t"
   done
   left=$(q "SELECT count(*) FROM tenants WHERE id IN ('$TA', '$TB')")
   [ "$left" = 0 ] && echo "     test companies removed" || echo "     WARNING: $left test company(ies) left"

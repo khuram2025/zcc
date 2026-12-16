@@ -57,11 +57,11 @@ STREAM_TTL_S = 30  # a registered stream must be dialled within this time
 # Liveness of the runtime's WebSocket (build plan P2-07): a runtime that dies closes the socket at once; one that
 # hangs (frozen process, cut network) misses its pongs and the stream ends within interval + timeout seconds, so
 # pbx-control's fallback puts the caller through to a person within about 3 s either way.
-WS_PING_INTERVAL_S = float(ENV("WS_PING_INTERVAL_S", "1.0"))
-WS_PING_TIMEOUT_S = float(ENV("WS_PING_TIMEOUT_S", "1.5"))
+WS_PING_INTERVAL_S = float(ENV("WS_PING_INTERVAL_S", "0.5"))
+WS_PING_TIMEOUT_S = float(ENV("WS_PING_TIMEOUT_S", "1.25"))
 # After a missed pong websockets sends a close frame and waits close_timeout (library default 10 s) for the
 # peer's answer before dropping the socket; a frozen runtime never answers, so keep that wait short.
-WS_CLOSE_TIMEOUT_S = float(ENV("WS_CLOSE_TIMEOUT_S", "0.5"))
+WS_CLOSE_TIMEOUT_S = float(ENV("WS_CLOSE_TIMEOUT_S", "0.25"))
 
 # ----------------------------------------------------------------------------- codecs
 def _ulaw_dec(b):

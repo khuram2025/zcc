@@ -185,8 +185,12 @@ A runtime can die mid-call (crash, out of memory, `docker kill`). The caller
 must reach a person within 3 s, and the person must still get a brief.
 
 - **Caller.** The media WebSocket closes when the process dies. The media
-  gateway pings every `WS_PING_INTERVAL_S` (1 s) with a `WS_PING_TIMEOUT_S`
-  (1.5 s) timeout, so a hung process is noticed within about 2.5 s.
+  gateway pings every `WS_PING_INTERVAL_S` (0.5 s) with a `WS_PING_TIMEOUT_S`
+  (1.25 s) timeout and waits at most `WS_CLOSE_TIMEOUT_S` (0.25 s) for the
+  close handshake, so a hung process is noticed within about 2 s. (With the
+  library's default 10 s close wait a frozen runtime took about 12.6 s, and
+  with 1 s / 1.5 s / 0.5 s about 4 s, on ZCC; the target is the caller with
+  a person within 3 s.)
   pbx-control sees a close without an end frame (`call.ai_ended` reason
   `no_end_frame`) and runs the fallbacks from `session_open`: the agent's
   handover queue, then the route's. This depends on no runtime being alive.

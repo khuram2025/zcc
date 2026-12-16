@@ -805,6 +805,37 @@ services:
       timeout: 3s
       retries: 5
 
+  # Optional exports that leave the appliance (services/call-export, docs/csat-and-cdr-export.md):
+  # 3CX-compatible CDR Active Socket and the CSAT webhook. Only with `--profile exports`, and even
+  # then it sends nothing until a process switch, an allow-list entry and the company setting are all
+  # on. zen_call_export has no password until CALL_EXPORT_DB_PASSWORD is set in .env (make migrate).
+  call-export:
+    profiles: [exports]
+    build: ../../services/call-export
+    image: zenconnect/call-export:dev
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PGHOST: 127.0.0.1
+      PGDATABASE: ${POSTGRES_DB:-zenconnect}
+      PGUSER: zen_call_export
+      PGPASSWORD: ${CALL_EXPORT_DB_PASSWORD:-}
+      HEALTH_PORT: "8109"
+      CALL_EXPORT_CDR_SOCKET: ${CALL_EXPORT_CDR_SOCKET:-off}
+      CALL_EXPORT_CDR_ALLOW: ${CALL_EXPORT_CDR_ALLOW:-}
+      CALL_EXPORT_CSAT_WEBHOOK: ${CALL_EXPORT_CSAT_WEBHOOK:-off}
+      CALL_EXPORT_WEBHOOK_ALLOW: ${CALL_EXPORT_WEBHOOK_ALLOW:-}
+      CALL_EXPORT_WEBHOOK_SECRET: ${CALL_EXPORT_WEBHOOK_SECRET:-}
+    mem_limit: 64m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8109/readyz | grep -q ok"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
   livekit:
     image: livekit/livekit-server:v1.13.11
     restart: unless-stopped

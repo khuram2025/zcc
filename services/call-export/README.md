@@ -20,4 +20,7 @@ sha256=<hex HMAC of the body>`); `Idempotency-Key` is the survey response id.
 Tests (`ci.sh`): golden lines from `fixtures/cdr_facts.json`, hostile values, and both senders against servers on
 127.0.0.1. `test_db_loopback.py` runs the whole path on a loopback Postgres when `ZC_TEST_PG` is set (CI phase0 job).
 
-Not in `deploy/compose` yet (the build thread adds it when an export is wanted).
+In `deploy/compose` under the profile `exports` (`docker compose --profile exports up -d call-export`): the switches and
+allow-lists come from `.env` (`CALL_EXPORT_*`, all off by default) and `make migrate` sets the role password from
+`CALL_EXPORT_DB_PASSWORD` (and removes it when that is empty). `tests/phase1p_test.sh` runs the container against
+loopback receivers with a synthetic company.

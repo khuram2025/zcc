@@ -184,6 +184,34 @@
               "additionalProperties": false
             }
           },
+          "custom_action_read": {
+            "effect": "allow",
+            "max_calls_per_conversation": 10,
+            "schema": {
+              "$comment": "P3-10 no-code REST read actions run by services/integrations: action names a custom action an administrator built; the action's own input fields are checked there.",
+              "type": "object",
+              "properties": {
+                "action": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,40}$" },
+                "input": { "type": "object" }
+              },
+              "required": ["action"],
+              "additionalProperties": false
+            }
+          },
+          "custom_action_write": {
+            "effect": "confirm",
+            "max_calls_per_conversation": 3,
+            "schema": {
+              "$comment": "P3-10 no-code REST write actions run by services/integrations (queued when the system is down, P3-14): the caller confirms.",
+              "type": "object",
+              "properties": {
+                "action": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,40}$" },
+                "input": { "type": "object" }
+              },
+              "required": ["action"],
+              "additionalProperties": false
+            }
+          },
           "lookup_order": {
             "effect": "allow",
             "schema": {

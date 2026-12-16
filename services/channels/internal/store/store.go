@@ -497,22 +497,29 @@ const convCols = `id::text, account_id::text, channel, customer_id::text, status
   required_skills, queue_name, queue_id::text, contact_id::text, offer_attempt, offer_agent_id::text,
   offer_user_id::text, offer_expires_at, agent_id::text, user_id::text, last_agent_id::text, external_thread,
   last_customer_message_at, last_message_at, first_response_at, assigned_at, closed_at, close_reason,
-  disposition, note, bot_turns, created_at, updated_at, offer_candidates, link_id::text`
+  disposition, note, bot_turns, created_at, updated_at, offer_candidates, link_id::text, resolved_by`
 
 func scanConv(r pgx.Row, tid string) (model.Conversation, error) {
+	return scanConvExtra(r, tid, nil)
+}
+
+// scanConvExtra scans convCols and then the extra columns of a wider select into extra.
+func scanConvExtra(r pgx.Row, tid string, extra []any) (model.Conversation, error) {
 	var c model.Conversation
-	var subject, lang, qn, qid, cid, oa, ou, aid, uid, la, ext, cr, disp, note, link *string
+	var subject, lang, qn, qid, cid, oa, ou, aid, uid, la, ext, cr, disp, note, link, rb *string
 	var prio *int16
 	var cands []byte
-	err := r.Scan(&c.ID, &c.AccountID, &c.Channel, &c.CustomerID, &c.Status, &subject, &lang, &prio,
+	dest := []any{&c.ID, &c.AccountID, &c.Channel, &c.CustomerID, &c.Status, &subject, &lang, &prio,
 		&c.RequiredSkills, &qn, &qid, &cid, &c.OfferAttempt, &oa, &ou, &c.OfferExpiresAt, &aid, &uid, &la, &ext,
 		&c.LastCustomerMessageAt, &c.LastMessageAt, &c.FirstResponseAt, &c.AssignedAt, &c.ClosedAt, &cr,
-		&disp, &note, &c.BotTurns, &c.CreatedAt, &c.UpdatedAt, &cands, &link)
+		&disp, &note, &c.BotTurns, &c.CreatedAt, &c.UpdatedAt, &cands, &link, &rb}
+	err := r.Scan(append(dest, extra...)...)
 	if err != nil {
 		return c, mapErr(err)
 	}
 	c.TenantID = tid
 	c.LinkID = strOr(link)
+	c.ResolvedBy = strOr(rb)
 	if len(cands) > 2 {
 		if err := json.Unmarshal(cands, &c.OfferCandidates); err != nil {
 			return c, err
@@ -597,13 +604,13 @@ func (t *Tx) SaveConversation(ctx context.Context, c model.Conversation) error {
 	  offer_user_id = $12, offer_expires_at = $13, agent_id = $14, user_id = $15, last_agent_id = $16,
 	  last_customer_message_at = $17, last_message_at = $18, first_response_at = $19, assigned_at = $20,
 	  closed_at = $21, close_reason = $22, disposition = $23, note = $24, bot_turns = $25, customer_id = $26,
-	  external_thread = $27, offer_candidates = $28, link_id = $29, updated_at = now()
+	  external_thread = $27, offer_candidates = $28, link_id = $29, resolved_by = $30, updated_at = now()
 	  WHERE id = $1`,
 		c.ID, c.Status, ns(trunc(c.Subject, 500)), ns(c.Language), pint(c.Priority), nonNil(c.RequiredSkills), ns(c.QueueName),
 		ns(c.QueueID), ns(c.ContactID), c.OfferAttempt, ns(c.OfferAgentID), ns(c.OfferUserID), c.OfferExpiresAt,
 		ns(c.AgentID), ns(c.UserID), ns(c.LastAgentID), c.LastCustomerMessageAt, c.LastMessageAt, c.FirstResponseAt,
 		c.AssignedAt, c.ClosedAt, ns(c.CloseReason), ns(c.Disposition), ns(c.Note), c.BotTurns, c.CustomerID,
-		ns(trunc(c.ExternalThread, 998)), candidatesJSON(c.OfferCandidates), ns(c.LinkID))
+		ns(trunc(c.ExternalThread, 998)), candidatesJSON(c.OfferCandidates), ns(c.LinkID), ns(c.ResolvedBy))
 	if err != nil {
 		return mapErr(err)
 	}

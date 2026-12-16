@@ -536,6 +536,8 @@ services:
       # On-site appliance: CRMs, helpdesks and webhook receivers are usually on the customer's LAN. Cloud metadata
       # addresses stay blocked. Set 0 when the appliance must only reach public endpoints.
       INTEGRATIONS_ALLOW_PRIVATE_NETWORKS: ${INTEGRATIONS_ALLOW_PRIVATE_NETWORKS:-1}
+      # In-memory sandbox connector (synthetic orders/bookings/cases) for P3 action tests; 0 hides it.
+      INTEGRATIONS_SANDBOX: ${INTEGRATIONS_SANDBOX:-1}
     volumes:
       - ./secrets/service-jwks.json:/keys/jwks.json:ro
       - ./secrets/action-grant-jwks.json:/keys/grant-jwks.json:ro

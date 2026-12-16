@@ -49,6 +49,14 @@ in front of the phone system.
   grant for that tenant, action and arguments (`INTEGRATIONS_GRANT_JWKS_FILE`). Every attempt is written
   to `audit_log` (`ai.action.executed|failed|refused`, no arguments) and published as
   `zc.<tid>.integration.action.*`.
+- **Action framework** (ADR 0023 section 7, P3-02): record actions `get_record`, `search_records`,
+  `create_booking`, `update_case` and `undo_action` on the `record_read` / `record_write`
+  capability. Write runs are kept in `integration_action_runs` (migration 072) under an idempotency key,
+  so a retried call returns the first result (`replayed: true`); `dry_run` describes an action without
+  doing it; reversible actions can be undone by the model (`undo_action`) or by a supervisor
+  (`POST .../tools/runs/{run_id}/undo`) within 24 h, refused if the record changed since; per-tenant
+  rate limits per action (429); results trimmed to 4 KB for the model. The `sandbox` connector keeps
+  synthetic orders, bookings and cases in memory, with no network (`INTEGRATIONS_SANDBOX=0` hides it).
 
 ### Offline and on-site behaviour
 

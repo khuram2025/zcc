@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,14 +40,31 @@ type Action struct {
 	DefaultEffect string               `json:"default_effect"`
 	// SideEffects is the older field ("none" for reads), kept for readers of v1.
 	SideEffects string `json:"side_effects"`
+	// RatePerMinute caps runs per company and action (0: the kind's default).
+	RatePerMinute int `json:"rate_per_minute"`
+	// UndoWindowSeconds: how long after a run its undo is offered (reversible actions).
+	UndoWindowSeconds int `json:"undo_window_seconds,omitempty"`
 
-	run func(s *Server, ctx context.Context, tid string, args json.RawMessage, ic invocation) (result any, ref map[string]any, err error)
+	run func(s *Server, ctx context.Context, tid string, args json.RawMessage, ic invocation) (outcome, error)
 }
 
 // invocation is what an action knows about the call beyond its arguments.
 type invocation struct {
 	ConversationID string
 	IdempotencyKey string
+	// DryRun: check the arguments and the target system, change nothing.
+	DryRun bool
+	// By names who asked (a service subject or a person's user id), for undo records.
+	By string
+}
+
+// outcome is what one run produced.
+type outcome struct {
+	Result       any
+	Ref          map[string]any
+	Undo         *undoPlan // set when the change can be reversed
+	ConnectionID string
+	Connector    string
 }
 
 var actions = []Action{
@@ -104,16 +122,16 @@ func strictArgs(raw json.RawMessage, v any) error {
 
 var errArgs = errors.New("invalid arguments")
 
-func runLookup(s *Server, ctx context.Context, tid string, raw json.RawMessage, _ invocation) (any, map[string]any, error) {
+func runLookup(s *Server, ctx context.Context, tid string, raw json.RawMessage, _ invocation) (outcome, error) {
 	var a struct {
 		Phone string `json:"phone"`
 	}
 	if err := strictArgs(raw, &a); err != nil {
-		return nil, nil, errArgs
+		return outcome{}, errArgs
 	}
 	res, err := s.Engine.Lookup(ctx, tid, a.Phone)
 	if err != nil {
-		return nil, nil, err
+		return outcome{}, err
 	}
 	// Give the model only what it needs: no internal ids or owner ids.
 	type slim struct {
@@ -126,10 +144,10 @@ func runLookup(s *Server, ctx context.Context, tid string, raw json.RawMessage, 
 	for _, m := range res.Matches {
 		out = append(out, slim{Name: m.DisplayName, Type: m.Type, Company: m.Company, Source: m.Connector})
 	}
-	return map[string]any{"phone": res.Phone, "matches": out}, map[string]any{"matches": len(out)}, nil
+	return outcome{Result: map[string]any{"phone": res.Phone, "matches": out}, Ref: map[string]any{"matches": len(out)}}, nil
 }
 
-func runCreateTicket(s *Server, ctx context.Context, tid string, raw json.RawMessage, ic invocation) (any, map[string]any, error) {
+func runCreateTicket(s *Server, ctx context.Context, tid string, raw json.RawMessage, ic invocation) (outcome, error) {
 	var a struct {
 		Subject  string `json:"subject"`
 		Details  string `json:"details"`
@@ -137,22 +155,27 @@ func runCreateTicket(s *Server, ctx context.Context, tid string, raw json.RawMes
 	}
 	if err := strictArgs(raw, &a); err != nil || len(strings.TrimSpace(a.Subject)) < 3 || len(a.Subject) > 120 ||
 		len(a.Details) > 1000 || (a.Priority != "" && a.Priority != "normal" && a.Priority != "high") {
-		return nil, nil, errArgs
+		return outcome{}, errArgs
+	}
+	if ic.DryRun {
+		// The helpdesk has no dry run; the arguments are checked and nothing is sent.
+		return outcome{Result: map[string]any{"dry_run": true, "would": map[string]any{"create": "ticket", "subject": strings.TrimSpace(a.Subject)}}}, nil
 	}
 	t, err := s.Engine.CreateTicket(ctx, tid, connector.TicketRequest{
 		IdempotencyKey: ic.IdempotencyKey, Subject: strings.TrimSpace(a.Subject), Details: a.Details,
 		Priority: a.Priority, ConversationID: ic.ConversationID,
 	})
-	ref := map[string]any{"connector": t.Connector, "connection_id": t.ConnectionID}
+	o := outcome{Ref: map[string]any{"connector": t.Connector, "connection_id": t.ConnectionID}, ConnectionID: t.ConnectionID, Connector: t.Connector}
 	if err != nil {
-		return nil, ref, err
+		return o, err
 	}
-	ref["ticket_id"] = t.ID
+	o.Ref["ticket_id"] = t.ID
 	result := map[string]any{"ticket_id": t.ID, "created": true}
 	if t.URL != "" {
 		result["url"] = t.URL
 	}
-	return result, ref, nil
+	o.Result = result
+	return o, nil
 }
 
 func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +190,7 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		Grant          string          `json:"grant"`
 		ConversationID string          `json:"conversation_id"`
 		ToolCallID     string          `json:"tool_call_id"`
+		DryRun         bool            `json:"dry_run"`
 		// AuthorizationID is the v1 field; it was never checked and is ignored.
 		AuthorizationID string `json:"authorization_id"`
 	}
@@ -191,6 +215,21 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		problem(w, status, code, title, reason)
 	}
 
+	if req.DryRun {
+		// Nothing changes, so no grant is needed (and none is used up); the run is audited as checked.
+		detail["dry_run"] = true
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		o, err := act.run(s, ctx, tid, req.Arguments, invocation{ConversationID: req.ConversationID, DryRun: true, By: source})
+		s.finishInvoke(w, r, tid, act, detail, o, err, nil, nil)
+		return
+	}
+	if wait := s.limiter().take(tid, act, time.Now()); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		refuse(429, "rate_limited", "This action ran too often in the last minute", "rate limit")
+		return
+	}
+
 	var g *grant.Claims
 	if act.Kind == "write" || req.Grant != "" || s.RequireGrantForReads {
 		if req.Grant == "" {
@@ -210,6 +249,10 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		switch {
+		case errors.Is(err, grant.ErrUsed) && act.Kind == "write":
+			// The runtime sent the same call again (a lost reply): the run log answers with the first
+			// result and nothing runs a second time (P3-02).
+			detail["grant_reused"] = true
 		case errors.Is(err, grant.ErrUsed):
 			refuse(409, "grant_used", "This action grant was already used", "grant already used")
 			return
@@ -219,7 +262,7 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ic := invocation{ConversationID: req.ConversationID}
+	ic := invocation{ConversationID: req.ConversationID, By: source}
 	if g != nil {
 		if ic.ConversationID == "" {
 			ic.ConversationID = g.ConversationID
@@ -228,19 +271,82 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	start := time.Now()
-	result, ref, err := act.run(s, ctx, tid, req.Arguments, ic)
-	detail["ms"] = time.Since(start).Milliseconds()
-	for k, v := range ref {
+
+	// Write actions run once per idempotency key: a retry (with a fresh grant for the same tool call)
+	// gets the first run's result back instead of a second change.
+	var run *store.ActionRun
+	if act.Kind == "write" {
+		got, created, err := s.Store.BeginActionRun(ctx, store.ActionRun{TenantID: tid, Tool: act.Name, IdempotencyKey: ic.IdempotencyKey,
+			ArgsSHA256: argsHash, ConversationID: ic.ConversationID, Source: source}, 2*time.Minute)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		detail["run_id"] = got.ID
+		if !created {
+			switch {
+			case got.ArgsSHA256 != argsHash:
+				refuse(409, "idempotency_conflict", "This tool call already ran with other arguments", "idempotency key reused with other arguments")
+			case got.Status == store.RunRunning:
+				refuse(409, "in_progress", "This tool call is still running", "a run with this key is in progress")
+			default:
+				s.replay(w, r, tid, act, detail, got, g)
+			}
+			return
+		}
+		run = &got
+	}
+	o, err := act.run(s, ctx, tid, req.Arguments, ic)
+	s.finishInvoke(w, r, tid, act, detail, o, err, g, run)
+}
+
+// finishInvoke records the run (write actions), audits it and answers.
+func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string, act Action, detail map[string]any,
+	o outcome, err error, g *grant.Claims, run *store.ActionRun) {
+	for k, v := range o.Ref {
 		detail[k] = v
+	}
+	if run != nil {
+		f := store.RunFinish{Status: store.RunSucceeded, ConnectionID: o.ConnectionID, Connector: o.Connector, Ref: o.Ref}
+		if err != nil {
+			f.Status, f.Error = store.RunFailed, err.Error()
+		} else {
+			f.Result, _ = json.Marshal(trimForModel(o.Result))
+			if o.Undo != nil && act.UndoWindowSeconds > 0 {
+				f.Undo, _ = json.Marshal(o.Undo)
+				until := time.Now().Add(time.Duration(act.UndoWindowSeconds) * time.Second).UTC()
+				f.UndoUntil = &until
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		if ferr := s.Store.FinishActionRun(ctx, tid, run.ID, f); ferr != nil {
+			s.Log.Error("finish action run", "tool", act.Name, "run", run.ID, "err", ferr)
+		}
+		cancel()
+		if f.UndoUntil != nil {
+			detail["undo_until"] = f.UndoUntil.Format(time.RFC3339)
+		}
+	}
+	audit := "ai.action.executed"
+	if detail["dry_run"] == true {
+		audit = "ai.action.checked"
 	}
 	switch {
 	case err == nil:
 		detail["outcome"] = "executed"
-		s.auditAction(r, tid, "ai.action.executed", act.Name, detail)
-		out := map[string]any{"result": result}
+		if detail["dry_run"] == true {
+			detail["outcome"] = "checked"
+		}
+		s.auditAction(r, tid, audit, act.Name, detail)
+		out := map[string]any{"result": trimForModel(o.Result)}
 		if g != nil {
 			out["grant_id"] = g.ID
+		}
+		if run != nil {
+			out["run_id"] = run.ID
+			if u, ok := detail["undo_until"]; ok {
+				out["undo_until"] = u
+			}
 		}
 		writeJSON(w, 200, out)
 	case errors.Is(err, errArgs):
@@ -251,10 +357,20 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		detail["outcome"], detail["error"] = "refused", "not a phone number"
 		s.auditAction(r, tid, "ai.action.refused", act.Name, detail)
 		problem(w, 422, "validation_failed", "Invalid phone", "", connector.FieldError{Field: "arguments.phone", Message: "not a phone number"})
-	case errors.Is(err, engine.ErrNoTicketConnection):
+	case errors.Is(err, engine.ErrNoTicketConnection), errors.Is(err, engine.ErrNoRecordConnection):
 		detail["outcome"], detail["error"] = "failed", err.Error()
 		s.auditAction(r, tid, "ai.action.failed", act.Name, detail)
 		problem(w, 409, "no_connection", "No connection is set up for this action", err.Error())
+	case errors.Is(err, connector.ErrVersionConflict):
+		detail["outcome"], detail["error"] = "failed", err.Error()
+		s.auditAction(r, tid, "ai.action.failed", act.Name, detail)
+		problem(w, 409, "version_conflict", "The record changed in the meantime", err.Error())
+	case errors.Is(err, errUndo):
+		detail["outcome"], detail["error"] = "refused", err.Error()
+		s.auditAction(r, tid, "ai.action.refused", act.Name, detail)
+		var ue *undoError
+		errors.As(err, &ue)
+		problem(w, ue.status, ue.code, ue.title, ue.Error())
 	default:
 		detail["outcome"], detail["error"] = "failed", truncate(err.Error(), 300)
 		s.auditAction(r, tid, "ai.action.failed", act.Name, detail)
@@ -264,6 +380,32 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 		}
 		s.internal(w, r, err)
 	}
+}
+
+// replay answers a retried write with the first run's result (nothing runs again).
+func (s *Server) replay(w http.ResponseWriter, r *http.Request, tid string, act Action, detail map[string]any, run store.ActionRun, g *grant.Claims) {
+	if run.Status == store.RunFailed {
+		// Only reached when the arguments differ; a failed run with the same arguments is claimed again.
+		problem(w, 409, "idempotency_conflict", "This tool call already ran with other arguments", "")
+		return
+	}
+	detail["outcome"], detail["replayed"] = "replayed", true
+	for k, v := range run.Ref {
+		detail[k] = v
+	}
+	s.auditAction(r, tid, "ai.action.replayed", act.Name, detail)
+	var result any
+	_ = json.Unmarshal(run.Result, &result)
+	out := map[string]any{"result": result, "run_id": run.ID, "replayed": true}
+	if g != nil {
+		out["grant_id"] = g.ID
+	}
+	if run.Status == store.RunUndone {
+		out["undone"] = true
+	} else if run.UndoUntil != nil {
+		out["undo_until"] = run.UndoUntil.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, 200, out)
 }
 
 // idempotencyKey is stable for one tool call of one conversation, so a

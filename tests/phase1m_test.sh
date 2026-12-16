@@ -3,7 +3,8 @@
 # An AI agent conversation runs a read action (crm_lookup_contact) and a write action (create_ticket):
 # the AI gateway's policy decides, the caller confirms the write, the gateway signs a single-use grant for
 # the exact arguments, integrations checks it, runs the action on a webhook helpdesk and writes audit_log.
-# Then integrations is tried directly with no grant, a grant for other arguments and a replayed grant.
+# Then integrations is tried directly with no grant and a grant for other arguments (refused), and the same
+# grant twice (the second answer is the first run's result, nothing runs again: P3-02 run log).
 #   tests/phase1m_test.sh                 all checks
 #   tests/phase1m_test.sh read write      selected checks (setup, the conversation and cleanup always run)
 # Offline mocks, like phase1l: the gateway's mock model calls a tool whose name is in the caller's words, and
@@ -185,11 +186,11 @@ check_refusals() {
   [[ "$r1" == "403 "*grant_required* ]] || bad+=("no grant: ${r1:0:60}")
   [[ "$r2" == "403 "*grant_invalid* ]] || bad+=("other args: ${r2:0:60}")
   [[ "$r3" == "200 "*T-1002* ]] || bad+=("good grant: ${r3:0:80}")
-  [[ "$r4" == "409 "*grant_used* ]] || bad+=("replay: ${r4:0:60}")
+  [[ "$r4" == "200 "*T-1002* && "$r4" == *'"replayed":true'* ]] || bad+=("replay: ${r4:0:80}")
   [[ "$r5" == "403 "*grant_invalid* ]] || bad+=("bearer as grant: ${r5:0:60}")
   local n; n=$(desk_got | jq -s '[.[] | select(.path == "/tickets")] | length')
   [ "$n" = 2 ] || bad+=("helpdesk has $n tickets, want 2")
-  if [ ${#bad[@]} -eq 0 ]; then pass refusals "integrations refuses a write with no grant (403), a grant for other arguments (403), a bearer token as grant (403) and a replay (409); the valid grant ran once (T-1002)"
+  if [ ${#bad[@]} -eq 0 ]; then pass refusals "integrations refuses a write with no grant (403), a grant for other arguments (403) and a bearer token as grant (403); the valid grant ran once (T-1002) and sent again got the same ticket back, replayed"
   else fail refusals "${bad[*]}"; fi
 }
 

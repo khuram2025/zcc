@@ -127,7 +127,10 @@ func TestCreateTicketNeedsAGrantAndIsAudited(t *testing.T) {
 	if res["ticket_id"] != "T-1001" || res["url"] != "https://helpdesk.example/t/1001" {
 		t.Fatalf("result: %v", res)
 	}
-	if s, m, _ := e.do("POST", path, runtime, body(good, argsObj)); s != 409 || m["code"] != "grant_used" {
+	// The same request again (a runtime retrying after a lost reply) gets the first result back and
+	// nothing reaches the helpdesk a second time (P3-02 run log).
+	if s, m, _ := e.do("POST", path, runtime, body(good, argsObj)); s != 200 || m["replayed"] != true ||
+		m["result"].(map[string]any)["ticket_id"] != "T-1001" {
 		t.Errorf("replayed grant: %d %v", s, m)
 	}
 	mu.Lock()
@@ -161,7 +164,7 @@ func TestCreateTicketNeedsAGrantAndIsAudited(t *testing.T) {
 			refused++
 		}
 	}
-	if executed != 1 || refused != 8 {
+	if executed != 1 || refused != 7 || len(rows) != 9 { // + one ai.action.replayed row
 		t.Errorf("audit rows: executed %d refused %d (%d rows)", executed, refused, len(rows))
 	}
 }

@@ -284,7 +284,7 @@ paths:
   /api/v1/tenants/{tenant_id}/integrations/tools/{tool}/invoke:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
-      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket] } }
+      - { name: tool, in: path, required: true, schema: { type: string, enum: [crm_lookup_contact, create_ticket, get_record, search_records, create_booking, update_case, undo_action] } }
     post:
       summary: Run an action (service tokens only)
       description: |
@@ -306,12 +306,39 @@ paths:
                 conversation_id: { type: string }
                 tool_call_id: { type: string }
                 authorization_id: { type: string, deprecated: true, description: Ignored (v1) }
+                dry_run: { type: boolean, description: "Check and describe the action ({would}) without a grant; changes nothing" }
       responses:
-        "200": { description: "Result: {result, grant_id}" }
+        "200": { description: "Result: {result, grant_id, run_id?, replayed?, undoable?} or {dry_run: true, would}" }
         "403": { $ref: "#/components/responses/Problem" }
-        "409": { description: "grant_used, or no_connection (no connection runs this action)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "409": { description: "grant_used (read actions), idempotency_conflict, in_progress, version_conflict, undo_conflict, or no_connection", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "422": { $ref: "#/components/responses/Problem" }
+        "429": { description: "rate_limited (per tenant and action per minute); Retry-After header", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "502": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/integrations/tools/runs:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Write-action runs, newest first (supervisor, tenant_admin; results are never returned)
+      parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Cursor" }]
+      responses: { "200": { description: "{items: [ActionRun], next_cursor}" } }
+  /api/v1/tenants/{tenant_id}/integrations/tools/runs/{run_id}:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: run_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: One run (supervisor, tenant_admin)
+      responses:
+        "200": { description: "id, tool, status, connector, ref, conversation_id, source, undoable, undo_until, undone_at, undone_by, error, created_at" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/integrations/tools/runs/{run_id}/undo:
+    parameters:
+      - { $ref: "#/components/parameters/TenantId" }
+      - { name: run_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Undo a run as a person (supervisor, tenant_admin; no grant; audited with the person's id)
+      responses:
+        "200": { description: "The run, now status undone" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { description: "already_undone, not_undoable, undo_expired or undo_conflict (the record changed since)", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
 
 components:
   securitySchemes:

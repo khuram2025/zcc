@@ -41,6 +41,11 @@ func (e *Engine) RunWorker(ctx context.Context) {
 			} else if n > 0 {
 				e.log.Info("purged finished call logs", "rows", n)
 			}
+			if n, err := e.opt.Store.PurgeActionRuns(ctx, 30*24*time.Hour); err != nil {
+				e.log.Warn("purge action runs", "err", err)
+			} else if n > 0 {
+				e.log.Info("purged finished action runs", "rows", n)
+			}
 		}
 	}
 }

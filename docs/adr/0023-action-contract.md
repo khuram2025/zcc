@@ -80,7 +80,9 @@ The runtime (voice agent, chat agent, copilot back end) calls
 using the gateway's canonical `policy.arguments`. integrations checks, in order: the grant's signature,
 `kid`, `typ`, `iss`, `aud`, lifetime (at most 120 s, not expired), `tid` equal to the path, `tool` equal to
 the path, `args_sha256` equal to the hash of the arguments it received, and `jti` not used before. Any
-failure is `403 grant_invalid` and nothing runs. A used `jti` is `409 grant_used`.
+failure is `403 grant_invalid` and nothing runs. A used `jti` is `409 grant_used` for a read action. For a
+write action a used `jti` with the same arguments is a retry: integrations answers from the run log
+(section 7) with `replayed: true` and runs nothing again.
 
 - `write` actions always need a grant.
 - `read` actions take a grant when one is sent (and check it). Without one they run for service callers,
@@ -126,6 +128,40 @@ It also publishes `zc.<tid>.integration.action.executed|failed|refused` (stream 
 `create_ticket` sends the webhook envelope `ticket.create` with the tool-call id as the message id, and
 returns `{ticket_id, url}` from the receiver's JSON reply when it gives one.
 
+### 7. Run log, undo, dry run, limits (P3-02)
+
+Every write action is recorded in `integration_action_runs` (migration 072, FORCE RLS) under an
+idempotency key: the grant id, or `sha256(tid|conversation_id|tool_call_id)` when the runtime sends a call
+id. The row holds the status (`running`, `succeeded`, `failed`, `undone`), the connector, the record it
+made (`ref`), the result (at most 16 KB) and an undo plan.
+
+- **Retries.** A second call with the same key and the same arguments returns the stored result with
+  `replayed: true`; the same key with other arguments is `409 idempotency_conflict`; a call still running
+  is `409 in_progress`. A failed run, or a run left `running` for more than five minutes, can be claimed
+  again. Three retries of one booking make one booking.
+- **Dry run.** `"dry_run": true` checks the arguments, picks the connection and returns what would be done
+  (`would`) without a grant and without changing anything. It is audited as `ai.action.dry_run`.
+- **Undo.** Actions that can be reversed store an undo plan (`create_booking` -> set status `cancelled`;
+  `update_case` -> restore the earlier field values) and an undo window (default 24 h). The undo is a
+  version-guarded update: if the record changed after the action, the undo is refused with
+  `409 undo_conflict` and nothing is overwritten. A model undoes through the `undo_action` tool (write,
+  needs a grant and, by default policy, the caller's confirmation). People undo with
+  `POST /tenants/{tid}/tools/runs/{run_id}/undo` (supervisor or tenant admin, no grant; audited with the
+  person's id). Errors: `not_found`, `already_undone`, `not_undoable`, `undo_expired`, `undo_conflict`.
+- **Rate limits.** Per tenant and action per minute, before the grant is used: reads 120, writes 30,
+  `undo_action` 10 (an action may declare its own). Over the limit is `429 rate_limited` with
+  `Retry-After`. Limits are in memory (one instance per appliance; P6 moves them to a shared store).
+- **What the model sees.** Results are trimmed to 4 KB (long strings and lists are cut and marked
+  `truncated`). Supervisors see runs (without results) at `GET /tenants/{tid}/tools/runs` and
+  `GET .../tools/runs/{run_id}`.
+- **Retention.** Runs are purged after 30 days (`integrations_purge_action_runs`, never less than 7).
+
+New actions on the record capability (`record_read`, `record_write`): `get_record`, `search_records`
+(read), `create_booking`, `update_case` (write) and `undo_action`. The `sandbox` connector (no network,
+in-memory synthetic orders, bookings and cases; `INTEGRATIONS_SANDBOX=0` hides it) implements both
+capabilities so the framework is tested without any vendor account. Oracle, Dynamics and Salesforce
+implement the same interface in P3.
+
 ## Consequences
 
 - A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the
@@ -145,8 +181,12 @@ for `crm_lookup_contact` (read, allowed) and `create_ticket` (write, needs confi
 are there with the grant ids, and integrations refuses a write without a grant, a replayed grant and a
 grant for other arguments.
 
+`tests/phase2b_test.sh` (make test-phase2b) covers section 7 on the sandbox connector: three retries make
+one booking, a dry run changes nothing, undo by the model and by a supervisor, an undo after a later change
+is refused, and the audit rows.
+
 ## Open questions
 
 - Approvals inbox: one console screen for voice, chat and copilot approvals (P2).
-- Undo: who may run an `undo` action, and for how long after the original.
-- Rate limits per action across conversations (fraud), beyond the gateway's per-conversation caps.
+- Undo and rate limits: answered in section 7 (P3-02). Open: whether tenants may change the limits and
+  the undo window in the console.

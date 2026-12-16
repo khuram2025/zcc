@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/khuram2025/zenconnect/services/integrations/internal/auth"
@@ -40,6 +41,9 @@ type Server struct {
 	Grants *grant.Verifier
 	// RequireGrantForReads makes a grant compulsory for read actions too.
 	RequireGrantForReads bool
+
+	limitOnce sync.Once
+	limits    *rateLimiter
 }
 
 // Handler returns the routes.
@@ -71,6 +75,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET "+t+"/tools", s.authed(s.listTools, agents))
 	mux.HandleFunc("POST "+t+"/tools/{tool}/invoke", s.authed(s.invokeTool, services))
+	mux.HandleFunc("GET "+t+"/tools/runs", s.authed(s.listActionRuns, supervisors))
+	mux.HandleFunc("GET "+t+"/tools/runs/{run_id}", s.authed(s.getActionRun, supervisors))
+	mux.HandleFunc("POST "+t+"/tools/runs/{run_id}/undo", s.authed(s.undoByPerson, supervisors))
 	return mux
 }
 

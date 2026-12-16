@@ -22,6 +22,7 @@ type Memory struct {
 	// Audit holds AppendAudit rows (tests), keyed by tenant.
 	Audit map[string][]AuditEntry
 	Now   func() time.Time
+	runs  map[string]*ActionRun // action runs by id (P3-02)
 }
 
 // NewMemory returns an empty store.

@@ -133,6 +133,9 @@ type Store interface {
 	// append-only): actor_user_id is empty for service actions.
 	AppendAudit(ctx context.Context, tenantID string, e AuditEntry) error
 
+	// ActionRuns: write actions keyed by idempotency key, with what undo needs (migration 072).
+	ActionRuns
+
 	Ping(ctx context.Context) error
 	Close()
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connector"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/hubspot"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/salesforce"
+	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/sandbox"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/teams"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/connectors/webhook"
 	"github.com/khuram2025/zenconnect/services/integrations/internal/engine"
@@ -51,6 +52,10 @@ func Registry() *connector.Registry {
 	hubspot.Register(r)
 	teams.Register(r)
 	webhook.Register(r)
+	// Synthetic records for trying AI actions (P3-02); no outside traffic. INTEGRATIONS_SANDBOX=0 hides it.
+	if os.Getenv("INTEGRATIONS_SANDBOX") != "0" {
+		sandbox.Register(r)
+	}
 	return r
 }
 

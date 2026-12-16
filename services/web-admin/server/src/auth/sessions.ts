@@ -19,7 +19,12 @@ export interface SessionData {
   /** What the second step will create: a browser session (cookie) or a native client's token. */
   mfa_client?: string;
   /** A single sign-on on its way to the identity provider (ADR 0035 s6): signs nobody in. user_id is "". */
-  sso?: { provider: string; nonce: string; verifier: string; redirect_uri: string; next: string };
+  sso?: { provider: string; nonce: string; verifier: string; redirect_uri: string; next: string; saml_request?: string };
+  /**
+   * A SAML answer already checked at the assertion consumer service (ADR 0035 s14), waiting for the browser that
+   * started the sign-in: only GET /auth/sso/saml/finish with the matching zc_sso cookie (bind) uses it.
+   */
+  sso_result?: { bind: string; provider: string; subject: string; email: string | null; name: string; groups: string[]; next: string };
   /** The person's session number when this began (migration 113): a higher one in the database signs it out. */
   epoch?: number;
   /** How the session was signed in, when not by password. */
@@ -30,6 +35,8 @@ export interface SessionStore {
   create(data: SessionData): Promise<string>;
   get(token: string): Promise<SessionData | null>;
   destroy(token: string): Promise<void>;
+  /** Reads and removes in one step: of two concurrent uses of a one-time token only one gets it. */
+  take(token: string): Promise<SessionData | null>;
   ready(): Promise<boolean>;
   close(): Promise<void>;
 }
@@ -59,6 +66,10 @@ export class ValkeySessions implements SessionStore {
   }
   async destroy(token: string) {
     await this.r.del(keyOf(token));
+  }
+  async take(token: string) {
+    const v = await this.r.getdel(keyOf(token));
+    return v ? (JSON.parse(v) as SessionData) : null;
   }
   async ready() {
     try {
@@ -93,6 +104,12 @@ export class MemorySessions implements SessionStore {
   }
   async destroy(token: string) {
     this.m.delete(keyOf(token));
+  }
+  async take(token: string) {
+    const k = keyOf(token);
+    const v = this.m.get(k);
+    this.m.delete(k);
+    return v && v.exp >= Date.now() ? v.d : null;
   }
   async ready() {
     return true;

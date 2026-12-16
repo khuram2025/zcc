@@ -116,6 +116,23 @@ paths:
       security: []
       summary: "The provider's answer (?code&state). Checks the state cookie, exchanges the code, verifies the ID token (JWKS signature, issuer, audience, expiry, nonce), maps groups to roles and signs in: 200 with a page that moves on to next (session cookie set). Otherwise 302 /login?sso_error=refused_no_role|refused_disabled|refused_no_account|refused_domain|refused_other_company|denied|expired|failed."
       responses: { "200": { description: Signed in }, "302": { description: "Refused, back to the sign-in page" } }
+  /auth/sso/saml/acs:
+    post:
+      security: []
+      summary: "SAML 2.0 assertion consumer service (ADR 0035 s14, migration 118): form post {SAMLResponse, RelayState} from the provider; no CSRF header needed. Checks the signed assertion (key, issuer, audience, time, InResponseTo of this sign-in, once): 200 with a page that moves on to /auth/sso/saml/finish. Otherwise 302 /login?sso_error=expired|denied|failed. 30/min per IP."
+      requestBody: { content: { application/x-www-form-urlencoded: { schema: { type: object, properties: { SAMLResponse: { type: string }, RelayState: { type: string } } } } } }
+      responses: { "200": { description: Checked }, "302": { description: "Refused, back to the sign-in page" } }
+  /auth/sso/saml/finish:
+    get:
+      security: []
+      summary: "?r=<one-time result>. Signs in only with the zc_sso cookie of the browser that started; then as /auth/sso/callback (200 page to next, or 302 /login?sso_error=...)."
+      responses: { "200": { description: Signed in }, "302": { description: "Refused, back to the sign-in page" } }
+  /auth/sso/{id}/metadata:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      security: []
+      summary: "ZenConnect's SAML service-provider metadata for an enabled SAML provider (entity ID, assertion consumer service). 404 otherwise."
+      responses: { "200": { description: "application/samlmetadata+xml" }, "404": { $ref: "#/components/responses/Problem" } }
   /auth/mfa:
     get:
       summary: "The signed-in person's two-step sign-in: {enrolled, required, setup_started, recovery_codes_left}"

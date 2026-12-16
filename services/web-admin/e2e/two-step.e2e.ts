@@ -63,7 +63,11 @@ const scopeView = () => ({
 const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
 const ssoProviders: Array<Record<string, unknown>> = [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID", issuer: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0",
   client_id: "6b1f0c7e-1111-2222-3333-444444444444", scopes: "openid email profile", groups_claim: "groups", role_map: [{ group: "ZC Supervisors", roles: ["supervisor", "agent"] }],
-  default_roles: [], create_users: true, email_domains: ["northwind.demo"], enabled: true, has_secret: true, people: 4 }];
+  default_roles: [], create_users: true, email_domains: ["northwind.demo"], enabled: true, has_secret: true, people: 4 },
+{ id: "5d0c1f9e-0000-4000-8000-000000000003", name: "Northwind AD FS", protocol: "saml", issuer: "http://adfs.northwind.demo/adfs/services/trust",
+  client_id: "https://console.northwind.demo/api/v1/auth/sso/saml", saml_sso_url: "https://adfs.northwind.demo/adfs/ls/", saml_certificate: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+  scopes: "openid email profile", groups_claim: "http://schemas.xmlsoap.org/claims/Group", role_map: [], default_roles: ["agent"], create_users: false, email_domains: [], enabled: true,
+  has_secret: false, people: 0, metadata_url: "https://console.northwind.demo/api/v1/auth/sso/5d0c1f9e-0000-4000-8000-000000000003/metadata" }];
 
 function serve(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(DIST, "index.html"))) throw new Error("dist/web is missing: run npm run build first");
@@ -121,7 +125,7 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (p === "/auth/sessions/revoke") return res.writeHead(204).end();
       if (p === "/auth/sso/providers") return json(200, { items: [{ id: "5d0c1f9e-0000-4000-8000-000000000001", name: "Northwind Entra ID" }] });
       if (p === `/tenants/${TID}/sso/providers` && req.method === "POST") { ssoProviders.push({ ...body, id: "p2", has_secret: !!body.client_secret, people: 0, scopes: "openid email profile" }); return json(201, ssoProviders.at(-1)); }
-      if (p === `/tenants/${TID}/sso/providers`) return json(200, { items: ssoProviders, callback_url: "https://console.northwind.demo/api/v1/auth/sso/callback" });
+      if (p === `/tenants/${TID}/sso/providers`) return json(200, { items: ssoProviders, callback_url: "https://console.northwind.demo/api/v1/auth/sso/callback", acs_url: "https://console.northwind.demo/api/v1/auth/sso/saml/acs" });
       if (p === `/tenants/${TID}/access-report`) {
         const caps = [
           { key: "people_and_security", label: "Add people, give roles, set sign-in rules", roles: ["tenant_admin"] },
@@ -284,6 +288,29 @@ try {
     const sent = posted.filter((x) => x.path.endsWith("/sso/providers")).at(-1)?.body ?? {};
     check(sent.issuer === "https://acme.okta.com" && JSON.stringify(sent.role_map) === JSON.stringify([{ group: "Floor leads", roles: ["agent", "supervisor"] }])
       && !("client_secret" in sent) && sent.create_users === false, "a new provider posts its group rule and no secret when none was typed", sent);
+    // A SAML 2.0 provider (ADR 0035 s14).
+    const st2 = norm(await sso.innerText());
+    check(st2.includes("Northwind AD FS") && st2.includes("SAML") && st2.includes("https://console.northwind.demo/api/v1/auth/sso/saml/acs")
+      && await sso.getByRole("link", { name: "ZenConnect's SAML metadata for this provider" }).count() === 1, "the card shows the SAML provider, its metadata link and the reply address", st2);
+    await sso.getByRole("button", { name: "Add provider" }).click();
+    const dlg2 = page.getByTestId("sso-dialog");
+    await dlg2.getByLabel("Name on the sign-in page").fill("Entra ID (SAML)");
+    await dlg2.getByRole("radio", { name: "SAML 2.0" }).check();
+    check(await dlg2.getByLabel("Client secret").count() === 0 && await dlg2.getByLabel("ZenConnect identifier (entity ID)").inputValue() === "https://console.northwind.demo/api/v1/auth/sso/saml",
+      "SAML asks for no secret and suggests ZenConnect's identifier");
+    check(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), "Save waits for the address and certificate");
+    await dlg2.getByLabel("Provider identifier (entity ID)").fill("https://sts.windows.net/00000000-0000-0000-0000-000000000000/");
+    await dlg2.getByLabel("Provider sign-in address").fill("https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2");
+    await dlg2.getByLabel("Provider signing certificate").fill("-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----");
+    await page.waitForTimeout(150);
+    v = await axe(page);
+    check(v.length === 0, "axe with the SAML provider dialog open: no violations", v);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("sso-dialog").waitFor({ state: "hidden" });
+    const sent2 = posted.filter((x) => x.path.endsWith("/sso/providers")).at(-1)?.body ?? {};
+    check(sent2.protocol === "saml" && sent2.issuer === "https://sts.windows.net/00000000-0000-0000-0000-000000000000/" && sent2.client_id === "https://console.northwind.demo/api/v1/auth/sso/saml"
+      && String(sent2.saml_certificate).startsWith("-----BEGIN CERTIFICATE-----") && sent2.groups_claim === "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups" && !("client_secret" in sent2),
+      "a SAML provider posts its identifier, sign-in address, certificate and Entra's groups attribute", sent2);
 
     // Password and session rules on the same page.
     const rules = page.getByTestId("sign-in-rules");

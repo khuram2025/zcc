@@ -233,11 +233,34 @@ them; SAML is left for a customer that has only SAML.
 - Every change is in the audit log with the API key's id (`directory.*`, no person as actor); the rules are in the
   settings history. Directory sync settings: Sign-in and access > "Directory sync" (read-only for auditors).
 
+### 14. Single sign-on over SAML 2.0 (migration 118)
+
+- A sign-on provider now has a protocol: `oidc` (section 6) or `saml`. For SAML the administrator enters the
+  provider's entity ID (`issuer`, may be a URN), its sign-in address (`saml_sso_url`, HTTP-Redirect binding), its
+  signing certificate or public key (`saml_certificate`, PEM; public, so the app role may read it) and
+  ZenConnect's entity ID at the provider (`client_id`, suggested as `<console>/api/v1/auth/sso/saml`). Groups come
+  from an attribute (`groups_claim`, Entra ID's groups claim address by default). The protocol is fixed once a
+  provider is added. ZenConnect's metadata for the provider is at `GET /auth/sso/{id}/metadata`.
+- Sign-in: `/auth/sso/{id}/start` sends an unsigned AuthnRequest with the pending sign-in as RelayState and sets
+  the zc_sso cookie. The provider posts the answer from its own site to `POST /auth/sso/saml/acs` (the only
+  console route that takes a form post without the CSRF header; the Lax cookie is not sent on that cross-site
+  POST). There @node-saml/node-saml (MIT) checks the answer: the assertion must be signed by the stored key (a
+  signed outer response alone is refused), its Issuer is the provider's, its Audience is ZenConnect's entity ID,
+  its time conditions hold (one minute of skew), and it answers this sign-in's AuthnRequest (InResponseTo, both
+  on the response and the subject; unsolicited, IdP-started answers are refused). The pending sign-in is taken in
+  one step (Valkey GETDEL), so an answer posted twice is refused. The checked person is kept for two minutes and a
+  same-site page moves the browser to `GET /auth/sso/saml/finish`, which signs in only when the browser's zc_sso
+  cookie is the one that started (login CSRF). Then everything is as for OpenID Connect: the NameID is the
+  subject, the e-mail is the NameID when it is an address or else the e-mail attribute, roles come from groups
+  through `auth_sso_sign_in`.
+- Not done: signed or encrypted AuthnRequests and encrypted assertions (needs a service-provider key to manage),
+  single logout, and IdP-started sign-in. Entra ID's acceptance needs the customer's tenant (external); the tests
+  use a mock provider shaped like Entra ID (`scripts/mock-saml-idp.mjs`, phase6l).
+
 ## Consequences
 
 - No outside service, no new dependency (Node's crypto; the QR encoder is about 200 lines in the console).
 - Losing both the phone and the recovery codes needs an administrator's reset; losing the only administrator's
   phone and codes needs a platform admin (or, on an appliance, the operations runbook).
-- Not in this part: SAML (OIDC is section 6; Microsoft Entra ID needs the customer's tenant, so its acceptance is
-  external), a list of one's sessions by device (section 7 ends them all instead), and roles
-  scoped to queues (the report states that supervisors see every queue of the company).
+- Not in this part: a list of one's sessions by device (section 7 ends them all instead). Microsoft Entra ID needs
+  the customer's tenant, so its acceptance (OIDC section 6, SAML section 14) is external.

@@ -128,6 +128,9 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     const bearer = bearerToken(req.headers.authorization);
     // LiveKit's webhook signs its own body (routes/meetings.ts) and carries no session.
     if (req.url === "/api/v1/meetings/livekit/webhook") return;
+    // A SAML identity provider posts the signed answer here from its own site (ADR 0035 s14). The answer is
+    // signed, names the request it answers, and is bound to the browser by the zc_sso cookie at .../saml/finish.
+    if (req.url === "/api/v1/auth/sso/saml/acs" && req.method === "POST") return;
     if (!bearer && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-requested-with"] !== "zenconnect") {
       throw new Problem(403, "csrf", "Missing X-Requested-With header");
     }
@@ -135,7 +138,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     if (!token) return;
     const s = await ctx.sessions.get(token);
     // A sign-in still waiting for its second step (ADR 0035) is nobody yet.
-    if (!s || s.mfa_pending || s.sso || !s.user_id) return;
+    if (!s || s.mfa_pending || s.sso || s.sso_result || !s.user_id) return;
     const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_session($1)", [s.user_id]));
     const u = r.rows[0];
     // Signed out everywhere (or the password changed) since this session began; or a console session past the

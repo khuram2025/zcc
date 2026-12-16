@@ -46,14 +46,17 @@ PW="Kp$(python3 -c 'import secrets; print(secrets.token_urlsafe(14))')-7q"
 PW2="Rv$(python3 -c 'import secrets; print(secrets.token_urlsafe(14))')-3w"
 PW3="Tz$(python3 -c 'import secrets; print(secrets.token_urlsafe(14))')-9e"
 
-# Sign-ins are limited to 10 a minute per address: pace them.
-LOGINS_N=0; LOGINS_T0=$(date +%s)
+# Sign-ins (password and app token alike) are limited to 10 a minute per address: pace them. The count is kept in a
+# file because sign-ins run inside $(...), where a shell variable would not survive.
+PACE="$WORK/pace"; echo "0 $(date +%s)" > "$PACE"
 pace() {
-  if [ $LOGINS_N -ge 8 ]; then
-    local wait=$(( 62 - ($(date +%s) - LOGINS_T0) )); [ $wait -gt 0 ] && { info "(waiting ${wait}s for the sign-in limit)"; sleep $wait; }
-    LOGINS_N=0; LOGINS_T0=$(date +%s)
+  local n t0; read -r n t0 < "$PACE"
+  if [ "$n" -ge 8 ]; then
+    local wait=$(( 62 - ($(date +%s) - t0) )); [ $wait -gt 0 ] && { info "(waiting ${wait}s for the sign-in limit)" >&2; sleep $wait; }
+    n=0; t0=$(date +%s)
   fi
-  LOGINS_N=$((LOGINS_N + 1))
+  [ "$n" -eq 0 ] && t0=$(date +%s)
+  echo "$((n + 1)) $t0" > "$PACE"
 }
 http() {  # jar method path [json] -> body in $WORK/out, prints the status
   curl -s -m 60 -X "$2" -b "$WORK/$1.jar" -c "$WORK/$1.jar" ${4:+-H 'Content-Type: application/json'} -H 'X-Requested-With: zenconnect' \
@@ -79,7 +82,8 @@ cleanup() {
   local left; left=$(q "SELECT count(*) FROM tenants WHERE id = '$T'")
   [ "$left" = 0 ] && echo "     test company removed" || echo "     WARNING: test company left"
   unset PW PW2 PW3
-  local wait=$(( 62 - ($(date +%s) - LOGINS_T0) )); [ $LOGINS_N -gt 0 ] && [ $wait -gt 0 ] && { echo "     waiting ${wait}s so the next script's sign-ins are not limited"; sleep $wait; }
+  local n t0; read -r n t0 < "$PACE"
+  local wait=$(( 62 - ($(date +%s) - t0) )); [ "$n" -gt 0 ] && [ $wait -gt 0 ] && { echo "     waiting ${wait}s so the next script's sign-ins are not limited"; sleep $wait; }
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT

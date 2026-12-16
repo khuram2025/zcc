@@ -138,8 +138,8 @@ server; there are none for this project yet. Before a customer relies on it:
   and SMTP; that is not built.
 - **Service token for the AI agent**: channels signs its own 60 s token per call
   with `AI_GATEWAY_SIGNING_KEY` (ADR 0025); the gateway accepts that key only
-  for `service:channels`, and so does integrations (`INTEGRATIONS_CALLER_KEYS`).
-  Knowledge search in conv-intel does not trust that key yet, so `CHANNELS_KNOWLEDGE_URL`
-  stays unset in compose and knowledge tools fail closed (the AI says it cannot look it up).
+  for `service:channels`, and so does integrations (`AUTH_JWKS_DIR_ONLY` lists
+  `channels`). Knowledge search in conv-intel does not trust that key yet, so
+  `CHANNELS_KNOWLEDGE_URL` stays unset in compose and knowledge tools fail closed.
 - **CRM**: conversations are not logged to CRMs yet. integrations can consume
   `conversation.ended` the way it consumes `call.ended`.

@@ -16,7 +16,7 @@
 # Tenant acme. Creates or re-enables the chat account "Phase 4a chat" and publishes the AI agent zz_p4a_chat; at the
 # end the account is disabled, the agent archived and the sandbox connection removed (conversations and audit rows
 # stay as synthetic acme history). Needs AI_GATEWAY_ENABLE_MOCK_PROVIDER=1, the compose settings
-# CHANNELS_INTEGRATIONS_URL and INTEGRATIONS_CALLER_KEYS (ADR 0030 s7). Signs in as the platform admin from
+# CHANNELS_INTEGRATIONS_URL and channels in integrations' AUTH_JWKS_DIR_ONLY (ADR 0030 s7). Signs in as the platform admin from
 # secrets/web-admin-logins.txt (read by this script only). Run as the stack's owner.
 set -uo pipefail
 

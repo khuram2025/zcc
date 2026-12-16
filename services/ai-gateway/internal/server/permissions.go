@@ -57,7 +57,12 @@ func (s *Server) evaluate(r *http.Request, tid string, engine *policy.Engine, tc
 	if c := claimsFrom(r.Context()); c != nil {
 		sub, roles = c.Subject, c.Roles
 	}
-	extra, _, _ := permissions.Rules(rows, tc.Name, permissions.Actors(sub, roles, cc.AgentID))
+	var extra []policy.Rule
+	if cc.OnBehalfOf != nil && sub == "service:conv-intel" {
+		extra, _, _ = permissions.OnBehalfRules(rows, tc.Name, cc.OnBehalfOf.Roles)
+	} else {
+		extra, _, _ = permissions.Rules(rows, tc.Name, permissions.Actors(sub, roles, cc.AgentID))
+	}
 	return engine.EvaluateWith(tc.Name, tc.ID, tc.Arguments, cc, u, extra)
 }
 

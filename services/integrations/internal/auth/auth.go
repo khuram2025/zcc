@@ -105,22 +105,16 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		return nil, fmt.Errorf("%w: keys unavailable: %v", ErrInvalid, err)
 	}
 	var key ed25519.PublicKey
-	if hdr.Kid != "" {
-		key = keys[hdr.Kid]
+	kid := hdr.Kid
+	if kid != "" {
+		key = keys[kid]
 	} else if len(keys) == 1 {
-		for _, k := range keys {
-			key = k
+		for id, k := range keys {
+			kid, key = id, k
 		}
 	}
 	if key == nil {
 		return nil, fmt.Errorf("%w: unknown key id", ErrInvalid)
-	}
-	// A key that belongs to one service (ADR 0025) signs only for that service.
-	bound, isBound := "", false
-	if b, ok := v.Keys.(interface {
-		BoundSubject(ctx context.Context, kid string) (string, bool)
-	}); ok && hdr.Kid != "" {
-		bound, isBound = b.BoundSubject(ctx, hdr.Kid)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil || !ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
@@ -159,10 +153,11 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		return nil, fmt.Errorf("%w: lifetime longer than %s", ErrInvalid, maxTTL)
 	case c.Subject == "":
 		return nil, fmt.Errorf("%w: no subject", ErrInvalid)
-	case isBound && c.Subject != bound:
-		return nil, fmt.Errorf("%w: key is bound to another subject", ErrInvalid)
-	case isBound && len(c.Roles) > 0:
-		return nil, fmt.Errorf("%w: a service key carries no roles", ErrInvalid)
+	}
+	if b, ok := v.Keys.(Binder); ok {
+		if want, bound := b.BoundSubject(ctx, kid); bound && c.Subject != want {
+			return nil, fmt.Errorf("%w: key %q may only sign for %s", ErrInvalid, kid, want)
+		}
 	}
 	c.parsedAt = now
 	return &c, nil

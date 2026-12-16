@@ -126,7 +126,7 @@ func run(log *slog.Logger) error {
 		}
 		b := &bot.Client{BaseURL: u, Token: sign}
 		// The AI agent's actions (ADR 0023, 0030): integrations trusts the same key for service:channels only
-		// (INTEGRATIONS_CALLER_KEYS), conv-intel's knowledge search when it is configured to.
+		// (AUTH_JWKS_DIR_ONLY includes channels), conv-intel's knowledge search when it is configured to.
 		if iu := os.Getenv("CHANNELS_INTEGRATIONS_URL"); iu != "" {
 			if b.IntegrationsToken, err = auth.ServiceSigner(seed, kid, "channels", "integrations"); err != nil {
 				return err

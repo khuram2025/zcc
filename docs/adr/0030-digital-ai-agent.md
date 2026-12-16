@@ -99,10 +99,10 @@ The AI events (`conversation.ai_state`, `ai_step`, `ai_draft`) are core NATS onl
 
 ### 7. Service trust
 
-Channels signs its own service token (ADR 0025). The gateway already trusts it. Integrations gains
-`INTEGRATIONS_CALLER_KEYS` (`service=path` pairs, re-read when the file changes): a key loaded this way
-only verifies tokens whose subject is that service, and such tokens may carry no roles, so a stolen
-caller key cannot act as a person.
+Channels signs its own service token (ADR 0025). The gateway already trusts it. Integrations reads
+the same caller directory as the gateway for copilot actions (P2-11); `AUTH_JWKS_DIR_ONLY` now lists
+`channels` next to `conv-intel`, and a key from `channels.json` verifies only tokens for
+`service:channels`, so it cannot act as another service.
 
 ### 8. Data rules
 
@@ -115,7 +115,7 @@ Due resumes are found by the SECURITY DEFINER function `chn_due_ai_resumes()`, w
 - An agent published once in the registry answers on the phone, in chat, on WhatsApp and by email.
 - Supervisors can trust the "Resolved by AI" figure because one rule decides it and the panel shows
   the evidence row by row.
-- Integrations and the gateway need a restart to pick up the new caller key and the
+- Integrations and the gateway need a restart to pick up `AUTH_JWKS_DIR_ONLY` and the
   `end_conversation` policy entry.
 
 ## Gaps

@@ -53,6 +53,8 @@ type Claims struct {
 	CallerConfirmed bool       `json:"caller_confirmed"`
 	Approvals       []Approval `json:"approvals"`
 	Source          string     `json:"source,omitempty"`
+	// OnBehalfOf is the user who started a copilot action (P2-11), for the audit trail.
+	OnBehalfOf string `json:"on_behalf_of,omitempty"`
 }
 
 // Signer issues grants with the gateway's own key.

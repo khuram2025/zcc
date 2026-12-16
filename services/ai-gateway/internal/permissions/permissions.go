@@ -141,6 +141,36 @@ func Rules(rows []Row, tool string, actors []string) (extra []policy.Rule, manag
 		Reason: fmt.Sprintf("This company has not allowed %s to use %s", Label(actors[0]), tool)}}, true, ""
 }
 
+// OnBehalfRules is Rules for the copilot running an action that a person
+// started (P2-11): the action runs under that person's permission and the
+// copilot's, so the row for the person's most specific role and the copilot's
+// row both apply (the stricter effect wins). With neither row the company's
+// "everyone" row or its default deny decides, as for any actor.
+func OnBehalfRules(rows []Row, tool string, personRoles []string) (extra []policy.Rule, managed bool, matched string) {
+	var roleActors []string
+	for _, a := range Actors("person", personRoles, "") {
+		if a != "*" {
+			roleActors = append(roleActors, a)
+		}
+	}
+	var names []string
+	for _, actors := range [][]string{roleActors, {"copilot"}} {
+		if len(actors) == 0 {
+			continue
+		}
+		if r, ok, m := Rules(rows, tool, actors); ok && m != "" {
+			extra = append(extra, r...)
+			names = append(names, m)
+		} else if !ok {
+			return nil, false, ""
+		}
+	}
+	if len(names) > 0 {
+		return extra, true, strings.Join(names, "+")
+	}
+	return Rules(rows, tool, []string{"copilot", "*"})
+}
+
 func reason(r Row) string {
 	switch r.Effect {
 	case policy.EffDeny:

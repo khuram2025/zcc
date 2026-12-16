@@ -42,6 +42,12 @@ zenctl update zenconnect-<version>.zcb    # backup, switch, migrations, health c
 An update that fails puts the previous release and its database back by itself. Plan updates outside
 opening hours: calls in progress end when the stack restarts.
 
+After an update on a test appliance, run the acceptance journeys: `make test-journeys` (or
+`JOURNEYS="1 9" make test-journeys` for some). It runs the checks behind the 12 journeys of the demo
+acceptance script one test script at a time (about an hour; tests that drive SIP need a `sudo -v` ticket)
+and writes `report.md` with each journey's result and what still needs an outside account. Never run it on a
+live company's appliance: the checks make test calls and add test companies (removed afterwards).
+
 ## Backups
 
 Set up once and check monthly: [backup-restore.md](backup-restore.md). The daily backup runs at 02:30 and

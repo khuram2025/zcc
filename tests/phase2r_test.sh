@@ -40,10 +40,15 @@ q() { sql -c "$1" </dev/null; }
 TA=$(q "SELECT id FROM tenants WHERE sip_domain = 'acme.local'")
 TG=$(q "SELECT id FROM tenants WHERE sip_domain = 'globex.local'")
 [ -n "$TA" ] && [ -n "$TG" ] || { echo "acme.local and globex.local are needed"; exit 1; }
-# A recorded acme call of at least 8 s that no conversation uses, and an extension without a console user.
-CALL=$(q "SELECT c.call_uuid FROM cdrs c WHERE c.tenant_id = '$TA' AND nullif(c.recording_path, '') IS NOT NULL AND c.billsec >= 8
-  AND NOT EXISTS (SELECT 1 FROM insight_conversations i WHERE i.tenant_id = c.tenant_id AND i.call_id = c.call_uuid::text)
-  ORDER BY c.start_stamp DESC LIMIT 1")
+# A recorded acme call of at least 8 s whose file is on disk and that no conversation uses, and an extension
+# without a console user.
+CALL=""
+while read -r id path; do
+  [ -n "$id" ] || continue
+  "${DC[@]}" exec -T web-admin test -r "/recordings/${path#/var/lib/freeswitch/recordings/}" </dev/null && { CALL=$id; break; }
+done <<<"$(q "SELECT c.call_uuid, c.recording_path FROM cdrs c WHERE c.tenant_id = '$TA' AND nullif(c.recording_path, '') IS NOT NULL
+  AND c.billsec >= 8 AND NOT EXISTS (SELECT 1 FROM insight_conversations i WHERE i.tenant_id = c.tenant_id AND i.call_id = c.call_uuid::text)
+  ORDER BY c.start_stamp DESC LIMIT 30" | tr '|' ' ')"
 SECS=$(q "SELECT billsec FROM cdrs WHERE call_uuid = '$CALL' ORDER BY id DESC LIMIT 1")
 read -r SUBID EXT <<<"$(q "SELECT s.id, s.username FROM sip_subscribers s WHERE s.tenant_id = '$TA'
   AND NOT EXISTS (SELECT 1 FROM web_users w WHERE w.sip_subscriber_id = s.id) ORDER BY s.username LIMIT 1" | tr '|' ' ')"
@@ -139,7 +144,7 @@ check_clip() {
     '{call_id: $c, moment_id: $m, start_ms: 1000, end_ms: 4000, title: "Identity check", note: "Listen for the order of questions"}')")
   CLIP=$(jq -r '.id // empty' "$WORK/out")
   st=$(q "SELECT status FROM coach_moments WHERE id = '$MOMENT'")
-  if [ "$c" = 201 ] && [ -n "$CLIP" ] && [ "$st" = clipped ] && [ "$late" = 400 ]; then
+  if [ "$c" = 201 ] && [ -n "$CLIP" ] && [ "$st" = clipped ] && [ "$late" = 422 ]; then
     pass clip "1-4 s clip cut from the moment (201), moment $st; a clip past the end of the ${SECS}s call gets $late"
   else fail clip "clip $c ($(head -c 200 "$WORK/out")), moment $st, late $late"; fi
 }

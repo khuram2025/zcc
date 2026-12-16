@@ -224,6 +224,9 @@ def read_logins() -> dict[str, str]:
 class Seed:
     def __init__(self, env, rng_seed: int, days: int, now: datetime):
         self.env, self.r, self.days, self.now = env, Rnd(rng_seed), days, now
+        # Post-call survey answers use their own generator, so adding them left every other figure as it was.
+        self.r_csat = Rnd(rng_seed + 54)
+        self.csat_flow = str(uuid.UUID(int=Rnd(rng_seed + 541).getrandbits(128), version=4))
         self.sql: list[str] = []
 
     # -- people, queues, skills ---------------------------------------------------------------
@@ -394,6 +397,8 @@ class Seed:
                                               "queue_id", "scorecard_id", "scorecard_name", "scorecard_version", "score_pct",
                                               "passed", "auto_fail", "evaluator", "status", "evaluated_at", "sections",
                                               "customer_sentiment"])
+        C["csat"] = Copy("csat_responses", ["tenant_id", "flow_id", "flow_version", "campaign_slug", "call_id", "transfer_alias",
+                                            "transferring_extension", "status", "end_reason", "answers", "started_at", "ended_at"])
         C["iconv"] = Copy("insight_conversations", ["id", "tenant_id", "call_id", "channel", "status", "agent_extension",
                                                      "agent_id", "queue_id", "contact_id", "direction", "language", "source",
                                                      "started_at", "ended_at", "customer_sentiment", "post_call_status",
@@ -595,6 +600,14 @@ class Seed:
         qd = self.queues[queue_key]
         sent = max(-1.0, min(1.0, r.gauss(0.25 if qrow["wait"] < qd["sla"] else -0.05, 0.35)))
         label = "positive" if sent > 0.2 else ("negative" if sent < -0.2 else "neutral")
+        # About one caller in six stays on for the post-call survey (054); the 1-5 score follows the mood.
+        rc = self.r_csat
+        if rc.random() < 0.17:
+            w = {"positive": [1, 2, 6, 30, 61], "neutral": [4, 10, 34, 36, 16], "negative": [30, 32, 24, 10, 4]}[label]
+            score = rc.choices([1, 2, 3, 4, 5], weights=w)[0]
+            t0 = qrow["end"] + timedelta(seconds=rc.randint(2, 6))
+            C["csat"].add(TID, self.csat_flow, 1, "post-call-csat", call_id, "csat", a["ext"], "completed", "finished",
+                          json.dumps([{"tag": "csat", "value": str(score)}]), t0, t0 + timedelta(seconds=rc.randint(12, 40)))
         if r.random() < 0.07:
             score = max(35.0, min(100.0, r.gauss(a["qa"] + (4 if label == "positive" else -5 if label == "negative" else 0), 6)))
             auto_fail = r.random() < 0.01

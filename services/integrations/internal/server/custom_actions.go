@@ -18,7 +18,7 @@ import (
 	"github.com/khuram2025/zenconnect/services/integrations/internal/store"
 )
 
-// ---- no-code REST actions (build plan P3-10, ADR 0023 section 9) ---------------------------------------
+// ---- no-code REST actions (build plan P3-10, ADR 0023 section 11) ---------------------------------------
 //
 // Administrators define actions on any REST system in the console (custom_actions routes); AI agents
 // run them through two tools whose arguments name the action and carry its input:

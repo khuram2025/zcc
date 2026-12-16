@@ -1,4 +1,4 @@
--- 083: no-code REST actions and the outbound address allow-list (build plan P3-10, ADR 0023 section 9).
+-- 083: no-code REST actions and the outbound address allow-list (build plan P3-10, ADR 0023 section 11).
 -- Owner: services/integrations. Applied by deploy/compose/migrate.sh inside a transaction.
 --
 -- integration_custom_actions: an administrator describes one call to any REST system (courier status,

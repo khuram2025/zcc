@@ -1,4 +1,4 @@
-// Package customaction runs no-code REST actions (build plan P3-10, ADR 0023 section 9): an
+// Package customaction runs no-code REST actions (build plan P3-10, ADR 0023 section 11): an
 // administrator describes one call to any REST system (method, URL, query, headers, body) with
 // placeholders, the input fields the caller (an AI agent or a person) must supply, the credentials it
 // needs, and which parts of the JSON answer come back. Nothing here is code a company writes.

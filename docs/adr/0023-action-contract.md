@@ -206,6 +206,46 @@ Nothing runs until the agent presses Run.
   event `zc.<tid>.insight.action_run` puts the result chip in the transcript. A failed run shows the
   reason; integrations' run log makes a write run once, so a failure leaves no partial change.
 
+### 10. Systems that are down: retries, breaker, write queue (P3-14, migration 084)
+
+- Reads and writes to a connected system are retried in the request (after 200 ms and 600 ms, honouring a
+  `Retry-After` up to 2 s) while the error is retryable (unreachable, timeout, 408, 429, 5xx). Writes
+  that are not idempotent at the system (update_case) are not retried in the request.
+- A custom action has a circuit breaker: after 3 failures in a row it rests for 30 s, doubling up to
+  5 minutes, so a dead system does not slow every call.
+- When a write's system cannot be reached after the retries and the action may wait (create_booking,
+  update_case, custom writes with `queue_when_down`), integrations queues it instead of failing:
+  `integration_write_queue` holds the arguments AES-GCM encrypted (AAD tenant + `write_queue/<id>`), the
+  run becomes `queued`, `ai.action.queued` is audited and `zc.<tid>.integration.write.queued` published.
+  The invoke answer is 200 with `queued: true` and a result the model reads: `{queued, reference, say,
+  offer_person: true}`. The voice agent passes it to the model like any result, so the caller hears that
+  nothing is lost and is offered a person.
+- A worker (every 2 s) sends due writes with the same idempotency key, 15 s after queueing and then
+  doubling to 5 minutes, for 24 hours (`INTEGRATIONS_WRITE_QUEUE_WINDOW`). Success: run `succeeded`,
+  `ai.action.executed` with `queued: true`, `integration.write.completed`. Past the window: run `failed`,
+  `integration.write.failed` with `needs_person`, for a person to follow up. Supervisors see the queue in
+  Integrations > Actions; administrators can send now or give up.
+- A read that fails answers 502 with `customer_message` (a sentence for the caller) and `offer_person`.
+- Known limit: a system that ignores `Idempotency-Key` may get a custom write twice if an answer was lost
+  after it acted. A queued update_case re-reads the case, so its note may be appended twice in that case.
+
+### 11. No-code REST actions (P3-10, migration 083)
+
+- An administrator builds a custom action in Integrations > Actions from a template (courier status,
+  payment link, delivery slots) or blank: method, URL, query, headers, JSON body with `{{input.x}}`
+  placeholders (types kept), sign-in (bearer, basic, header, query) with `{{secret.x}}` only in query,
+  headers and auth, input fields with types and patterns, and the values from the JSON answer the AI gets
+  (`$.a.b[0]` paths). Credentials are AES-GCM encrypted (AAD tenant + `custom_action/<id>`) and never
+  returned; the test shows the request with them masked.
+- The AI calls them through two generic tools so the gateway policy stays static: `custom_action_read`
+  (allow) and `custom_action_write` (confirm) with `{action, input}`. The gateway checks the shape;
+  integrations checks the input against the action's own fields (422 with field errors).
+- Egress guard per company: cloud metadata addresses are always refused; internal addresses (private,
+  loopback, link-local, CGNAT) only when on the company's allowed list (`integration_egress_allow`,
+  IPv4 /8 or narrower); plain http only to listed addresses; the check is made on the address actually
+  dialled after DNS, redirects are not followed and listed internal targets never go through a proxy.
+  `INTEGRATIONS_ALLOW_PRIVATE_NETWORKS` still governs only the built-in connectors.
+
 ## Consequences
 
 - A tricked model, a bug in a runtime, or a stolen runtime token can no longer run a write action that the
@@ -228,6 +268,10 @@ grant for other arguments.
 `tests/phase2b_test.sh` (make test-phase2b) covers section 7 on the sandbox connector: three retries make
 one booking, a dry run changes nothing, undo by the model and by a supervisor, an undo after a later change
 is refused, and the audit rows.
+
+`tests/phase3a_test.sh` (make test-phase3a) covers sections 10 and 11: the egress guard, the courier action
+built, tested and used by the AI through the gateway, the encrypted token, and five writes queued while the
+sandbox and the payments API are down for 10 minutes, then each sent exactly once.
 
 ## Open questions
 

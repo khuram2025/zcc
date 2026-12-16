@@ -368,7 +368,7 @@ paths:
                 authorization_id: { type: string, deprecated: true, description: Ignored (v1) }
                 dry_run: { type: boolean, description: "Check and describe the action ({would}) without a grant; changes nothing" }
       responses:
-        "200": { description: "Result: {result, grant_id, run_id?, replayed?, undoable?} or {dry_run: true, would}. When a write's system is down and the action may wait (create_booking, update_case, custom writes with queue_when_down), the write is queued (ADR 0023 s9): {result: {queued: true, reference, say, offer_person: true, status: queued}, run_id, queued: true, write_id}" }
+        "200": { description: "Result: {result, grant_id, run_id?, replayed?, undoable?} or {dry_run: true, would}. When a write's system is down and the action may wait (create_booking, update_case, custom writes with queue_when_down), the write is queued (ADR 0023 section 10): {result: {queued: true, reference, say, offer_person: true, status: queued}, run_id, queued: true, write_id}" }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { description: "grant_used (read actions), idempotency_conflict, in_progress, version_conflict, undo_conflict, or no_connection", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "422": { $ref: "#/components/responses/Problem" }
@@ -407,7 +407,7 @@ paths:
       summary: No-code REST actions (tenant_admin; secrets are never returned)
       responses: { "200": { description: "{items: [CustomAction]}" } }
     post:
-      summary: Create a custom action (ADR 0023 s10)
+      summary: Create a custom action (ADR 0023 section 11)
       description: |
         The AI calls custom actions through custom_action_read / custom_action_write with
         {action: name, input}. Placeholders {{input.<name>}} may appear in the URL path, query,

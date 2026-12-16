@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ZenConnect Phase 3a: no-code REST actions and writes that survive an outage (build plan P3-10, P3-14;
-# ADR 0023 sections 9 and 10, migrations 083-084). Offline: a synthetic courier/payments API (the
+# ADR 0023 sections 10 and 11, migrations 083-084). Offline: a synthetic courier/payments API (the
 # integrations image's /mockcourier) runs inside the integrations container for the test, and the
 # built-in sandbox connector stands in for Oracle. Nothing leaves the stack.
 #   blocked   before any address is allowed, a courier action on 127.0.0.1 is blocked; cloud metadata

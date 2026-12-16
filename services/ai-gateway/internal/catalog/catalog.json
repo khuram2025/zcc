@@ -47,6 +47,7 @@
     { "id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite", "vendor": "Google", "released": "2026-07-21", "kind": "llm", "price": { "input_per_mtok": 0.30, "output_per_mtok": 2.50 }, "ids": { "gemini": "gemini-3.5-flash-lite", "openrouter": "google/gemini-3.5-flash-lite" } },
     { "id": "deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash", "vendor": "DeepSeek", "released": "2026-10-17", "kind": "llm", "price": { "input_per_mtok": 0.30, "output_per_mtok": 1.20 }, "ids": { "openrouter": "deepseek/deepseek-v4.1-flash" } },
     { "id": "glm-5.3-flash", "label": "GLM-5.3 Flash", "vendor": "Z.ai", "released": "2026-08-26", "kind": "llm", "price": { "input_per_mtok": 0.15, "output_per_mtok": 0.50 }, "ids": { "openrouter": "z-ai/glm-5.3-flash" } },
+    { "id": "qwen3.7-flash", "label": "Qwen3.7 Flash", "vendor": "Alibaba", "kind": "llm", "price_note": "Very low cost through OpenRouter. Provisional: passed short synthetic text checks (Arabic reply, order lookup, analytics) at the lowest cost of four models tried; not yet validated on real calls or speech.", "ids": { "openrouter": "qwen/qwen3.7-flash" } },
     { "id": "qwen4-35b-a3b", "label": "Qwen4 35B-A3B (self-hosted)", "vendor": "Alibaba (open weights)", "released": "2026-12-04", "kind": "llm", "price_note": "Runs on your own GPU server (vLLM). Check the exact model name your server reports.", "ids": { "openai-compatible": "Qwen/Qwen4-35B-A3B" } },
 
     { "id": "deepgram-nova-3", "label": "Deepgram Nova-3", "vendor": "Deepgram", "kind": "stt", "price_note": "About $0.0048-0.0077 per minute. Arabic covers 17 regional variants (ar-AE, ar-SA, ar-QA, ar-KW, ar-EG, ...).", "ids": { "deepgram": "nova-3" } },
@@ -92,6 +93,7 @@
       "used_by": ["channels"],
       "recommendations": [
         { "tier": "recommended", "model": "claude-haiku-5-5", "why": "Fast and cheap enough for every message, with good tone in Arabic and English." },
+        { "tier": "budget", "model": "qwen3.7-flash", "why": "Provisional low-cost text option through OpenRouter: passed short synthetic checks at the lowest cost. Validate on your own calls before relying on it." },
         { "tier": "budget", "model": "gpt-6-luna", "options": { "openai": { "reasoning_effort": "none" }, "openrouter": { "reasoning": { "effort": "none" } } }, "why": "Same price class; a second vendor for failover." },
         { "tier": "premium", "model": "gemini-4-hydrogen", "options": { "gemini": { "thinking_level": "low" } }, "why": "Noticeably smarter for complex requests at about 15 times the cost." }
       ]
@@ -112,6 +114,7 @@
       "used_by": ["conv-intel"],
       "recommendations": [
         { "tier": "recommended", "model": "claude-haiku-5-5", "why": "Accurate, well-structured summaries at $0.10 / $0.50; a 5-minute call costs a fraction of a cent." },
+        { "tier": "budget", "model": "qwen3.7-flash", "why": "Provisional low-cost text option through OpenRouter: passed short synthetic checks at the lowest cost. Validate on your own calls before relying on it." },
         { "tier": "alternative", "model": "gpt-6.1-terra", "why": "A second vendor in the same class." },
         { "tier": "premium", "model": "gemini-4-hydrogen", "why": "Better on long or messy calls and mixed Arabic-English speech." },
         { "tier": "on_prem", "model": "qwen4-35b-a3b", "why": "Open weights for on-premises sites." }
@@ -123,6 +126,7 @@
       "used_by": ["conv-intel"],
       "recommendations": [
         { "tier": "recommended", "model": "claude-haiku-5-5", "why": "Reliable JSON extraction at the lowest price; insights run on every call." },
+        { "tier": "budget", "model": "qwen3.7-flash", "why": "Provisional low-cost text option through OpenRouter: passed short synthetic checks at the lowest cost. Validate on your own calls before relying on it." },
         { "tier": "alternative", "model": "gpt-6-luna", "options": { "openai": { "reasoning_effort": "none" }, "openrouter": { "reasoning": { "effort": "none" } } }, "why": "A second vendor in the same price class." },
         { "tier": "premium", "model": "gemini-4-hydrogen", "why": "Better topic grouping on long or mixed-language calls." },
         { "tier": "on_prem", "model": "qwen4-35b-a3b", "why": "Open weights for on-premises sites." }

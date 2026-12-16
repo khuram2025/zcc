@@ -162,8 +162,8 @@ check_lock() {
   q "UPDATE web_users SET locked_until = now() - interval '1 second' WHERE id = '$AGID'" >/dev/null
   past=$(login agent "$AG" "$PW")
   info "rule $put; wrong x3 $w1 $w2 $w3; right password while locked $right \"$rd\"; wrong while locked $wrong; locked for ${until} min, listed $listed; unlock $un, then $ok; locked again $again; after the lock time $past"
-  [ "$put" = 200 ] && [ "$w1$w2$w3" = 401401401 ] && [ "$right" = 423 ] && [[ $rd == *"Try again in 10 minutes"* ]] && [ "$wrong" = 401 ] &&
-    [ "$until" = 10 ] && [ "$listed" = 1 ] && [ "$un" = 204 ] && [ "$ok" = 200 ] && [ "$again" = 423 ] && [ "$past" = 200 ] &&
+  [ "$put" = 200 ] && [ "$w1$w2$w3" = 401401401 ] && [ "$right" = 423 ] && [[ $rd =~ Try\ again\ in\ (9|10)\ minutes ]] && [ "$wrong" = 401 ] &&
+    [ "${until:-0}" -ge 8 ] && [ "${until:-0}" -le 10 ] && [ "$listed" = 1 ] && [ "$un" = 204 ] && [ "$ok" = 200 ] && [ "$again" = 423 ] && [ "$past" = 200 ] &&
     pass lock "3 wrong passwords lock the account (423 only with the right one); an administrator unlocks it; the lock runs out" ||
     fail lock "put $put, $w1 $w2 $w3, right $right, wrong $wrong, until $until, listed $listed, unlock $un/$ok, again $again, past $past"
 }

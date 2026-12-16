@@ -78,6 +78,10 @@ npx tsx e2e/customer-card.e2e.ts
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts
 
+# AI platform (P2-02, P2-18, P2-19): five-step agent builder (no queue = no publish), evaluation cases,
+# runs and the publish block, usage and daily budgets with the CSV link, axe light/dark at 320/768/1440.
+npx tsx e2e/ai-platform.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

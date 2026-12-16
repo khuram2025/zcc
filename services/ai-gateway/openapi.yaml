@@ -174,6 +174,106 @@ paths:
                   output_tokens: { type: integer }
                   requests: { type: integer }
                   monthly_budget_usd: { type: number }
+                  durable: { type: boolean, description: "false when the gateway has no database (usage kept in memory only)" }
+                  today:
+                    type: object
+                    description: Today's spend (UTC day) in total, per AI agent ("" = none) and per feature.
+                    properties:
+                      day: { type: string, examples: ["2026-12-16"] }
+                      cost_usd: { type: number }
+                      by_agent: { type: object, additionalProperties: { type: number } }
+                      by_feature: { type: object, additionalProperties: { type: number } }
+                      resets_at: { type: string, format: date-time }
+                  budgets: { type: array, items: { $ref: "#/components/schemas/AIBudgetState" } }
+  /api/v1/tenants/{tenant_id}/ai/usage/report:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: Stored AI usage for a period, grouped (P2-19, migration 095)
+      description: >-
+        Services, tenant_admin, supervisor. Days are UTC. group=day|agent|feature|model|detail; format=csv
+        gives one row per day, agent, feature, route, provider and model for invoice checks.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: group, in: query, schema: { type: string, enum: [day, agent, feature, model, detail] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: Usage lines and their total
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string }
+                  to: { type: string }
+                  group: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/AIUsageLine" } }
+                  total: { $ref: "#/components/schemas/AIUsageLine" }
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/ai/usage/conversations:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: This process's usage for conversations whose id starts with a prefix (evaluation test calls)
+      description: Services, tenant_admin, supervisor. In memory only; prefix is 6-128 characters.
+      parameters:
+        - { name: prefix, in: query, required: true, schema: { type: string, minLength: 6, maxLength: 128 } }
+      responses:
+        "200":
+          description: Totals for the matching conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversations: { type: integer }
+                  turns: { type: integer }
+                  cost_usd: { type: number }
+                  tool_calls: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+  /api/v1/tenants/{tenant_id}/ai/budgets:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      summary: Daily AI budgets with today's spend
+      description: Services, tenant_admin, supervisor.
+      responses:
+        "200":
+          description: Budgets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  budgets: { type: array, items: { $ref: "#/components/schemas/AIBudgetState" } }
+                  can_edit: { type: boolean }
+                  durable: { type: boolean }
+                  resets_at: { type: string, format: date-time }
+                  features: { type: array, items: { type: object, properties: { id: { type: string }, label: { type: string } } } }
+    put:
+      summary: Replace the company's daily budgets
+      description: >-
+        tenant_admin or platform admin. A "stop" budget that is used up makes the gateway answer 429
+        daily_budget_exceeded with fallback human_queue (calls go to people) until the next UTC midnight; a
+        company-wide stop also switches every AI feature off with off_by "budget".
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [budgets]
+              properties:
+                budgets: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AIBudget" } }
+      responses:
+        "200": { description: Saved budgets with today's spend }
+        "403": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   # ---- AI provider keys and per-task model choices (ADR 0016) ----
   /api/v1/ai/catalog:
     get:
@@ -399,6 +499,38 @@ components:
       description: RFC 9457 problem
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    AIBudget:
+      type: object
+      required: [scope, daily_usd]
+      properties:
+        scope: { type: string, enum: [company, agent, feature] }
+        scope_id: { type: string, description: '"" for company, the AI agent id, or the feature id ("other" allowed)' }
+        daily_usd: { type: number, exclusiveMinimum: 0, maximum: 1000000 }
+        action: { type: string, enum: [stop, warn], default: stop }
+        warn_pct: { type: integer, minimum: 10, maximum: 99, default: 80 }
+        note: { type: string, maxLength: 200 }
+    AIBudgetState:
+      allOf:
+        - $ref: "#/components/schemas/AIBudget"
+        - type: object
+          properties:
+            spent_usd: { type: number }
+            state: { type: string, enum: [ok, warning, reached] }
+            stopped: { type: boolean, description: Reached and its action is stop }
+    AIUsageLine:
+      type: object
+      properties:
+        day: { type: string }
+        agent_id: { type: string }
+        feature: { type: string }
+        route: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        requests: { type: integer }
+        unpriced_requests: { type: integer, description: Requests whose model has no price in the catalog }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost_usd: { type: number }
     AIFeatures:
       type: object
       properties:
@@ -411,8 +543,10 @@ components:
               label: { type: string }
               when_off: { type: string, description: What happens instead (the manual fallback) }
               enabled: { type: boolean }
-              off_by: { type: string, enum: [appliance, site, company] }
+              off_by: { type: string, enum: [appliance, site, company, budget] }
         can_edit: { type: boolean }
+        budget_stopped: { type: boolean, description: The company's daily AI budget is used up (until resets_at) }
+        resets_at: { type: string, format: date-time }
         appliance_off: { type: array, items: { type: string }, description: AI_GATEWAY_FEATURES_OFF }
         switches_unavailable: { type: boolean }
     AITasks:

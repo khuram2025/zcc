@@ -54,6 +54,9 @@ CREATE TABLE rpt_conversation_segments (
   FOREIGN KEY (tenant_id, conversation_id) REFERENCES rpt_conversations (tenant_id, conversation_id) ON DELETE CASCADE
 );
 
+-- The refresh looks up a call's AI sessions; without this every refresh scans the tenant's sessions.
+CREATE INDEX IF NOT EXISTS rpt_ai_sessions_call_idx ON rpt_ai_sessions (tenant_id, call_id) WHERE call_id IS NOT NULL;
+
 ALTER TABLE rpt_settings ADD COLUMN IF NOT EXISTS fcr_days smallint NOT NULL DEFAULT 7 CHECK (fcr_days BETWEEN 1 AND 90);
 
 -- One customer table for the company: channels keeps writing chn_customers; voice identities come through its API.

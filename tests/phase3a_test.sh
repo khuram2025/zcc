@@ -42,8 +42,10 @@ KEYS="$COMPOSE_DIR/secrets/acd-dev-keys"
 tok() { "$KEYS/devtoken" -keys "$KEYS" -tid "$TID" -sub "$3" -roles "$1" -aud "$2"; }
 INT="http://127.0.0.1:8095/api/v1/tenants/$TID/integrations"
 GW="http://127.0.0.1:8091/api/v1/tenants/$TID"
-api() {  # method path token [json] -> "status body"
-  local out; out=$(curl -s -m 30 -w '\n%{http_code}' -X "$1" -H "Authorization: Bearer $3" -H 'Content-Type: application/json' \
+api() {  # method path who(ADMIN|RT) [json] -> "status body"; tokens live 5 min, so mint one per call
+  local t out
+  case "$3" in ADMIN) t=$(tok tenant_admin integrations zc-test-admin) ;; RT) t=$(tok agent integrations service:voice-agent) ;; *) t=$3 ;; esac
+  out=$(curl -s -m 30 -w '\n%{http_code}' -X "$1" -H "Authorization: Bearer $t" -H 'Content-Type: application/json' \
                    ${4:+--data-binary "$4"} "$INT$2")
   echo "$(tail -1 <<<"$out") $(sed '$d' <<<"$out")"
 }
@@ -59,20 +61,18 @@ authorize() {  # tool tool_call_id args_json -> the gateway's reply (caller conf
 ai_call() {  # tool tool_call_id args_json -> "status body" (authorized by the gateway, run by integrations)
   local a g; a=$(authorize "$1" "$2" "$3"); g=$(jq -r '.grant // empty' <<<"$a")
   [ -n "$g" ] || { echo "000 {\"gateway\":$(jq -c '.policy // .' <<<"$a" 2>/dev/null || echo null)}"; return; }
-  api POST "/tools/$1/invoke" "$RT" "$(jq -nc --argjson a "$3" --arg g "$g" --arg c "$CONV-$2" --arg id "$2" \
+  api POST "/tools/$1/invoke" RT "$(jq -nc --argjson a "$3" --arg g "$g" --arg c "$CONV-$2" --arg id "$2" \
     '{arguments: $a, grant: $g, conversation_id: $c, tool_call_id: $id}')"
 }
-read_tool() { api POST "/tools/$1/invoke" "$RT" "{\"arguments\":$2}"; }
+read_tool() { api POST "/tools/$1/invoke" RT "{\"arguments\":$2}"; }
 action() {  # name json-definition -> id (creates or replaces)
-  local r; r=$(api POST /custom_actions "$ADMIN" "$2"); jq -r '.id // empty' <<<"$(body "$r")"
+  local r; r=$(api POST /custom_actions ADMIN "$2"); jq -r '.id // empty' <<<"$(body "$r")"
   [ "$(code "$r")" = 201 ] || info "create $1 -> ${r:0:300}" >&2
 }
 try_action() {  # id input_json -> test result (sent)
-  api POST "/custom_actions/$1/test" "$ADMIN" "$(jq -nc --argjson i "$2" '{input: $i, send: true}')" | cut -d' ' -f2-
+  api POST "/custom_actions/$1/test" ADMIN "$(jq -nc --argjson i "$2" '{input: $i, send: true}')" | cut -d' ' -f2-
 }
 
-RT=$(tok agent integrations service:voice-agent)
-ADMIN=$(tok tenant_admin integrations zc-test-admin)
 CONN=""; MOCK_STARTED=""
 cleanup() {
   if [ -n "$MOCK_STARTED" ] && [ -n "${STOP_ID:-}" ]; then try_action "$STOP_ID" '{}' >/dev/null 2>&1; fi
@@ -116,8 +116,8 @@ check_blocked() {
   ten=$(action zz_ten "$(jq -nc '{name: "zz_ten", label: "Unlisted LAN", description: "must be blocked", kind: "read", method: "GET",
     url: "http://10.255.255.1/x", auth: {type: "none"}, input_fields: [], output_fields: []}')")
   r2=$(try_action "$meta" '{}'); r3=$(try_action "$ten" '{}')
-  al=$(api POST /egress_allow "$ADMIN" '{"cidr":"169.254.169.254/32","note":"metadata"}' | cut -d' ' -f1)
-  api DELETE "/custom_actions/$meta" "$ADMIN" >/dev/null; api DELETE "/custom_actions/$ten" "$ADMIN" >/dev/null
+  al=$(api POST /egress_allow ADMIN '{"cidr":"169.254.169.254/32","note":"metadata"}' | cut -d' ' -f1)
+  api DELETE "/custom_actions/$meta" ADMIN >/dev/null; api DELETE "/custom_actions/$ten" ADMIN >/dev/null
   for r in "$r1" "$r2" "$r3"; do info "$(jq -r '.error // "no error"' <<<"$r" | cut -c1-150)"; done
   info "allow 169.254.169.254/32 -> $al"
   if [ -n "$COURIER_ID" ] && blocked "$r1" 127.0.0.1 && blocked "$r2" 169.254.169.254 && blocked "$r3" 10.255.255.1 && [ "$al" = 422 ]; then
@@ -127,7 +127,7 @@ check_blocked() {
 
 check_build() {
   local a r
-  a=$(api POST /egress_allow "$ADMIN" '{"cidr":"127.0.0.1/32","note":"phase 3a mock courier"}' | cut -d' ' -f1)
+  a=$(api POST /egress_allow ADMIN '{"cidr":"127.0.0.1/32","note":"phase 3a mock courier"}' | cut -d' ' -f1)
   r=$(try_action "$COURIER_ID" '{"tracking_number":"ZC100004"}')
   info "allow 127.0.0.1/32 -> $a; test -> $(jq -c '{ok, status, latency_ms, found, fields}' <<<"$r")"
   if [ "$a" = 201 ] && [ "$(jq -r .ok <<<"$r")" = true ] && [ -n "$(jq -r '.fields.status // empty' <<<"$r")" ]; then
@@ -139,7 +139,7 @@ check_secret() {
   local clear kid got
   clear=$(sql -c "SELECT count(*) FROM integration_custom_actions WHERE tenant_id = '$TID' AND position(convert_to('courier-demo', 'UTF8') in secret_cipher) > 0" </dev/null)
   kid=$(sql -c "SELECT coalesce(secret_key_id, '') FROM integration_custom_actions WHERE id = '$COURIER_ID'" </dev/null)
-  got=$(api GET "/custom_actions/$COURIER_ID" "$ADMIN" | cut -d' ' -f2-)
+  got=$(api GET "/custom_actions/$COURIER_ID" ADMIN | cut -d' ' -f2-)
   info "cipher holds clear token: $clear; key id '$kid'; API secrets_set $(jq -c .secrets_set <<<"$got")"
   if [ "$clear" = 0 ] && [ -n "$kid" ] && ! grep -q courier-demo <<<"$got" && [ "$(jq -c .secrets_set <<<"$got")" = '["token"]' ]; then
     pass secret "token stored encrypted (key $kid), never returned"
@@ -163,7 +163,7 @@ queued_ok() {  # response -> 0 when queued with a sentence and an offer of a per
 }
 check_outage() {
   local r c ok=1 rd
-  r=$(api POST /connections "$ADMIN" "$(jq -nc --arg n "p3a sandbox $$" '{connector: "sandbox", name: $n, config: {}}')")
+  r=$(api POST /connections ADMIN "$(jq -nc --arg n "p3a sandbox $$" '{connector: "sandbox", name: $n, config: {}}')")
   CONN=$(body "$r" | jq -r '.id // empty')
   PAY_ID=$(action payment_link "$(jq -nc --arg u "$MOCK/v1/payment-links" '{name: "payment_link", label: "Create payment link", kind: "write", risk: "medium",
     description: "Creates a payment link for the amount and currency.", method: "POST", url: $u, auth: {type: "header", name: "X-Api-Key"},
@@ -173,7 +173,7 @@ check_outage() {
     output_fields: [{name: "url", path: "$.payment_link.url"}], queue_when_down: true}')")
   [ -n "$PAY_ID" ] || ok=0
   # Both systems go down.
-  c=$(api PATCH "/connections/$CONN" "$ADMIN" '{"config":{"simulate_outage":true}}' | cut -d' ' -f1)
+  c=$(api PATCH "/connections/$CONN" ADMIN '{"config":{"simulate_outage":true}}' | cut -d' ' -f1)
   try_action "$OUTAGE_ID" '{"down":true}' >/dev/null
   T_DOWN=$(date +%s)
   rd=$(read_tool get_record '{"object":"case","id":"CS-7001"}')
@@ -194,11 +194,11 @@ check_outage() {
   local half=$(( OUTAGE / 2 - ($(date +%s) - T_DOWN) )); [ "$half" -gt 0 ] && sleep "$half"
   r=$(ai_call create_booking p3a-book-3 "$(jq -nc --arg p "$PHONE" '{customer_phone: $p, service: "router installation", start: "2026-12-23T10:00:00Z"}')")
   queued_ok "$r" && { QUEUED=$((QUEUED + 1)); BOOKINGS=$((BOOKINGS + 1)); } || ok=0
-  local w; w=$(api GET /write_queue "$ADMIN" | cut -d' ' -f2- | jq -r .waiting)
+  local w; w=$(api GET /write_queue ADMIN | cut -d' ' -f2- | jq -r .waiting)
   info "queued writes after $(( $(date +%s) - T_DOWN ))s: $w (made $QUEUED)"
   [ "$w" = "$QUEUED" ] || ok=0
   local rest=$(( OUTAGE - ($(date +%s) - T_DOWN) )); [ "$rest" -gt 0 ] && { info "keeping both systems down ${rest}s more"; sleep "$rest"; }
-  w=$(api GET /write_queue "$ADMIN" | cut -d' ' -f2- | jq -r .waiting)
+  w=$(api GET /write_queue ADMIN | cut -d' ' -f2- | jq -r .waiting)
   info "still queued after $(( $(date +%s) - T_DOWN ))s down: $w"
   [ "$w" = "$QUEUED" ] || ok=0
   if [ "$ok" = 1 ] && [ "$QUEUED" = 5 ]; then
@@ -208,14 +208,14 @@ check_outage() {
 
 check_drain() {
   local t0 w left n st links aud
-  api PATCH "/connections/$CONN" "$ADMIN" '{"config":{"simulate_outage":false}}' >/dev/null
+  api PATCH "/connections/$CONN" ADMIN '{"config":{"simulate_outage":false}}' >/dev/null
   try_action "$OUTAGE_ID" '{"down":false}' >/dev/null
   t0=$(date +%s)
   for ((i = 0; i < 90; i++)); do
-    left=$(api GET "/write_queue" "$ADMIN" | cut -d' ' -f2- | jq -r '.waiting')
+    left=$(api GET "/write_queue" ADMIN | cut -d' ' -f2- | jq -r '.waiting')
     [ "$left" = 0 ] && break; sleep 5
   done
-  w=$(api GET "/write_queue" "$ADMIN" | cut -d' ' -f2- | jq -c '[.items[] | .status] | group_by(.) | map({(.[0]): length}) | add')
+  w=$(api GET "/write_queue" ADMIN | cut -d' ' -f2- | jq -c '[.items[] | .status] | group_by(.) | map({(.[0]): length}) | add')
   n=$(read_tool search_records "$(jq -nc --arg p "$PHONE" '{object: "booking", customer_phone: $p, limit: 10}')" | cut -d' ' -f2- | jq -r '.result.count')
   st=$(read_tool get_record '{"object":"case","id":"CS-7001"}' | cut -d' ' -f2- | jq -r '.result.record.fields.status // "-"')
   links=$(try_action "$STATS_ID" '{}' | jq -r '.fields.payment_links // "-"')

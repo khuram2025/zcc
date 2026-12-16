@@ -1,3 +1,4 @@
+import { useMe } from "@/lib/session";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { AlertCircle, Download, Loader2, Pause, Play } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -12,16 +13,28 @@ const SPEEDS = [1, 1.25, 1.5, 2];
  */
 export interface PlayerHandle { seek: (seconds: number) => void }
 
-export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle }: {
+type PlayerProps = {
   src: string; fallbackSeconds?: number; autoPlay?: boolean;
   /** Called as playback moves (seconds), e.g. to highlight the transcript line being heard. */
   onTime?: (seconds: number) => void;
   /** Lets a transcript line jump the player to its time. */
   handle?: MutableRefObject<PlayerHandle | null>;
-}) {
+};
+
+export function RecordingPlayer(props: PlayerProps) {
+  const { data: me } = useMe();
+  if (!me) return null;
+  if (me.user.recording_playback_allowed === false) {
+    return <p className="text-sm text-muted-fg">Recording playback is disabled for your account.</p>;
+  }
+  return <AuthorizedPlayer {...props} />;
+}
+
+function AuthorizedPlayer({ src, fallbackSeconds, autoPlay, onTime, handle }: PlayerProps) {
   const el = useRef<HTMLAudioElement>(null);
   const onTimeRef = useRef(onTime);
   onTimeRef.current = onTime;
+  const [blocked,setBlocked]=useState(false);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pos, setPos] = useState(0);
@@ -35,7 +48,7 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
     const onMeta = () => {
       if (Number.isFinite(a.duration)) setLen(a.duration);
       setLoading(false);
-      if (autoPlay) a.play().catch(() => {});
+      if (autoPlay) a.play().catch(() => { if(a.paused) setBlocked(true); });
     };
     const onErr = async () => {
       setLoading(false);
@@ -56,7 +69,7 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
       setPos(a.currentTime);
       onTimeRef.current?.(a.currentTime);
     };
-    const onPlay = () => setPlaying(true);
+    const onPlay = () => {setPlaying(true);setBlocked(false)};
     const onPause = () => setPlaying(false);
     a.addEventListener("loadedmetadata", onMeta);
     a.addEventListener("error", onErr);
@@ -64,6 +77,7 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
     a.addEventListener("play", onPlay);
     a.addEventListener("pause", onPause);
     a.addEventListener("ended", onPause);
+    if (a.readyState >= 1) onMeta();
     return () => {
       a.removeEventListener("loadedmetadata", onMeta);
       a.removeEventListener("error", onErr);
@@ -81,7 +95,7 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
         const a = el.current;
         if (!a) return;
         a.currentTime = Math.max(0, t);
-        a.play().catch(() => {});
+        a.play().catch(() => { if(a.paused) setBlocked(true); });
       },
     };
     return () => {
@@ -107,14 +121,15 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
   };
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-3 sm:gap-3">
+      {blocked && <span role="status" className="w-full text-xs text-warning">Playback paused by the browser. Press Play below.</span>}
       <audio ref={el} src={src} preload="metadata" />
       <button
         type="button"
         aria-label={playing ? "Pause" : "Play"}
         disabled={loading}
-        onClick={() => (playing ? el.current?.pause() : el.current?.play().catch(() => {}))}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-fg transition-opacity hover:opacity-90 disabled:opacity-60"
+        onClick={() => (playing ? el.current?.pause() : el.current?.play().catch(() => setBlocked(true)))}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-fg transition-opacity hover:opacity-90 disabled:opacity-60"
       >
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
       </button>
@@ -135,7 +150,7 @@ export function RecordingPlayer({ src, fallbackSeconds, autoPlay, onTime, handle
           if (e.key === " ") {
             e.preventDefault();
             if (playing) a.pause();
-            else a.play().catch(() => {});
+            else a.play().catch(() => { if(a.paused) setBlocked(true); });
           }
         }}
         className="group relative h-6 min-w-0 flex-1 cursor-pointer outline-none"

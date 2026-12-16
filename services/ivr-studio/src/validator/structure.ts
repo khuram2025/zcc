@@ -174,6 +174,7 @@ function checkNode(n: Obj, p: string, id: string, err: ErrFn) {
       if (n.terminator !== undefined && n.terminator !== "#" && n.terminator !== "*")
         err("invalid_value", `${p}.terminator`, 'terminator must be "#" or "*".', id);
       ref("on_failure");
+      if (n.on_timeout !== undefined) ref("on_timeout");
       if (n.mode === "menu") {
         if (!isObj(n.options) || Object.keys(n.options).length === 0)
           err("dead_end", `${p}.options`, `Menu "${id}" has no options.`, id);

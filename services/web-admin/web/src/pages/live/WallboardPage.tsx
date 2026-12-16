@@ -23,6 +23,7 @@ export function WallboardPage() {
   const now = useNow();
   const [openCall, setOpenCall] = useState<string | null>(null);
 
+  if (!live && status==="reconnecting") return <div role="status"><EmptyState title="Live connection interrupted" description="Reconnecting to the contact center. Check your network if this message persists." /></div>;
   if (!live) {
     return (
       <div className="px-6 py-8">

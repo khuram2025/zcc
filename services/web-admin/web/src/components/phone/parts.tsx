@@ -1,4 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { publicPilot, pilotPrefix, pilotDid } from "@/lib/pilot";
+import { saudiDial, dialDigits } from "@/lib/saudi-dial";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
   ArrowRightLeft, Delete, Grid3x3, Mic, MicOff, Pause, Phone, PhoneCall, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing,
@@ -11,7 +15,7 @@ import { Avatar } from "@/components/ui/misc";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { duration, phone, relative } from "@/lib/format";
-import { errorText, post } from "@/lib/api";
+import { api, errorText, post } from "@/lib/api";
 import type { CallLogEntry, CallQuality, Softphone } from "@/lib/softphone";
 
 const KEYS: Array<[string, string]> = [
@@ -22,9 +26,33 @@ const KEYS: Array<[string, string]> = [
 ];
 export const VALID_TARGET = /^\+?[0-9*#]{2,20}$/;
 
+function useMicMissing() {
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!publicPilot || !navigator.mediaDevices?.enumerateDevices) return;
+    let active = true;
+    const update = () => {
+      if (document.hidden) return;
+      void navigator.mediaDevices.enumerateDevices().then(devices => {
+        if (active) setMissing(!devices.some(device => device.kind === "audioinput"));
+      }).catch(() => {});
+    };
+    update();
+    navigator.mediaDevices.addEventListener("devicechange", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      active = false;
+      navigator.mediaDevices.removeEventListener("devicechange", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return missing;
+}
+
 export function StatusDot({ status, className }: { status: Softphone["status"]; className?: string }) {
+  const noMic = useMicMissing();
   const meta = {
-    ready: ["bg-success", "Ready"],
+    ready: noMic ? ["bg-warning","No microphone"] : ["bg-success", "Ready"],
     connecting: ["bg-warning animate-pulse", "Connecting…"],
     failed: ["bg-danger", "Not connected"],
     off: ["bg-muted-fg/50", "Off"],
@@ -166,6 +194,19 @@ export function InCall({ sp, now, compactKeys }: { sp: Softphone; now: number; c
         </div>
       </div>
 
+      {talking && !c.held && <div className="rounded-lg border bg-muted/40 px-3 py-2 text-xs" data-testid="audio-path">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium">{!sp.quality?.received ? "Waiting for audio" : sp.quality.relay ? "Relay connected" : "Audio connected"}</span>
+          <button type="button" className="font-semibold text-primary underline underline-offset-2" onClick={() => sp.resumeAudio(true)}>Use default speaker</button>
+        </div>
+        {sp.playBlocked && <button type="button" className="mt-2 w-full rounded bg-primary p-2 text-primary-fg" onClick={() => sp.resumeAudio()}>Enable call sound</button>}
+        {sp.quality && <div className="mt-2 grid grid-cols-2 gap-3">
+          {[{name:"Microphone",level:sp.quality.micLevel,count:sp.quality.sent},{name:"Incoming",level:sp.quality.remoteLevel,count:sp.quality.received}].map(x=><div key={x.name}>
+            <div className="mb-1 flex justify-between gap-1 text-[11px]"><span>{x.name}</span><span className="text-muted-fg">{!x.count?"No packets":x.level===undefined?"Active":x.level<0.003?"Quiet":"Signal"}</span></div>
+            <div className="h-1.5 overflow-hidden rounded bg-muted"><div className="h-full rounded bg-teal-500 transition-all" style={{width:Math.min(100,Math.sqrt(x.level??0)*270)+"%"}}/></div>
+          </div>)}
+        </div>}
+      </div>}
       {c.state === "ringing" ? (
         <div className={cn("grid gap-2", c.videoOffered ? "grid-cols-3" : "grid-cols-2")}>
           {c.videoOffered && <Button variant="success" data-testid="phone-answer-video" onClick={() => sp.answer({ video: true })}><Video className="h-4 w-4" />Video</Button>}
@@ -228,12 +269,26 @@ function CtlButton({ active, disabled, onClick, icon, label, testid }: { active:
 export function Dialer({ tid, sp, initial = "", compact, onDialled }: { tid: string; sp: Softphone; initial?: string; compact?: boolean; onDialled?: () => void }) {
   const [number, setNumber] = useState(initial);
   const [deskBusy, setDeskBusy] = useState(false);
-  const canDial = VALID_TARGET.test(number.trim());
+  const outside=publicPilot ? saudiDial(number, pilotPrefix) : null;
+  const digits=outside ?? dialDigits(number);
+  const colleague=sp.internal?.find(x=>x.extension===digits);
+  const matches=publicPilot&&digits&&!colleague?sp.internal?.filter(x=>x.extension!==sp.extension&&x.extension.startsWith(digits)).slice(0,3):[];
+  const queue=sp.extension==="1002" && digits==="8099";
+  const canDial=publicPilot ? digits!==sp.extension && (!!colleague || queue || !!outside) : VALID_TARGET.test(digits);
+  const noMic = useMicMissing();
+  const devices=useQuery({
+    queryKey:["registered-phones",tid],
+    queryFn:()=>api<{online:string[]}>("/tenants/"+tid+"/agent/phones"),
+    enabled:publicPilot && !!colleague && sp.status==="ready",refetchInterval:10000,retry:false
+  });
+  const hint=outside?(outside.startsWith("05")?"Saudi mobile":"Saudi landline")+" · Calling from "+pilotDid:digits===sp.extension?"This is your extension.":queue?"DS practice queue":colleague ?
+    colleague.name+(devices.isError||!devices.data?"":devices.data.online.includes(digits)?" · Browser phone online":" · Browser phone offline")
+    : digits.length>=10?"Check the Saudi number. Company lines are excluded.":"Dial an extension, 05 mobile or 01 landline";
   const ready = sp.enabled && sp.status === "ready";
 
   function dialBrowser() {
     try {
-      sp.dial(number.trim());
+      sp.dial(number.trim(),colleague?.name);
       setNumber("");
       onDialled?.();
     } catch (e) {
@@ -261,34 +316,47 @@ export function Dialer({ tid, sp, initial = "", compact, onDialled }: { tid: str
         e.preventDefault();
         if (!canDial) return;
         if (ready) dialBrowser();
-        else dialDesk();
+        else if (!publicPilot) dialDesk();
       }}
     >
+      {publicPilot && <div className={cn("rounded-lg text-xs leading-relaxed",noMic && "border border-warning/40 bg-warning/10 p-2.5")} role="status">
+        {noMic && <p className="mb-1.5"><strong>No microphone detected.</strong> Connect a headset or enable microphone redirection in Remote Desktop and reconnect.</p>}
+        <Link className="font-medium text-primary underline underline-offset-2" to="/phone?tab=settings">Test microphone and speaker</Link>
+      </div>}
       <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-3 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15">
         <input
           value={number}
-          onChange={(e) => setNumber(e.target.value.replace(/[^0-9*#+]/g, ""))}
-          onPaste={(e) => { e.preventDefault(); setNumber(e.clipboardData.getData("text").replace(/[^0-9*#+]/g, "").slice(0, 20)); }}
+          onChange={(e) => setNumber(dialDigits(e.target.value).replace(/[^0-9*#+]/g, ""))}
+          onPaste={(e) => { e.preventDefault(); const pasted=dialDigits(e.clipboardData.getData("text"));if(/^[0-9*#+]{1,20}$/.test(pasted))setNumber(pasted); }}
           inputMode="tel"
+          maxLength={20}
+          onKeyDown={e=>{if(e.key==="Escape"&&number){e.preventDefault();setNumber("")}}}
           autoComplete="off"
-          placeholder="Number or extension"
+          placeholder={publicPilot?"Extension or Saudi number":"Number or extension"}
           aria-label="Number or extension to call"
           data-testid="dial-input"
           className="h-10 min-w-0 flex-1 bg-transparent font-mono text-[16px] tracking-wide outline-none placeholder:font-sans placeholder:text-[13px] placeholder:tracking-normal placeholder:text-muted-fg"
         />
         {number && (
-          <button type="button" aria-label="Delete last digit" className="text-muted-fg hover:text-fg" onClick={() => setNumber((n) => n.slice(0, -1))}>
+          <button type="button" aria-label="Delete last digit" className="p-2 text-muted-fg hover:text-fg" onClick={() => setNumber((n) => n.slice(0, -1))}>
             <Delete className="h-4 w-4" />
           </button>
         )}
       </div>
+      {publicPilot && <div aria-live="polite" className="min-h-5 text-center text-[12px] text-muted-fg">{ready?hint:!sp.enabled?"Your browser phone is off":sp.error??"Connecting your extension…"}</div>}
       <Keypad compact={compact} onKey={(k) => setNumber((n) => (n + k).slice(0, 20))} />
       {ready ? (
-        <Button type="submit" variant="success" className="w-full" disabled={!canDial} data-testid="dial-call"><Phone className="h-4 w-4" />Call</Button>
+        <Button type="submit" variant="success" className="w-full" disabled={!canDial} data-testid="dial-call"><Phone className="h-4 w-4" />Call{publicPilot&&canDial?" "+digits:""}</Button>
+      ) : publicPilot ? (
+        <Button type="button" className="w-full" disabled={sp.enabled&&sp.status==="connecting"} onClick={()=>sp.enabled?sp.retry():sp.setEnabled(true)}>{!sp.enabled?"Connect phone":sp.status==="connecting"?"Connecting…":"Reconnect"}</Button>
       ) : (
         <Button type="submit" variant="success" className="w-full" disabled={!canDial} loading={deskBusy}><Phone className="h-4 w-4" />Call from desk phone</Button>
       )}
-      {ready && (
+      {matches&&matches.length>0&&<div className="flex flex-col gap-1.5" aria-label="Matching extensions">
+        {matches.map(p=><button key={p.extension} type="button" title={p.name} aria-label={"Use extension "+p.extension+" for "+p.name} className="rounded-lg border border-primary/20 bg-primary/5 px-2 py-1.5 flex gap-2 text-xs font-semibold text-primary hover:bg-primary/10" onClick={()=>setNumber(p.extension)}>{p.extension}<span className="truncate font-normal text-fg">{p.name}</span></button>)}
+      </div>}
+      {publicPilot && <p className="text-center text-[11px] text-muted-fg">Calls may be recorded and transcribed.</p>}
+      {!publicPilot && ready && (
         <button type="button" disabled={!canDial || deskBusy} onClick={dialDesk} className="block w-full text-center text-[12px] text-muted-fg hover:text-fg disabled:opacity-50">
           Ring my desk phone instead
         </button>

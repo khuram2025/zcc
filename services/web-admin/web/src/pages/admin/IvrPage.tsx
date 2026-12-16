@@ -26,8 +26,18 @@ import { ConfirmDelete } from "@/components/admin";
  * Each row shows whether it is live, which numbers ring it and when it last changed;
  * a flow opens in the step editor, a receptionist in its chat.
  */
+type InternalNumber = { number: string; flow_id: string; enabled: boolean; override_active: boolean };
+function useIvrNumbers(tid: string) {
+  return useQuery({
+    queryKey: ["ivr", tid, "numbers"],
+    queryFn: () => ivr<{ items: InternalNumber[] }>(tid, "numbers"),
+    retry: false,
+  });
+}
+
 export function IvrPage() {
   const tid = useTenantId();
+  const internal = useIvrNumbers(tid);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: me } = useMe();
@@ -42,12 +52,19 @@ export function IvrPage() {
   const [deleting, setDeleting] = useState<IvrFlowRecord | null>(null);
   const [assigning, setAssigning] = useState<IvrFlowRecord | null>(null);
 
-  const numbersOf = (id: string) => ctx.dids.filter((d) => d.target_type === "ivr" && d.target_value === id);
+  const numbersOf = (id: string) => [
+    ...(internal.data?.items ?? []).filter((n) => n.flow_id === id).map((n) => ({
+      id: "ext-" + n.number, number: n.number, enabled: n.enabled, label: n.override_active ? "Internal · override" : "Internal",
+    })),
+    ...ctx.dids.filter((d) => d.target_type === "ivr" && d.target_value === id).map((d) => ({
+      id: d.id, number: d.e164, enabled: d.enabled, label: "External",
+    })),
+  ];
   const items = useMemo(() => {
     const all = flows.data?.items ?? [];
     const t = q.trim().toLowerCase();
-    return t ? all.filter((f) => f.name.toLowerCase().includes(t) || numbersOf(f.id).some((d) => d.e164.includes(t))) : all;
-  }, [flows.data, q, ctx.dids]); // eslint-disable-line react-hooks/exhaustive-deps
+    return t ? all.filter((f) => f.name.toLowerCase().includes(t) || numbersOf(f.id).some((d) => d.number.includes(t))) : all;
+  }, [flows.data, q, ctx.dids, internal.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (f: IvrFlowRecord) => (isReceptionist(f) ? navigate(tenantPath(tid, `receptionist?flow=${f.id}`)) : navigate(tenantPath(tid, `ivr/${f.id}`)));
   const refresh = () => qc.invalidateQueries({ queryKey: ["ivr", tid, "flows"] });
@@ -69,7 +86,7 @@ export function IvrPage() {
   });
 
   const live = (flows.data?.items ?? []).filter((f) => f.published_version).length;
-  const withNumbers = new Set(ctx.dids.filter((d) => d.target_type === "ivr").map((d) => d.target_value)).size;
+  const withNumbers = (flows.data?.items ?? []).filter((f) => f.published_version && numbersOf(f.id).some((n) => n.enabled)).length;
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-6">
@@ -97,7 +114,7 @@ export function IvrPage() {
                 <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-fg" />
                 <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or number" className="pl-8" aria-label="Search IVRs" />
               </div>
-              <span className="ml-auto text-[12.5px] text-muted-fg">{flows.data.items.length} IVR{flows.data.items.length === 1 ? "" : "s"} · {live} live · {withNumbers} answering numbers</span>
+              <span className="ml-auto text-[12.5px] text-muted-fg">{flows.data.items.length} IVR{flows.data.items.length === 1 ? "" : "s"} · {live} live · {internal.isError ? "Internal numbers unavailable" : withNumbers + " with active numbers"}</span>
             </div>
             <Table>
               <thead>
@@ -128,7 +145,7 @@ export function IvrPage() {
                       </Td>
                       <Td>
                         {nums.length ? (
-                          <div className="flex flex-col gap-0.5 font-mono text-[12.5px]">{nums.map((d) => <span key={d.id} className={cn(!d.enabled && "text-muted-fg line-through")}>{d.e164}</span>)}</div>
+                          <div className="flex flex-col gap-0.5 font-mono text-[12.5px]">{nums.map((d) => <span key={d.id} className={cn(!d.enabled && "text-muted-fg line-through")}>{d.number} <span className="font-sans text-[11px] text-muted-fg">{d.label}{!d.enabled && " · disabled"}</span></span>)}</div>
                         ) : (
                           <span className="text-[12.5px] text-muted-fg">None</span>
                         )}
@@ -147,7 +164,7 @@ export function IvrPage() {
                             {canPublish && (
                               <>
                                 <MenuSeparator />
-                                <MenuItem danger icon={<Trash2 />} onSelect={() => (nums.length ? toast.error(`${nums.map((d) => d.e164).join(", ")} still ring${nums.length === 1 ? "s" : ""} this IVR. Point ${nums.length === 1 ? "it" : "them"} elsewhere first.`) : setDeleting(f))}>Delete</MenuItem>
+                                <MenuItem danger icon={<Trash2 />} onSelect={() => (nums.length ? toast.error(`${nums.map((d) => d.number).join(", ")} still assigned to this IVR. Point ${nums.length === 1 ? "it" : "them"} elsewhere first.`) : setDeleting(f))}>Delete</MenuItem>
                               </>
                             )}
                           </MenuContent>
@@ -272,6 +289,8 @@ function RenameDialog({ tid, flow, onClose }: { tid: string; flow: IvrFlowRecord
 /** Point phone numbers at an IVR (only once it is live, so callers never reach an empty flow). */
 export function NumbersDialog({ tid, flow, dids, onClose }: { tid: string; flow: Pick<IvrFlowRecord, "id" | "name" | "published_version">; dids: Did[]; onClose: () => void }) {
   const qc = useQueryClient();
+  const internal = useIvrNumbers(tid);
+  const extensions = internal.data?.items.filter((n) => n.flow_id === flow.id) ?? [];
   const ours = dids.filter((d) => d.target_type === "ivr" && d.target_value === flow.id);
   const others = dids.filter((d) => !(d.target_type === "ivr" && d.target_value === flow.id));
   const [pick, setPick] = useState("");
@@ -282,12 +301,21 @@ export function NumbersDialog({ tid, flow, dids, onClose }: { tid: string; flow:
   });
   const ringsNow = (d: Did) => (d.target_type === "ivr" ? "another IVR" : `${d.target_type} ${d.target_value}`);
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()} title={`Numbers for ${flow.name}`} description="Calls to these numbers are answered by this IVR. To stop, point the number somewhere else on Voice & chat." footer={<Button variant="secondary" onClick={onClose}>Done</Button>}>
+    <Dialog open onOpenChange={(v) => !v && onClose()} title={`Numbers for ${flow.name}`} description="Internal extensions and external phone numbers assigned to this IVR." footer={<Button variant="secondary" onClick={onClose}>Done</Button>}>
       <div className="space-y-4">
+        <section>
+          <h3 className="mb-2 text-[13px] font-medium">Internal extensions</h3>
+          {internal.isError ? <p>Internal numbers unavailable.</p> : internal.isLoading ? <Skeleton className="h-8" /> :
+            extensions.length ? extensions.map((n) => <div key={n.number} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+              <span className="font-mono">{n.number}</span>
+              <span className="text-[12px] text-muted-fg">{!n.enabled ? "Disabled" : n.override_active ? "Schedule override" : "Enabled"}</span>
+            </div>) : <p className="text-[13px] text-muted-fg">No internal extension assigned.</p>}
+        </section>
+        <h3 className="text-[13px] font-medium">External numbers</h3>
         {ours.length ? (
-          <ul className="space-y-1.5">{ours.map((d) => <li key={d.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2"><span className="font-mono text-[13px]">{d.e164}</span><span className="text-[12px] text-muted-fg">{d.description ?? ""}</span></li>)}</ul>
+          <ul className="space-y-1.5">{ours.map((d) => <li key={d.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2"><span className="font-mono text-[13px]">{d.e164}</span><span className="text-[12px] text-muted-fg">{d.enabled ? d.description ?? "" : "Disabled"}</span></li>)}</ul>
         ) : (
-          <p className="text-[13px] text-muted-fg">No number rings this IVR yet.</p>
+          <p className="text-[13px] text-muted-fg">No external number assigned.</p>
         )}
         {!flow.published_version ? (
           <p className="rounded-lg bg-warning/10 px-3 py-2 text-[12.5px] text-warning">Publish it first, so callers never reach an empty IVR.</p>
@@ -297,7 +325,7 @@ export function NumbersDialog({ tid, flow, dids, onClose }: { tid: string; flow:
             <Button onClick={() => { const d = others.find((x) => x.id === pick); if (d) assign.mutate(d); }} disabled={!pick} loading={assign.isPending}>Ring this IVR</Button>
           </div>
         ) : (
-          <p className="text-[12.5px] text-muted-fg">All your numbers already ring it. Add numbers on Voice & chat.</p>
+          <p className="text-[12.5px] text-muted-fg">Manage external numbers in Voice & chat.</p>
         )}
       </div>
     </Dialog>

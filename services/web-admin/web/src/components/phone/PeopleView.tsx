@@ -102,7 +102,8 @@ export function usePeopleRows(tid: string) {
   return { rows, loading, error, refetch: () => { void collabDir.refetch(); void basic.refetch(); }, fav };
 }
 
-export function PeopleView({ tid, ready, onCall, onHistory }: {
+export function PeopleView({ tid, ready, onCall, onHistory, initialSearch = "" }: {
+  initialSearch?: string;
   tid: string;
   /** The phone can place a call now. */
   ready: boolean;
@@ -120,7 +121,7 @@ export function PeopleView({ tid, ready, onCall, onHistory }: {
   const group = pp.group ?? "";
   const setPeople = (p: NonNullable<PhonePrefs["people"]>) => void save({ people: p });
 
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialSearch);
   const [filter, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<PersonRow | null>(null);
   const [addSpeed, setAddSpeed] = useState(false);

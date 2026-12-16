@@ -88,6 +88,8 @@ export interface CollectDtmfNode extends NodeBase {
   terminator?: string;
   max_attempts: number;
   on_failure: string;
+  /** Optional destination when the final attempt yields no digits. */
+  on_timeout?: string;
   options?: Record<string, MenuOption>;
   save_as?: string;
   /** Regular expression the input must match (input mode). */

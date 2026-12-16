@@ -637,6 +637,9 @@
           "minimum": 1,
           "maximum": 5
         },
+        "on_timeout": {
+          "$ref": "#/$defs/node_ref"
+        },
         "on_failure": {
           "$ref": "#/$defs/node_ref"
         },

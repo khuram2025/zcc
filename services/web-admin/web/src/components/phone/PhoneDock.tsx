@@ -1,3 +1,4 @@
+import { publicPilot } from "@/lib/pilot";
 import { useEffect, useRef, useState } from "react";
 import { LinkExtension } from "./LinkExtension";
 import { Link, useNavigate } from "react-router-dom";
@@ -130,7 +131,7 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
   function onOpenChange(v: boolean) {
     setOpen(v);
     // Ask once, so an incoming call can alert you while this tab is in the background.
-    if (v && "Notification" in window && Notification.permission === "default") void Notification.requestPermission().catch(() => {});
+    if (!publicPilot && v && "Notification" in window && Notification.permission === "default") void Notification.requestPermission().catch(() => {});
   }
 
   const status = sp ? (sp.enabled ? sp.status : "off") : "off";
@@ -138,11 +139,11 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
 
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
-      <Tip label={c ? "Open the call" : "Phone"} side="bottom">
+      <Tip label={c ? "Open the call" : "Dial pad"} side="bottom">
         <Popover.Trigger asChild>
           <button
             type="button"
-            aria-label={sp?.missed ? `Phone, ${sp.missed} missed calls` : "Phone"}
+            aria-label={sp?.missed ? `Phone, ${sp.missed} missed calls` : "Dial pad"}
             data-testid="phone-dock"
             className={cn(
               "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors",
@@ -150,6 +151,7 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
             )}
           >
             {ringing ? <PhoneIncoming className="h-[18px] w-[18px]" /> : <Phone className="h-[18px] w-[18px]" />}
+            {!c && <span className="hidden sm:inline">Dial pad{sp?.extension?" · "+sp.extension:""}</span>}
             {c && (
               <span className="hidden font-mono tabular sm:inline">
                 {c.state === "talking" ? duration((now - (c.answeredAt ?? now)) / 1000) : ringing ? "Incoming" : "Calling…"}
@@ -190,7 +192,7 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
             {sp ? (
               <>
                 <ConnectionProblem sp={sp} />
-                {!sp.enabled && !c && <p className="text-[12px] text-muted-fg">The browser phone is off. Calls ring your desk phone, and the keypad places calls from it.</p>}
+                {!publicPilot && !sp.enabled && !c && <p className="text-[12px] text-muted-fg">The browser phone is off. Calls ring your desk phone, and the keypad places calls from it.</p>}
                 <PhonePanel tid={tid} sp={sp} now={now} compact />
               </>
             ) : (

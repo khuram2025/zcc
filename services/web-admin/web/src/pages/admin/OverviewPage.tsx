@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { BarChart } from "@/components/charts/BarChart";
 import { relative, shortDuration } from "@/lib/format";
 
-interface Overview {
+export interface Overview {
   tenant: { id: string; name: string; slug: string; sip_domain: string | null; created_at: string };
   counts: { extensions: number; users: number; agents: number };
   today: { calls: number; answered: number; avg_talk_seconds: number; talk_seconds: number };
@@ -30,8 +30,8 @@ export function OverviewPage() {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <PageHeader
         eyebrow={data?.tenant.name}
-        title={`${greeting}, ${me?.user.display_name.split(" ")[0] ?? ""}`}
-        description="Here is how your phone system is doing today."
+        title="System overview"
+        description="Manage users, call routing and connected services."
         actions={
           roles.has("tenant_admin") && (
             <>

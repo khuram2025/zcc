@@ -1,3 +1,6 @@
+import {useSearchParams} from "react-router-dom";
+import {NewCampaignChoice,VoiceBuilder,VoiceList} from "./VoiceAnnouncements";
+import { publicPilot } from "@/lib/pilot";
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -7,7 +10,8 @@ import {
 import { ApiError, errorText } from "@/lib/api";
 import { rolesIn, useMe, useTenantId } from "@/lib/session";
 import type { Page } from "@/lib/types";
-import { svc, ServiceGate } from "@/lib/svc";
+import { PilotBanner, PilotTools, pilotQueue, pilotDid, svc } from "./CampaignPilot";
+import { ServiceGate } from "@/lib/svc";
 import { dateTime, relative } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { csvToRecords, parseCsv } from "@/lib/csv";
@@ -91,8 +95,13 @@ const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace
 export function CampaignsPage() {
   const tid = useTenantId();
   const { data: me } = useMe();
-  const isAdmin = rolesIn(me).has("tenant_admin");
-  const [tab, setTab] = useState<"campaigns" | "dnc">("campaigns");
+  const isAdmin = rolesIn(me).has("tenant_admin") && (!publicPilot || me?.user.extension==="1001");
+  const voiceAccess = isAdmin && publicPilot;
+  const [search,setSearch]=useSearchParams();
+  const tab=voiceAccess&&search.get("view")==="voice"?"voice":search.get("view")==="dnc"?"dnc":"campaigns";
+  const setTab=(next:"campaigns"|"voice"|"dnc")=>setSearch(p=>{if(next==="campaigns")p.delete("view");else p.set("view",next);return p},{replace:true});
+  const [builder,build]=useState<"type"|"voice"|null>(null);
+  const startNew=()=>voiceAccess?build("type"):setEditing({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ campaign?: Campaign } | null>(null);
 
@@ -106,15 +115,18 @@ export function CampaignsPage() {
         <>
           <PageHeader
             title="Outbound campaigns"
-            description="Call lists of customers with preview, progressive, power or predictive dialing. Do-not-call lists, calling hours and abandon limits are checked before every dial."
-            actions={isAdmin && tab === "campaigns" && <Button onClick={() => setEditing({})}><Plus className="h-4 w-4" />New campaign</Button>}
+            description={publicPilot?"Manage automated test calls, watch outcomes and review bilingual AI recommendations.":"Call lists of customers with preview, progressive, power or predictive dialing. Do-not-call lists, calling hours and abandon limits are checked before every dial."}
+            actions={isAdmin && tab !== "dnc" && <Button onClick={startNew}><Plus className="h-4 w-4" />New campaign</Button>}
           />
           <ServiceGate service="dialer">
-            <Tabs value={tab} onChange={setTab} tabs={[{ id: "campaigns", label: "Campaigns" }, { id: "dnc", label: "Do not call" }]} />
-            {tab === "campaigns" ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={() => setEditing({})} /> : <DncTab tid={tid} isAdmin={isAdmin} />}
+            {publicPilot && tab==="campaigns" && <PilotBanner/>}
+            <div className="overflow-x-auto"><Tabs<"campaigns"|"voice"|"dnc"> value={tab} onChange={setTab} tabs={[{ id: "campaigns", label: "Campaigns" }, ...(voiceAccess?[{id:"voice" as const,label:"Voice announcements"}]:[]), { id: "dnc", label: "Do not call" }]} /></div>
+            {tab === "campaigns" ? <CampaignList tid={tid} isAdmin={isAdmin} onOpen={setOpenId} onNew={startNew} /> : tab==="voice" && voiceAccess ? <VoiceList tid={tid}/> : <DncTab tid={tid} isAdmin={isAdmin} />}
           </ServiceGate>
         </>
       )}
+      {voiceAccess && builder==="type" && <NewCampaignChoice close={()=>build(null)} voice={()=>build("voice")} agent={()=>{build(null);setTab("campaigns");setEditing({})}}/>}
+      {voiceAccess && builder==="voice" && <VoiceBuilder tid={tid} close={()=>build(null)} done={()=>{build(null);setTab("voice")}}/>}
       {editing && <CampaignDialog tid={tid} campaign={editing.campaign} onClose={(c) => { setEditing(null); if (c && !editing.campaign) setOpenId(c.id); }} />}
     </div>
   );
@@ -174,7 +186,7 @@ function CampaignList({ tid, isAdmin, onOpen, onNew }: { tid: string; isAdmin: b
         loading={list.isLoading}
         toolbar={<div className="w-48"><Select value={status || "all"} onValueChange={(v) => setStatus(v === "all" ? "" : (v as Status))} options={[{ value: "all", label: "All but archived" }, ...(Object.keys(STATUS) as Status[]).map((s) => ({ value: s, label: STATUS[s].label }))]} /></div>}
         empty={list.error ? <EmptyState icon={<AlertTriangle />} title="Campaigns could not be loaded" description={errorText(list.error)} />
-          : items.length === 0 ? <EmptyState icon={<Megaphone />} title="No campaigns yet" description="Create a campaign, import a CSV of numbers, and start it. Agents in its queue take the answered calls." action={isAdmin && <Button onClick={onNew}><Plus className="h-4 w-4" />New campaign</Button>} /> : null}
+          : items.length === 0 ? <EmptyState icon={<Megaphone />} title="No campaigns yet" description={publicPilot?"Create a progressive campaign and add VM test contacts to try the dialer.":"Create a campaign, import a CSV of numbers, and start it. Agents in its queue take the answered calls."} action={isAdmin && !publicPilot && <Button onClick={onNew}><Plus className="h-4 w-4" />New campaign</Button>} /> : null}
       >
         <Table>
           <thead><tr><Th>Campaign</Th><Th>Mode</Th><Th>Queue</Th><Th>Status</Th><Th>Updated</Th><Th className="w-40" /></tr></thead>
@@ -187,8 +199,8 @@ function CampaignList({ tid, isAdmin, onOpen, onNew }: { tid: string; isAdmin: b
                 <Td><Badge tone={STATUS[c.status].tone}>{STATUS[c.status].label}</Badge></Td>
                 <Td className="text-muted-fg">{relative(c.updated_at)}</Td>
                 <Td onClick={(e) => e.stopPropagation()} className="text-right">
-                  {(c.status === "draft" || c.status === "paused") && <Button size="sm" variant="secondary" loading={start.isPending && start.variables?.c.id === c.id} onClick={() => start.mutate({ c })}><Play className="h-3.5 w-3.5" />{c.status === "draft" ? "Start" : "Resume"}</Button>}
-                  {c.status === "running" && <Button size="sm" variant="secondary" loading={act.isPending && act.variables?.c.id === c.id} onClick={() => act.mutate({ c, action: "pause" })}><Pause className="h-3.5 w-3.5" />Pause</Button>}
+                  {(!publicPilot||isAdmin) && (c.status === "draft" || c.status === "paused") && <Button size="sm" variant="secondary" loading={start.isPending && start.variables?.c.id === c.id} onClick={() => start.mutate({ c })}><Play className="h-3.5 w-3.5" />{c.status === "draft" ? "Start" : "Resume"}</Button>}
+                  {(!publicPilot||isAdmin) && c.status === "running" && <Button size="sm" variant="secondary" loading={act.isPending && act.variables?.c.id === c.id} onClick={() => act.mutate({ c, action: "pause" })}><Pause className="h-3.5 w-3.5" />Pause</Button>}
                 </Td>
               </tr>
             ))}
@@ -246,13 +258,13 @@ function CampaignView({ tid, id, isAdmin, onBack, onEdit }: { tid: string; id: s
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {(k.status === "draft" || k.status === "paused") && <Button loading={start.isPending} onClick={() => start.mutate({ c: k })}><Play className="h-4 w-4" />{k.status === "draft" ? "Start" : "Resume"}</Button>}
-          {k.status === "running" && <Button variant="secondary" loading={act.isPending} onClick={() => act.mutate({ c: k, action: "pause" })}><Pause className="h-4 w-4" />Pause</Button>}
+          {(!publicPilot||isAdmin) && (k.status === "draft" || k.status === "paused") && <Button loading={start.isPending} onClick={() => start.mutate({ c: k })}><Play className="h-4 w-4" />{k.status === "draft" ? "Start" : "Resume"}</Button>}
+          {(!publicPilot||isAdmin) && k.status === "running" && <Button variant="secondary" loading={act.isPending} onClick={() => act.mutate({ c: k, action: "pause" })}><Pause className="h-4 w-4" />Pause</Button>}
           {isAdmin && (
             <Menu>
               <MenuTrigger asChild><Button variant="secondary" size="icon" aria-label="More"><MoreHorizontal className="h-4 w-4" /></Button></MenuTrigger>
               <MenuContent>
-                <MenuItem icon={<Pencil className="h-4 w-4" />} onSelect={() => onEdit(k)}>Edit</MenuItem>
+                {(!publicPilot||k.status==="draft"||k.status==="paused")&&<MenuItem icon={<Pencil className="h-4 w-4" />} onSelect={() => onEdit(k)}>Edit</MenuItem>}
                 {(k.status === "running" || k.status === "paused") && <MenuItem icon={<Flag className="h-4 w-4" />} onSelect={() => act.mutate({ c: k, action: "complete" })}>Mark completed</MenuItem>}
                 {k.status === "completed" && <MenuItem icon={<CheckCircle2 className="h-4 w-4" />} onSelect={() => act.mutate({ c: k, action: "archive" })}>Archive</MenuItem>}
                 {k.status !== "running" && <><MenuSeparator /><MenuItem danger icon={<Trash2 className="h-4 w-4" />} onSelect={() => setDeleting(true)}>Delete</MenuItem></>}
@@ -275,6 +287,7 @@ function CampaignView({ tid, id, isAdmin, onBack, onEdit }: { tid: string; id: s
       </div>
       {live?.pacing_note && <p className="-mt-3 mb-5 text-[12.5px] text-muted-fg">Pacing: {live.effective_mode && live.effective_mode !== live.mode ? `${live.effective_mode} for now. ` : ""}{live.pacing_note}</p>}
 
+      {publicPilot&&isAdmin&&<PilotTools key={id} id={id} tid={tid} status={k.status}/>}
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "records", label: "Numbers" }, { id: "attempts", label: "Call attempts" }, { id: "lists", label: "Imports" }, { id: "check", label: "Can we call?" }]} />
       {tab === "records" && <RecordsTab tid={tid} id={id} isAdmin={isAdmin} />}
       {tab === "attempts" && <AttemptsTab tid={tid} c={k} />}
@@ -400,11 +413,11 @@ function ListsTab({ tid, c, isAdmin }: { tid: string; c: Campaign; isAdmin: bool
   const closed = c.status === "completed" || c.status === "archived";
   return (
     <div className="space-y-4">
-      {isAdmin && !closed && (
+      {isAdmin && !closed && (!publicPilot||c.status!=="running") && (
         <Card className="flex flex-wrap items-center gap-4 p-5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Upload className="h-5 w-5" /></div>
           <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-semibold">Import numbers from a CSV file</div>
+            <div className="text-[14px] font-semibold">{publicPilot?"Import VM test contacts only":"Import numbers from a CSV file"}</div>
             <p className="text-[12.5px] text-muted-fg">Needs a <code className="font-mono">phone</code> column. <code className="font-mono">timezone</code>, <code className="font-mono">external_ref</code>, <code className="font-mono">priority</code> and <code className="font-mono">consent_autodialer</code>-style columns are read; every other column is shown to the agent. Numbers without a country code use {c.default_country || "the campaign's country"}.</p>
           </div>
           <input ref={file} type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} />
@@ -532,12 +545,12 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
   const queues = useQueues(tid);
   const running = campaign?.status === "running";
   const [f, setF] = useState(() => ({
-    name: campaign?.name ?? "", description: campaign?.description ?? "", mode: campaign?.mode ?? ("progressive" as Mode), queue_id: campaign?.queue_id ?? "",
-    caller_id_number: campaign?.caller_id_number ?? "", caller_id_name: campaign?.caller_id_name ?? "", default_country: campaign?.default_country ?? "AE",
-    priority: String(campaign?.priority ?? 0), ring_timeout_seconds: String(campaign?.ring_timeout_seconds ?? 25), max_attempts: String(campaign?.max_attempts ?? 5),
+    name: campaign?.name ?? "", description: campaign?.description ?? "", mode: campaign?.mode ?? ("progressive" as Mode), queue_id: campaign?.queue_id ?? (publicPilot?pilotQueue:""),
+    caller_id_number: campaign?.caller_id_number ?? (publicPilot?pilotDid:""), caller_id_name: campaign?.caller_id_name ?? "", default_country: campaign?.default_country ?? (publicPilot?"ZZ":"SA"),
+    priority: String(campaign?.priority ?? 0), ring_timeout_seconds: String(campaign?.ring_timeout_seconds ?? 25), max_attempts: String(campaign?.max_attempts ?? (publicPilot?1:5)),
     amd: campaign?.amd?.enabled ?? false, ai_voice: campaign?.ai_voice ?? false, abandon_prompt: campaign?.abandon_prompt ?? "",
     lines_per_agent: String(campaign?.pacing?.lines_per_agent ?? 1.5), target_abandon_pct: campaign?.pacing?.target_abandon_pct != null ? String(campaign.pacing.target_abandon_pct) : "",
-    max_lines: campaign?.pacing?.max_lines ? String(campaign.pacing.max_lines) : "", preview_seconds: String(campaign?.preview_seconds ?? 30), preview_auto_dial: campaign?.preview_auto_dial ?? false,
+    max_lines: campaign?.pacing?.max_lines ? String(campaign.pacing.max_lines) : publicPilot?"1":"", preview_seconds: String(campaign?.preview_seconds ?? 30), preview_auto_dial: campaign?.preview_auto_dial ?? false,
     dnc_lists: (campaign?.dnc_lists ?? []).join(", "),
   }));
   const [retry, setRetry] = useState<Record<string, { after: string; max: string }>>(() => Object.fromEntries(RETRY_KEYS.map(([k]) => [k, { after: String(campaign?.retry?.[k]?.after_minutes ?? ""), max: String(campaign?.retry?.[k]?.max ?? "") }])));
@@ -559,6 +572,7 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
         retry: Object.fromEntries(Object.entries(retry).filter(([, r]) => r.after !== "" || r.max !== "").map(([k, r]) => [k, { after_minutes: num(r.after), max: num(r.max) }])),
       };
       if (dispositions.length) body.dispositions = dispositions;
+      if(publicPilot)body.queue_number="8099";
       if (running) { delete body.mode; delete body.queue_id; delete body.queue_number; }
       return campaign
         ? svc<Campaign>("dialer", `${base(tid)}/campaigns/${campaign.id}`, { method: "PATCH", body })
@@ -570,7 +584,7 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
   const err = (k: string) => fe(save.error, k) ?? (k === "queue_id" ? fe(save.error, "queue") ?? fe(save.error, "queue_number") : undefined);
   const other = save.error instanceof ApiError ? save.error.errors.filter((e) => !SHOWN.includes(e.field)).map((e) => `${e.field.replace(/_/g, " ")}: ${e.message}`) : [];
   const general = save.error && !(save.error instanceof ApiError && save.error.errors.length) ? errorText(save.error) : other.length ? other.join(". ") : null;
-  const queueOpts = (queues.data?.items ?? []).filter((q) => !q.channels || q.channels.includes("voice")).filter((q) => q.number).map((q) => ({ value: q.id, label: `${q.display_name || q.name} (${q.number})` }));
+  const queueOpts = (queues.data?.items ?? []).filter((q) => !q.channels || q.channels.includes("voice")).filter((q) => q.number&&(!publicPilot||q.id===pilotQueue)).map((q) => ({ value: q.id, label: `${q.display_name || q.name} (${q.number})` }));
 
   return (
     <Dialog open wide onOpenChange={(v) => !v && onClose()} title={campaign ? `Edit ${title(campaign.name)}` : "New campaign"}
@@ -590,7 +604,7 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-muted-fg">Dialing</h3>
           <div className="grid gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Dialing mode">
             {(Object.keys(MODE) as Mode[]).map((m) => (
-              <button key={m} type="button" role="radio" aria-checked={f.mode === m} disabled={running} onClick={() => set("mode", m)}
+              <button key={m} type="button" role="radio" aria-checked={f.mode === m} disabled={running||(publicPilot&&m!=="progressive")} onClick={() => set("mode", m)}
                 className={cn("rounded-lg border p-3 text-left transition-colors disabled:opacity-60", f.mode === m ? "border-primary bg-primary/5 ring-1 ring-primary/30" : "border-border hover:bg-muted/50")}>
                 <div className="text-[13px] font-semibold">{MODE[m].label}</div>
                 <div className="mt-0.5 text-[11.5px] leading-snug text-muted-fg">{MODE[m].help}</div>
@@ -604,7 +618,7 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
             </>}
             {f.mode === "power" && <Field label="Lines per agent" htmlFor="cmp-lpa" error={err("pacing.lines_per_agent")}><Input id="cmp-lpa" type="number" step="0.1" value={f.lines_per_agent} onChange={(e) => set("lines_per_agent", e.target.value)} /></Field>}
             {f.mode === "predictive" && <Field label="Target abandon rate (%)" htmlFor="cmp-tab" hint="Default: 75% of the country's limit."><Input id="cmp-tab" type="number" step="0.1" value={f.target_abandon_pct} onChange={(e) => set("target_abandon_pct", e.target.value)} /></Field>}
-            {f.mode !== "preview" && <Field label="Most calls at once" htmlFor="cmp-ml" hint="Empty: 10 per agent."><Input id="cmp-ml" type="number" value={f.max_lines} onChange={(e) => set("max_lines", e.target.value)} /></Field>}
+            {f.mode !== "preview" && <Field label="Most calls at once" htmlFor="cmp-ml" hint={publicPilot?"One line for this pilot.":"Empty defaults to 10 per agent."}><Input id="cmp-ml" readOnly={publicPilot} type="number" value={f.max_lines} onChange={(e) => set("max_lines", e.target.value)} /></Field>}
             <Field label="Ring for (seconds)" htmlFor="cmp-ring" hint="Kept within the country's limits."><Input id="cmp-ring" type="number" value={f.ring_timeout_seconds} onChange={(e) => set("ring_timeout_seconds", e.target.value)} /></Field>
             <Field label="Priority (0-9)" htmlFor="cmp-pri" error={err("priority")}><Input id="cmp-pri" type="number" min={0} max={9} value={f.priority} onChange={(e) => set("priority", e.target.value)} /></Field>
           </div>
@@ -613,14 +627,14 @@ function CampaignDialog({ tid, campaign, onClose }: { tid: string; campaign?: Ca
         <section className="border-t border-border pt-4">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-muted-fg">Caller ID and compliance</h3>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Caller ID number" htmlFor="cmp-cid" error={err("caller_id_number")}><Input id="cmp-cid" value={f.caller_id_number} onChange={(e) => set("caller_id_number", e.target.value)} placeholder="+97142000000" /></Field>
+            <Field label="Caller ID number" htmlFor="cmp-cid" error={err("caller_id_number")}><Input id="cmp-cid" readOnly={publicPilot} value={f.caller_id_number} onChange={(e) => set("caller_id_number", e.target.value)} placeholder="+97142000000" /></Field>
             <Field label="Caller ID name" htmlFor="cmp-cidn"><Input id="cmp-cidn" value={f.caller_id_name} onChange={(e) => set("caller_id_name", e.target.value)} /></Field>
-            <Field label="Country of the numbers" htmlFor="cmp-cc" error={err("default_country")} hint="Its rules apply."><Input id="cmp-cc" maxLength={2} value={f.default_country} onChange={(e) => set("default_country", e.target.value.toUpperCase())} /></Field>
+            <Field label="Country of the numbers" htmlFor="cmp-cc" error={err("default_country")} hint={publicPilot?"ZZ is the private test range.":"Its rules apply."}><Input id="cmp-cc" readOnly={publicPilot} maxLength={2} value={f.default_country} onChange={(e) => set("default_country", e.target.value.toUpperCase())} /></Field>
             <Field label="Abandon message (prompt id)" htmlFor="cmp-ap" hint="Played when no agent is free in time."><Input id="cmp-ap" value={f.abandon_prompt} onChange={(e) => set("abandon_prompt", e.target.value)} /></Field>
             <Field label="Also check these do-not-call lists" htmlFor="cmp-dnc" hint="Besides internal, e.g. tps, national."><Input id="cmp-dnc" value={f.dnc_lists} onChange={(e) => set("dnc_lists", e.target.value)} /></Field>
-            <Field label="Most attempts per number" htmlFor="cmp-ma"><Input id="cmp-ma" type="number" value={f.max_attempts} onChange={(e) => set("max_attempts", e.target.value)} /></Field>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5"><span className="text-[13px]">Detect answering machines</span><Switch checked={f.amd} onCheckedChange={(v) => set("amd", v)} /></label>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5 sm:col-span-2"><span className="text-[13px]">An AI voice talks to the customer <span className="text-muted-fg">(some countries need consent and disclosure)</span></span><Switch checked={f.ai_voice} onCheckedChange={(v) => set("ai_voice", v)} /></label>
+            <Field label="Most attempts per number" htmlFor="cmp-ma"><Input id="cmp-ma" readOnly={publicPilot} type="number" value={f.max_attempts} onChange={(e) => set("max_attempts", e.target.value)} /></Field>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5"><span className="text-[13px]">Detect answering machines</span><Switch disabled={publicPilot} checked={f.amd} onCheckedChange={(v) => set("amd", v)} /></label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5 sm:col-span-2"><span className="text-[13px]">{publicPilot?"Live AI voice is off":"An AI voice talks to the customer"} <span className="text-muted-fg">(some countries need consent and disclosure)</span></span><Switch disabled={publicPilot} checked={f.ai_voice} onCheckedChange={(v) => set("ai_voice", v)} /></label>
           </div>
         </section>
 

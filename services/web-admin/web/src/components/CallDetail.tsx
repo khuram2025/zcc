@@ -1,3 +1,6 @@
+import { RecordingReview } from "./RecordingReview";
+import { publicPilot } from "@/lib/pilot";
+import { useMe } from "@/lib/session";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,7 +37,9 @@ export function CallDetail({ tid, callId, audioSrc, fallbackSeconds, privileged,
   admin: boolean;
   autoPlay?: boolean;
 }) {
-  const insightsUp = useServiceAvailable("conv-intel");
+  const canPlay = useMe().data?.user.recording_playback_allowed === true;
+  const localId = publicPilot && privileged && canPlay ? audioSrc?.match(/\/cdrs\/(\d+)\/recording$/)?.[1] : undefined;
+  const insightsUp = useServiceAvailable("conv-intel") && !publicPilot;
   const recordingsUp = useServiceAvailable("recordings");
   const player = useRef<PlayerHandle | null>(null);
   const [nowMs, setNowMs] = useState(-1);
@@ -49,10 +54,10 @@ export function CallDetail({ tid, callId, audioSrc, fallbackSeconds, privileged,
   });
   const rec = useQuery({
     queryKey: ["rec", tid, callId],
-    enabled: recordingsUp && privileged,
+    enabled: canPlay && recordingsUp && privileged,
     queryFn: () => svc<{ items: RecordingRow[] | null }>("recordings", `tenants/${tid}/recordings?call_id=${encodeURIComponent(callId)}&limit=5`),
   });
-  const recording = list(rec.data?.items).find((r) => r.status !== "deleted") ?? list(rec.data?.items)[0];
+  const recording = !canPlay ? undefined : list(rec.data?.items).find((r) => r.status !== "deleted") ?? list(rec.data?.items)[0];
   const lines = list(conv.data?.segments);
   const current = nowMs >= 0 ? lineAt(lines, nowMs) : -1;
 
@@ -64,9 +69,10 @@ export function CallDetail({ tid, callId, audioSrc, fallbackSeconds, privileged,
       {recording?.status === "deleted" && (
         <Note icon={<FileAudio />}>The recording was deleted {recording.deleted_reason ? `(${recording.deleted_reason.replace(/_/g, " ")})` : ""}. The transcript and scores stay until their own retention ends.</Note>
       )}
+      {localId && recording?.status !== "deleted" && <RecordingReview key={localId} tid={tid} id={localId} now={nowMs/1000} seek={s=>player.current?.seek(s)}/>}
       {insightsUp && (
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <Transcript loading={conv.isLoading} error={conv.error} lines={lines} source={conv.data?.conversation.source} pending={conv.data?.conversation.post_call_status === "pending"} current={current} onSeek={audioSrc ? (ms) => player.current?.seek(ms / 1000) : undefined} />
+          <Transcript loading={conv.isLoading} error={conv.error} lines={lines} source={conv.data?.conversation.source} pending={conv.data?.conversation.post_call_status === "pending"} current={current} onSeek={canPlay && audioSrc ? (ms) => player.current?.seek(ms / 1000) : undefined} />
           <div className="space-y-3">
             {conv.data?.summary && (
               <Panel icon={<MessageSquareText />} title="Summary" aside={conv.data.summary.status === "confirmed" ? <Badge tone="success">Confirmed by agent</Badge> : <Badge>Draft</Badge>}>
@@ -74,7 +80,7 @@ export function CallDetail({ tid, callId, audioSrc, fallbackSeconds, privileged,
                 {conv.data.summary.disposition && <div className="mt-2 text-[12px] text-muted-fg">Outcome: <span className="font-medium text-fg">{conv.data.summary.disposition.replace(/_/g, " ")}</span></div>}
               </Panel>
             )}
-            {conv.data?.insights && <InsightsPanel ins={conv.data.insights} onSeek={audioSrc ? (ms) => player.current?.seek(ms / 1000) : undefined} />}
+            {conv.data?.insights && <InsightsPanel ins={conv.data.insights} onSeek={canPlay && audioSrc ? (ms) => player.current?.seek(ms / 1000) : undefined} />}
             {list(conv.data?.evaluations).length > 0 && (
               <Panel icon={<ListChecks />} title="Quality score">
                 <ul className="space-y-1.5">

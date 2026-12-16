@@ -1,3 +1,4 @@
+import { recordedSql } from "../lib/recording-status.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant } from "../auth/principal.js";
@@ -52,7 +53,7 @@ export function allCallsSql(where: string[], tail: string): string {
              CASE WHEN ql.queued THEN ql.answered_at ELSE c.answer_stamp END AS answer_stamp, c.end_stamp, c.duration,
              CASE WHEN ql.answered_at IS NOT NULL THEN greatest(0, extract(epoch FROM c.end_stamp - ql.answered_at))::int
                   WHEN ql.queued THEN 0 ELSE c.billsec END AS billsec,
-             c.hangup_cause, c.call_class, c.recording_path IS NOT NULL AS recorded,
+             c.hangup_cause, c.call_class, ${recordedSql} AS recorded,
              r.direction AS rdir, r.caller_id_name, coalesce(r.answered_by_extension, ql.extension) AS answered_by_extension,
              coalesce(r.queue_id, ql.queue_id) AS queue_id, r.extensions,
              r.destination_number AS dialled,

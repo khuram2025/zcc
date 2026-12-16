@@ -1,3 +1,4 @@
+import { recordedSql } from "../lib/recording-status.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Ctx } from "../app.js";
 import { requireTenant, type Role } from "../auth/principal.js";
@@ -79,7 +80,7 @@ export function myCallsSql(where: string[], tail: string): string {
       SELECT calls_seen_at, cleared_before FROM phone_user_prefs WHERE user_id = $2
     ), mine AS (
       SELECT c.id, c.call_uuid, c.caller_id_number, c.destination_number, c.start_stamp, c.answer_stamp, c.end_stamp,
-             c.duration, c.billsec, c.hangup_cause, c.route_tag, c.recording_path IS NOT NULL AS recorded,
+             c.duration, c.billsec, c.hangup_cause, c.route_tag, ${recordedSql} AS recorded,
              r.call_id IS NOT NULL AS has_rpt, r.caller_id_name, r.answered_by_extension, r.direction AS rdir,
              -- The number the caller dialled: rpt_calls keeps the DID; the CDR has the extension after the DID transfer.
              coalesce(r.destination_number, c.destination_number) AS dialled,

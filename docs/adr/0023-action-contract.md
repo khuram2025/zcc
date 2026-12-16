@@ -196,7 +196,17 @@ Nothing runs until the agent presses Run.
   apply (the stricter wins); with neither, the `*` row or the default deny decides.
 - `confirm` is met when the agent ticks "Customer agreed" (`caller_confirmed`). For `approve`, the person's
   own Run counts only when they hold an approver role (conv-intel then repeats the check with their
-  approval); otherwise the run is recorded as `needs_approval`.
+  approval); otherwise the run is recorded as `needs_approval` and sent to an approver (below).
+- Approval queue (migration 082): an agent's `needs_approval` run files an `insight_copilot_approvals`
+  request (arguments kept only while it waits) and publishes `insight.approval_requested`. Supervisors see
+  it on the same approvals card as the voice agent's (`GET .../copilot/approvals`) and decide with
+  `POST .../copilot/approvals/{id}/decision {approved, note}`: only a person holding one of the request's
+  approver roles, never the requester, and only once (the row is final after the decision; the arguments
+  are cleared). On approval conv-intel repeats the binding check for the agent (`on_behalf_of` the agent,
+  `approvals [{role, by: supervisor}]`) and runs the action; the run row carries `approval_id` and
+  `approved_by`. A refusal or a request nobody answers within `COPILOT_APPROVAL_WAIT_S` (default 120 s,
+  0 turns routing off) is recorded as a `refused` run with the reason, and nothing runs. Audit rows
+  `copilot.approval.requested|approved|refused|expired`; events `approval_decided`, `approval_expired`.
 - On allow, conv-intel invokes the action in integrations with the grant (its own key, `aud integrations`;
   integrations reads `conv-intel.json` from the gateway's caller directory, `AUTH_JWKS_DIR_ONLY`). The grant
   carries `on_behalf_of`, which integrations writes into its `ai.action.*` audit row.

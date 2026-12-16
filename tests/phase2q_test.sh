@@ -1,226 +1,226 @@
 #!/usr/bin/env bash
-# ZenConnect Phase 2q: AI usage, daily budgets and AI agent evaluations (build plan P2-19, P2-18, P2-02;
-# migration 095, ADR 0033) on a running stack with the mock model (AI_GATEWAY_ENABLE_MOCK_PROVIDER=1).
-# A synthetic company is created for the test and deleted at the end.
-#   durable   three AI turns are stored per agent in ai_usage_daily; after an AI gateway restart the month,
-#             today's spend per agent (with a seeded priced row) and the report still show them; CSV export
-#   rules     budget rules: a supervisor cannot change budgets (403), a wrong budget is refused (422)
-#   budget    an AI agent's used-up daily budget answers 429 daily_budget_exceeded with fallback human_queue,
-#             another agent goes on; the stop is written to ai_budget_hits once
-#   handover  the voice agent on that agent: a test call hands the caller to the agent's queue
-#   company   a used-up company budget switches every AI feature off (off_by budget); removing the budgets
-#             brings them back and the model answers again
-#   evals     console: starter cases for a new agent run through the voice agent (task success, containment,
-#             cost per conversation), the agent publishes with its evaluation; a version that breaks the
-#             tool is refused (422 eval_regression) and the published version stays; the report lists it
-#   isolation another company sees none of this company's usage
-#   tests/phase2q_test.sh               all checks in order (each builds on the one before)
-# Run as the stack's owner (docker access). Signs in as the platform admin from secrets/web-admin-logins.txt
-# (read by this script only); gateway tokens come from secrets/acd-dev-keys/devtoken. Restarts the AI gateway
-# once (durable). No call is placed and nothing is sent outside the appliance.
+# ZenConnect Phase 2q: copilot actions that need a supervisor (build plan P2-11 with P3-04, ADR 0023 section 9,
+# migration 082). The company requires a supervisor's approval when an agent changes a case. The agent runs
+# update_case from the agent desktop: conv-intel files a request instead of refusing it; a supervisor approves
+# (it runs for the agent on the real AI gateway and the sandbox connector) or refuses; a request nobody answers
+# expires by itself. A conversation is fed through conv-intel's API as the phone system would (no phone line).
+# Offline: synthetic sandbox records; nothing leaves the stack.
+#   request   the agent's run waits for approval (with the time left); the case is unchanged; supervisors list it
+#             with its fields, an agent cannot list or decide, a company admin is not an approver for this rule
+#   approve   a supervisor approves: it runs once for the agent with the supervisor's approval (integrations' audit
+#             names the agent), the case changes, the run says who approved; a second decision gets 409
+#   refuse    a second request refused with a note: nothing runs, the agent's run says why
+#   expire    a third request nobody answers expires by itself within the wait (COPILOT_APPROVAL_WAIT_S) + 15 s,
+#             nothing runs; deciding it afterwards gets 409 (takes about two minutes)
+#   audit     requested x3, approved, refused, expired audit rows with the right actors, no arguments; the request
+#             rows keep no arguments once decided
+#   isolation another company sees no request and cannot decide one (404)
+#   tests/phase2q_test.sh                all checks (in order)
+#   tests/phase2q_test.sh request approve refuse audit     without the two-minute expiry
+# Tenant acme. Cleanup: the case change (undone), the company permission rows for update_case, the sandbox
+# connection, the conversation (its requests go with it), a temporary agent link. Run as the stack's owner.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 COMPOSE_DIR="$ROOT/deploy/compose"
 DC=(docker compose -f "$COMPOSE_DIR/docker-compose.yml")
+CI=http://127.0.0.1:8102/api/v1
 WORK=$(mktemp -d /tmp/zen_p2q.XXXXXX)
 set -a; . "$COMPOSE_DIR/.env"; set +a
-LOGINS="$COMPOSE_DIR/secrets/web-admin-logins.txt"
-KEYS="$COMPOSE_DIR/secrets/acd-dev-keys"
-WA=http://127.0.0.1:8090/api/v1
-GWB=http://127.0.0.1:8091
-VA=http://127.0.0.1:8101/api/v1
 
-ALL=(durable rules budget handover company evals isolation)
+ALL=(request approve refuse expire audit isolation)
 CHECKS=("$@"); [ ${#CHECKS[@]} -eq 0 ] && CHECKS=("${ALL[@]}")
 declare -a SUMMARY=(); FAILED=0
 pass() { SUMMARY+=("PASS ($1) $2"); echo "PASS ($1) $2"; }
 fail() { SUMMARY+=("FAIL ($1) $2"); echo "FAIL ($1) $2"; FAILED=1; }
 info() { echo "     $*"; }
-sql() { "${DC[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -qtAX "$@"; }
 
-TID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-OTHER=$(python3 -c 'import uuid; print(uuid.uuid4())')
-SLUG="zz-aiplat-${TID:0:8}"
-JAR="$WORK/jar"
-EVAL_AGENT=zz_eval
+admin_sql() { "${DC[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtAX -c "$1" </dev/null; }
+TA=$(admin_sql "SELECT id FROM tenants WHERE sip_domain = 'acme.local'")
+TG=$(admin_sql "SELECT id FROM tenants WHERE sip_domain = 'globex.local'")
+DEVTOKEN="$COMPOSE_DIR/secrets/acd-dev-keys/devtoken"
+tok() { "$DEVTOKEN" -keys "$COMPOSE_DIR/secrets/acd-dev-keys" -tid "$1" -sub "$3" -roles "$2" -aud "${4:-conv-intel}"; }
+call() {  # method url token [json] -> body on stdout, status in $WORK/code
+  curl -s -o "$WORK/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $3" -H 'Content-Type: application/json' \
+    -H 'X-Requested-With: zenconnect' ${4:+--data-binary "$4"} "$2" > "$WORK/code"
+  cat "$WORK/body"
+}
+code() { cat "$WORK/code"; }
+INT="http://127.0.0.1:8095/api/v1/tenants/$TA/integrations"
+GW="http://127.0.0.1:8091/api/v1/tenants/$TA"
 
-tok() { "$KEYS/devtoken" -keys "$KEYS" -tid "${3:-$TID}" -sub "$2" -roles "$1" -aud "${4:-ai-gateway}"; }
-ADMIN=$(tok tenant_admin zc-test-admin); SUP=$(tok supervisor zc-test-sup)
-gw() {  # method path token [json] -> body in $WORK/gw.json, prints the HTTP status
-  curl -s -m 30 -X "$1" -H "Authorization: Bearer $3" -H 'Content-Type: application/json' -o "$WORK/gw.json" -w '%{http_code}' \
-    ${4:+--data-binary "$4"} "$GWB/api/v1/tenants/${TENANT:-$TID}$2"
-}
-chat() {  # agent_id [conversation] -> HTTP status (body in $WORK/gw.json)
-  gw POST /ai/chat "$ADMIN" "$(jq -nc --arg a "$1" --arg c "${2:-p2q-$RANDOM$RANDOM}" \
-    '{conversation_id: $c, route: "voice-fast", messages: [{role: "user", content: "hello"}], context: {agent_id: $a}}')"
-}
-console() {  # method path [json] -> body in $WORK/out.json, prints the HTTP status
-  curl -s -m 60 -X "$1" -b "$JAR" -H 'Content-Type: application/json' -H 'X-Requested-With: zenconnect' \
-    -o "$WORK/out.json" -w '%{http_code}' ${3:+--data-binary "$3"} "$WA/tenants/$TID$2"
-}
-budgets() { gw PUT /ai/budgets "$ADMIN" "{\"budgets\": $1}"; }
-wait_gateway() { local i; for ((i = 0; i < 60; i++)); do curl -sf "$GWB/healthz" >/dev/null && return 0; sleep 1; done; return 1; }
+# The agent: an ACD agent with a web user, and the extension it answers on (linked for the test if none is).
+LINKED=""
+agent_row() { admin_sql "SELECT a.user_id, s.username FROM acd_agents a JOIN sip_subscribers s ON s.id = a.sip_subscriber_id
+  WHERE a.tenant_id = '$TA' AND a.user_id IS NOT NULL ORDER BY s.username LIMIT 1" | tr '|' ' '; }
+read -r AGENT_USER EXT <<<"$(agent_row)"
+if [ -z "${EXT:-}" ]; then
+  LINKED=$(admin_sql "UPDATE acd_agents SET user_id = (SELECT id FROM web_users WHERE tenant_id = '$TA' ORDER BY created_at LIMIT 1)
+    WHERE id = (SELECT id FROM acd_agents WHERE tenant_id = '$TA' AND user_id IS NULL ORDER BY id LIMIT 1) RETURNING id")
+  read -r AGENT_USER EXT <<<"$(agent_row)"
+fi
+[ -n "${EXT:-}" ] || { echo "no ACD agent on acme"; exit 1; }
+AGENT=$(tok "$TA" agent "$AGENT_USER")
+FEED=$(tok "$TA" tenant_admin service:pbx)
+INT_ADMIN=$(tok "$TA" tenant_admin zc-test-admin integrations)
+INT_SUP=$(tok "$TA" supervisor 00000000-0000-4000-8000-00000000002e integrations)
+SUP_ID=00000000-0000-4000-8000-00000000003a
+SUP=$(tok "$TA" supervisor "$SUP_ID")
+APPR="$CI/tenants/$TA/copilot/approvals"
+INT_READ=$(tok "$TA" agent service:voice-agent integrations)
+GW_ADMIN=$(tok "$TA" tenant_admin zc-test-admin ai-gateway)
+CALL="p2q-$(date +%s)-$RANDOM"
+ACT="$CI/tenants/$TA/conversations/$CALL/actions"
 
+CONN=""; CASE_RUN=""
 cleanup() {
-  [ -n "${PUBLISHED:-}" ] && console POST "/ai-agents/$EVAL_AGENT/archive" '{}' >/dev/null 2>&1
-  sql -c "DELETE FROM tenants WHERE id = '$TID'" >/dev/null </dev/null
+  [ -n "$CASE_RUN" ] && call POST "$INT/tools/runs/$CASE_RUN/undo" "$INT_SUP" '{}' >/dev/null
+  call PUT "$GW/ai/permissions/update_case" "$GW_ADMIN" '{"rules":[]}' >/dev/null
+  [ -n "$CONN" ] && call DELETE "$INT/connections/$CONN" "$INT_ADMIN" >/dev/null
+  admin_sql "DELETE FROM insight_conversations WHERE tenant_id = '$TA' AND call_id = '$CALL'" >/dev/null
+  [ -n "$LINKED" ] && admin_sql "UPDATE acd_agents SET user_id = NULL WHERE id = '$LINKED'" >/dev/null
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT
+CONN=$(call POST "$INT/connections" "$INT_ADMIN" "{\"connector\":\"sandbox\",\"name\":\"p2q sandbox $$\",\"config\":{}}" | jq -r '.id // empty')
+[ -n "$CONN" ] || { echo "sandbox connection not created: $(code) $(cat "$WORK/body")"; exit 1; }
+R=$(call PUT "$GW/ai/permissions/update_case" "$GW_ADMIN" \
+  '{"rules":[{"actor":"role:agent","effect":"approve","approver_roles":["supervisor"],"note":"p2q: case changes by agents need a supervisor"}]}')
+[ "$(code)" = 200 ] || { echo "permission row not saved: $(code) $R"; exit 1; }
+info "tenant acme=$TA agent extension=$EXT${LINKED:+ (linked to a web user for the test)} sandbox $CONN call $CALL"
+AUDIT0=$(admin_sql "SELECT coalesce(max(id), 0) FROM audit_log")
+case_field() { call POST "$INT/tools/get_record/invoke" "$INT_READ" "{\"arguments\":{\"object\":\"case\",\"id\":\"$1\"}}" | jq -r ".result.record.fields.$2 // \"-\""; }
 
-pw=$(awk -v e="admin@zenconnect.local" '{for (i = 1; i < NF; i++) if ($i == e) print $(i + 1)}' "$LOGINS" 2>/dev/null | head -1)
-[ -n "$pw" ] || { echo "no platform admin login in $LOGINS"; exit 1; }
-code=$(jq -nc --arg e admin@zenconnect.local --arg p "$pw" '{email: $e, password: $p}' |
-  curl -s -c "$JAR" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H 'X-Requested-With: zenconnect' --data-binary @- "$WA/auth/login")
-unset pw
-[ "$code" = 200 ] || { echo "platform admin sign-in failed ($code)"; exit 1; }
-sql >/dev/null <<SQL || { echo "setup failed"; exit 1; }
-INSERT INTO tenants (id, slug, name, sip_domain) VALUES ('$TID', '$SLUG', 'AI platform test', '$SLUG.test');
-INSERT INTO acd_queues (tenant_id, name, display_name, number) VALUES ('$TID', 'zz_support', 'AI platform test queue', '8001');
-SQL
-info "synthetic company $TID ($SLUG)"
+say() {  # i speaker text
+  local body
+  body=$(jq -nc --arg s "$2" --arg t "$3" --arg e "$EXT" --argjson i "$1" \
+    '{speaker:$s, text:$t, lang:"en", start_ms:($i*3000), end_ms:($i*3000+2500)} +
+     (if $i == 0 then {conversation:{channel:"voice", agent_extension:$e, queue_id:"support", direction:"inbound"}} else {} end)')
+  call POST "$CI/tenants/$TA/conversations/$CALL/segments" "$FEED" "$body" >/dev/null
+  [ "$(code)" = 201 ] || info "segment $1: $(code) $(cat "$WORK/body")"
+}
+run() { call POST "$ACT" "${2:-$AGENT}" "$1"; }
 
-check_durable() {
-  local codes=() i rows c u r csv bad=()
-  for i in 1 2; do codes+=("$(chat zz_one)"); done
-  codes+=("$(chat zz_two)")
-  for ((i = 0; i < 20; i++)); do
-    rows=$(sql -c "SELECT coalesce(sum(requests), 0) || '/' || coalesce(sum(requests) FILTER (WHERE agent_id = 'zz_one'), 0) FROM ai_usage_daily WHERE tenant_id = '$TID'" </dev/null)
-    [ "$rows" = 3/2 ] && break; sleep 0.5
+
+CASE=CS-7001
+NOTE="p2q copilot note $$"
+ask() {  # status -> the agent's run (needs_approval, filed)
+  run "{\"tool\":\"update_case\",\"arguments\":{\"case_id\":\"$CASE\",\"status\":\"$1\",\"note\":\"$NOTE\"},\"customer_confirmed\":true}"
+}
+target_status() { [ "$(case_field "$CASE" status)" = pending ] && echo open || echo pending; }
+decide() { call POST "$APPR/$1/decision" "${3:-$SUP}" "$2"; }
+
+check_request() {
+  local before r mid l bad=()
+  say 0 customer "Hello, please update my case $CASE, the problem is solved."
+  before=$(case_field "$CASE" status); WANT=$(target_status)
+  r=$(ask "$WANT")
+  A1=$(jq -r '.approval.id // empty' <<<"$r")
+  mid=$(case_field "$CASE" status)
+  l=$(call GET "$APPR" "$SUP")
+  info "run $(code) $(jq -c '{status, summary, reason, approval: (.approval | {id, status, expires_at, approver_roles})}' <<<"$r"); case $before -> $mid"
+  [ "$(jq -r .status <<<"$r")" = needs_approval ] && [ -n "$A1" ] || bad+=("run not filed: $r")
+  jq -e '.reason | test("Sent to a supervisor")' <<<"$r" >/dev/null || bad+=("reason")
+  [ "$mid" = "$before" ] || bad+=("case changed before approval")
+  jq -e --arg id "$A1" --arg ws "$WANT" '.items | any(.id == $id and .arguments.case_id == "CS-7001" and .arguments.status == $ws and .approver_roles == ["supervisor"])' <<<"$l" >/dev/null \
+    || bad+=("supervisor list: ${l:0:200}")
+  local left; left=$(jq -r --arg id "$A1" '.items[] | select(.id == $id) | .expires_at' <<<"$l")
+  call GET "$APPR" "$AGENT" >/dev/null; local ag=$(code)
+  decide "$A1" '{"approved":true}' "$(tok "$TA" tenant_admin 00000000-0000-4000-8000-00000000003b)" >/dev/null; local ad=$(code)
+  info "supervisor list wait_s=$(jq -r .wait_s <<<"$l") expires_at=$left; agent lists: $ag; company admin decides: $ad"
+  [ "$ag" = 403 ] || bad+=("agent listed: $ag")
+  [ "$ad" = 403 ] || bad+=("company admin decided: $ad")
+  if [ ${#bad[@]} -eq 0 ]; then pass request "the agent's update_case waits for a supervisor (case unchanged); supervisors see it with its fields; agents cannot list, a company admin cannot decide"
+  else fail request "${bad[*]}"; fi
+}
+
+check_approve() {
+  local t0 r ms after aud bad=()
+  [ -n "${A1:-}" ] || { fail approve "no request (run request first)"; return; }
+  t0=$(date +%s%3N)
+  r=$(decide "$A1" '{"approved":true}')
+  ms=$(( $(date +%s%3N) - t0 ))
+  CASE_RUN=$(jq -r '.run.run_id // empty' <<<"$r")
+  after=$(case_field "$CASE" status)
+  aud=$(admin_sql "SELECT detail->>'on_behalf_of' FROM audit_log WHERE id > $AUDIT0 AND tenant_id = '$TA' AND action = 'ai.action.executed'
+    AND detail->>'tool' = 'update_case' AND detail->>'run_id' = '${CASE_RUN:-none}'")
+  info "$(code) in $ms ms: $(jq -c '{approval: (.approval | {status, decided_role}), run: (.run | {status, summary, by, approved_by, run_id})}' <<<"$r"); case -> $after; integrations audit on_behalf_of=$aud"
+  [ "$(jq -r .approval.status <<<"$r")" = approved ] && [ "$(jq -r .run.status <<<"$r")" = succeeded ] || bad+=("not run: $r")
+  [ "$(jq -r .run.by <<<"$r")" = "$AGENT_USER" ] && [ "$(jq -r .run.approved_by <<<"$r")" = "$SUP_ID" ] || bad+=("run people")
+  [ -n "$CASE_RUN" ] && [ "$after" = "$WANT" ] || bad+=("case $after, want $WANT")
+  [ "$aud" = "$AGENT_USER" ] || bad+=("integrations audit on_behalf_of=$aud")
+  decide "$A1" '{"approved":false}' >/dev/null; local again=$(code)
+  [ "$again" = 409 ] || bad+=("second decision $again")
+  if [ ${#bad[@]} -eq 0 ]; then pass approve "approved in $ms ms: ran once for the agent (run $CASE_RUN, case $WANT), the run names the approver, integrations' audit names the agent; a second decision 409"
+  else fail approve "${bad[*]}"; fi
+}
+
+check_refuse() {
+  local before r a run after bad=()
+  before=$(case_field "$CASE" status)
+  r=$(ask "$(target_status)"); a=$(jq -r '.approval.id // empty' <<<"$r")
+  run=$(decide "$a" '{"approved":false,"note":"The customer is not verified yet"}')
+  after=$(case_field "$CASE" status)
+  info "$(code) $(jq -c '{approval: .approval.status, run: (.run | {status, reason})}' <<<"$run"); case $before -> $after"
+  [ -n "$a" ] && [ "$(jq -r .approval.status <<<"$run")" = refused ] && [ "$(jq -r .run.status <<<"$run")" = refused ] || bad+=("$run")
+  jq -e '.run.reason | test("A supervisor refused this") and test("not verified")' <<<"$run" >/dev/null || bad+=("reason")
+  [ "$after" = "$before" ] || bad+=("case changed")
+  if [ ${#bad[@]} -eq 0 ]; then pass refuse "refused with a note: nothing ran, the agent's run says a supervisor refused and why"
+  else fail refuse "${bad[*]}"; fi
+}
+
+check_expire() {
+  local before r a wait n=0 st after bad=()
+  before=$(case_field "$CASE" status)
+  r=$(ask "$(target_status)"); a=$(jq -r '.approval.id // empty' <<<"$r")
+  wait=$(call GET "$APPR" "$SUP" | jq -r '.wait_s // 120')
+  info "request $a filed; waiting up to $((wait + 15)) s for it to expire by itself (nobody lists it meanwhile)"
+  while :; do
+    st=$(admin_sql "SELECT status FROM insight_copilot_approvals WHERE id = '$a'")
+    [ "$st" != pending ] || [ $((n += 5)) -gt $((wait + 15)) ] && break
+    sleep 5
   done
-  info "chat answers ${codes[*]}; stored requests total/zz_one: $rows"
-  [ "${codes[*]}" = "200 200 200" ] || bad+=("chat ${codes[*]}")
-  [ "$rows" = 3/2 ] || bad+=("stored $rows")
-  # A priced turn as a provider would bill it (the mock model is free), so spend survives the restart too.
-  sql -c "INSERT INTO ai_usage_daily (tenant_id, day, agent_id, feature, route, provider, model, requests, input_tokens, output_tokens, cost_usd)
-          VALUES ('$TID', (now() AT TIME ZONE 'UTC')::date, 'zz_one', 'voice_agent', 'p2q-seed', 'p2q', 'seed', 1, 1000, 100, 5)" </dev/null >/dev/null
-  "${DC[@]}" restart ai-gateway >/dev/null 2>&1
-  wait_gateway || bad+=("gateway did not come back")
-  c=$(gw GET /ai/usage "$SUP"); u=$(cat "$WORK/gw.json")
-  info "after restart: $c $(jq -c '{requests, cost_usd, durable, today: (.today | {cost_usd, by_agent})}' <<<"$u" 2>/dev/null)"
-  jq -e '.requests == 4 and .durable == true and .today.by_agent.zz_one == 5 and .cost_usd == 5' <<<"$u" >/dev/null || bad+=("usage after restart: $u")
-  c=$(gw GET "/ai/usage/report?group=agent" "$SUP"); r=$(cat "$WORK/gw.json")
-  info "report by agent: $(jq -c '[.items[] | {agent_id, requests, cost_usd}]' <<<"$r" 2>/dev/null)"
-  jq -e '[.items[] | select(.agent_id == "zz_one")][0].requests == 3 and .total.requests == 4' <<<"$r" >/dev/null || bad+=("report: $r")
-  csv=$(curl -s -H "Authorization: Bearer $SUP" "$GWB/api/v1/tenants/$TID/ai/usage/report?group=detail&format=csv")
-  head -1 <<<"$csv" | grep -q '^day,agent_id,feature,route,provider,model,requests' || bad+=("csv header")
-  grep -q ',zz_one,voice_agent,p2q-seed,p2q,seed,1,0,1000,100,5.000000$' <<<"$csv" || bad+=("csv row: $csv")
-  if [ ${#bad[@]} -eq 0 ]; then pass durable "usage per agent stored, kept across a gateway restart, report and CSV match"
-  else fail durable "${bad[*]}"; fi
+  local runst; runst=$(admin_sql "SELECT c.status || ' / ' || c.reason FROM insight_copilot_approvals p JOIN insight_copilot_actions c ON c.id = p.copilot_action_id WHERE p.id = '$a'")
+  decide "$a" '{"approved":true}' >/dev/null; local late=$(code)
+  after=$(case_field "$CASE" status)
+  info "status $st after about $n s; run: $runst; late approval $late; case $before -> $after"
+  [ "$st" = expired ] || bad+=("status $st")
+  [[ "$runst" == "refused / Nobody approved this in time"* ]] || bad+=("run $runst")
+  [ "$late" = 409 ] || bad+=("late approval $late")
+  [ "$after" = "$before" ] || bad+=("case changed")
+  if [ ${#bad[@]} -eq 0 ]; then pass expire "unanswered for ${wait} s: expired by itself (about $n s), nothing ran, the agent's run says so, a late approval 409"
+  else fail expire "${bad[*]}"; fi
 }
 
-check_rules() {
-  local s v
-  s=$(gw PUT /ai/budgets "$SUP" '{"budgets": []}')
-  v=$(budgets '[{"scope": "agent", "scope_id": "", "daily_usd": 1}, {"scope": "company", "daily_usd": -1}]')
-  info "supervisor PUT -> $s; wrong budgets -> $v $(jq -c '[.errors[]?.field // .errors[]?]' "$WORK/gw.json" 2>/dev/null)"
-  if [ "$s" = 403 ] && [ "$v" = 422 ]; then pass rules "only company admins set budgets; wrong ones refused"
-  else fail rules "supervisor=$s invalid=$v"; fi
-}
-
-check_budget() {
-  local p one two hits bad=()
-  p=$(budgets '[{"scope": "agent", "scope_id": "zz_one", "daily_usd": 1, "action": "stop"}]')
-  one=$(chat zz_one); cp "$WORK/gw.json" "$WORK/one.json"
-  two=$(chat zz_two)
-  info "budget saved $p; zz_one -> $one $(jq -c '{code, fallback, budget: (.budget // null), resets_at}' "$WORK/one.json"); zz_two -> $two"
-  [ "$p" = 200 ] || bad+=("save $p")
-  { [ "$one" = 429 ] && jq -e '.code == "daily_budget_exceeded" and .fallback.action == "human_queue"' "$WORK/one.json" >/dev/null; } || bad+=("zz_one not stopped")
-  [ "$two" = 200 ] || bad+=("zz_two $two")
-  chat zz_one >/dev/null
-  hits=$(sql -c "SELECT kind || ':' || count(*) FROM ai_budget_hits WHERE tenant_id = '$TID' AND scope = 'agent' AND scope_id = 'zz_one' GROUP BY kind" </dev/null | tr '\n' ' ')
-  info "budget hits: $hits"
-  grep -q 'stopped:1' <<<"$hits" || bad+=("hits $hits")
-  if [ ${#bad[@]} -eq 0 ]; then pass budget "a used-up agent budget sends its turns to people (429 human_queue); other agents go on"
-  else fail budget "${bad[*]}"; fi
-}
-
-check_handover() {
-  local vt def r cid b
-  vt=$(tok supervisor zc-test-sup "$TID" voice-agent)
-  def='{"name":"P2Q budget agent","profile":"appliance","instructions":"Help callers.","languages":["en"],"default_language":"en",
-        "greeting":{"en":"Hello from the budget test."},"handoff":{"queue":"zz_support"}}'
-  r=$(curl -s -m 60 -X POST -H "Authorization: Bearer $vt" -H 'Content-Type: application/json' \
-    --data-binary "{\"agent_id\":\"zz_one\",\"version\":\"p2q\",\"definition\":$def}" "$VA/tenants/$TID/voice/test-calls")
-  cid=$(jq -r '.test_call_id // empty' <<<"$r")
-  b=$(curl -s -m 60 -X POST -H "Authorization: Bearer $vt" -H 'Content-Type: application/json' --data-binary '{"text":"I need help with my order"}' \
-    "$VA/tenants/$TID/voice/test-calls/$cid/say")
-  info "test call $cid: $(jq -c '{state, result, last: ([.transcript[] | select(.role == "agent") | .text] | last)}' <<<"$b" 2>/dev/null)"
-  curl -s -m 30 -X POST -H "Authorization: Bearer $vt" -H 'Content-Type: application/json' -d '{}' "$VA/tenants/$TID/voice/test-calls/$cid/end" >/dev/null
-  if [ -n "$cid" ] && jq -e '(.result.outcome == "handoff") or (.state == "handoff") or (.result.handoff_reason != null)' <<<"$b" >/dev/null; then
-    pass handover "the voice agent hands the caller to a person when the agent's budget is used up"
-  else fail handover "start=$r say=$b"; fi
-}
-
-check_company() {
-  local p f two back again bad=()
-  p=$(budgets '[{"scope": "company", "daily_usd": 2, "action": "stop"}]')
-  gw GET /ai/features "$SUP" >/dev/null; f=$(cat "$WORK/gw.json")
-  two=$(chat zz_two)
-  info "company budget $p; features: $(jq -c '{budget_stopped: (.budget_stopped | {daily_usd, spent_usd}), off: [.features[] | select(.off_by == "budget") | .id]}' <<<"$f" 2>/dev/null); zz_two -> $two"
-  [ "$p" = 200 ] || bad+=("save $p")
-  jq -e '.budget_stopped.stopped == true and ([.features[] | select(.id == "voice_agent")][0] | .enabled == false and .off_by == "budget")' <<<"$f" >/dev/null || bad+=("features $f")
-  [ "$two" = 429 ] || bad+=("zz_two $two")
-  back=$(budgets '[]')
-  gw GET /ai/features "$SUP" >/dev/null; f=$(cat "$WORK/gw.json")
-  again=$(chat zz_one)
-  info "budgets removed $back; budget stop shown: $(jq -c '.budget_stopped // "none"' <<<"$f"); zz_one -> $again"
-  jq -e '.budget_stopped == null and ([.features[] | select(.off_by == "budget")] | length == 0)' <<<"$f" >/dev/null || bad+=("features after $f")
-  [ "$again" = 200 ] || bad+=("zz_one after $again")
-  if [ ${#bad[@]} -eq 0 ]; then pass company "a used-up company budget turns the AI off until the budgets change"
-  else fail company "${bad[*]}"; fi
-}
-
-definition() {  # tool name
-  jq -nc --arg t "$1" '{name: "P2Q evaluation agent", profile: "appliance", instructions: "Help callers with their orders.",
-    languages: ["en"], default_language: "en", greeting: {en: "Hello from the evaluation test."},
-    tools: [{name: $t, description: "Look up an order", parameters: {type: "object", properties: {order_id: {type: "string"}}},
-             executor: {type: "mock", result: {status: "shipped"}}}],
-    handoff: {queue: "zz_support"}, outcomes: {resolved: {type: "hangup"}}}'
-}
-wait_runs() {  # until no run of the agent is queued or running (max 180 s); leaves the list in $WORK/out.json
-  local i; for ((i = 0; i < 180; i++)); do
-    console GET "/ai-agents/$EVAL_AGENT/eval-runs" >/dev/null
-    jq -e '[.items[] | select(.status == "queued" or .status == "running")] | length == 0' "$WORK/out.json" >/dev/null && return 0
-    sleep 1
-  done; return 1
-}
-
-check_evals() {
-  local c s r p v2 b rep bad=()
-  c=$(console POST /ai-agents "$(jq -nc --arg a "$EVAL_AGENT" --argjson d "$(definition lookup_order)" '{agent_id: $a, definition: $d}')")
-  s=$(console POST "/ai-agents/$EVAL_AGENT/eval-cases/starter" '{}'); info "agent $c; starter cases $s: $(jq -c '[.items[] | .name]' "$WORK/out.json")"
-  [ "$s" = 201 ] || bad+=("starter $s")
-  wait_runs || bad+=("first run did not finish")
-  r=$(jq -c '.items[0] | {version, trigger, status, cases_total, cases_passed, task_success_pct, containment_pct, cost_per_conversation_usd, error}' "$WORK/out.json")
-  info "first run: $r"
-  jq -e '.status == "done" and .cases_total >= 2 and .task_success_pct == 100 and (.containment_pct | type == "number") and (.cost_per_conversation_usd | type == "number")' <<<"$r" >/dev/null || bad+=("run $r")
-  p=$(console POST "/ai-agents/$EVAL_AGENT/publish" '{}')
-  info "publish -> $p $(jq -c '.evaluation // .code' "$WORK/out.json")"
-  if [ "$p" = 200 ] && jq -e '.evaluation.task_success_pct == 100' "$WORK/out.json" >/dev/null; then PUBLISHED=1; else bad+=("publish $p"); fi
-  # Version 2 renames the tool: the starter case that asks for lookup_order fails, task success drops.
-  v2=$(console PUT "/ai-agents/$EVAL_AGENT/draft" "$(jq -nc --argjson d "$(definition find_parcel)" '{definition: $d}')")
-  wait_runs || bad+=("change run did not finish")
-  r=$(jq -c '[.items[] | select(.version == 2 and .trigger == "change")][0] | {status, task_success_pct, baseline_version, baseline_success_pct, regression}' "$WORK/out.json")
-  b=$(console POST "/ai-agents/$EVAL_AGENT/publish" '{}')
-  info "draft 2 $v2; its run $r; publish -> $b $(jq -r '.code + ": " + .detail' "$WORK/out.json")"
-  jq -e '.status == "done" and .regression == true and .baseline_version == 1' <<<"$r" >/dev/null || bad+=("v2 run $r")
-  [ "$b" = 422 ] && [ "$(jq -r .code "$WORK/out.json")" = eval_regression ] || bad+=("v2 publish $b")
-  console GET "/ai-agents/$EVAL_AGENT" >/dev/null
-  [ "$(jq -r .published_version "$WORK/out.json")" = 1 ] || bad+=("published moved")
-  console GET "/ai-evals/report" >/dev/null 2>&1; rep=$(cat "$WORK/out.json")
-  info "report: $(jq -c . <<<"$rep" | cut -c1-300)"
-  grep -q "$EVAL_AGENT" <<<"$rep" || bad+=("report")
-  if [ ${#bad[@]} -eq 0 ]; then pass evals "cases run on the voice agent; a version that does worse than the live one cannot be published"
-  else fail evals "${bad[*]}"; fi
+check_audit() {
+  local acts left bad=()
+  acts=$(admin_sql "SELECT string_agg(action || '@' || CASE WHEN actor_user_id::text = '$AGENT_USER' THEN 'agent' WHEN actor_user_id::text = '$SUP_ID' THEN 'sup'
+      WHEN actor_user_id IS NULL THEN 'system' ELSE 'other' END, ',' ORDER BY id)
+    FROM audit_log WHERE id > $AUDIT0 AND tenant_id = '$TA' AND action LIKE 'copilot.approval.%' AND target = 'conversation/$CALL'")
+  local args; args=$(admin_sql "SELECT count(*) FROM audit_log WHERE id > $AUDIT0 AND tenant_id = '$TA' AND action LIKE 'copilot.%' AND detail::text LIKE '%$NOTE%'")
+  left=$(admin_sql "SELECT count(*) FROM insight_copilot_approvals p JOIN insight_conversations v ON v.id = p.conversation_id
+    WHERE v.tenant_id = '$TA' AND v.call_id = '$CALL' AND p.status <> 'pending' AND p.arguments IS NOT NULL")
+  info "audit: $acts; rows with the arguments: $args; decided requests still holding arguments: $left"
+  local want="copilot.approval.requested@agent,copilot.approval.approved@sup,copilot.approval.requested@agent,copilot.approval.refused@sup"
+  [[ " ${CHECKS[*]} " == *" expire "* ]] && want="$want,copilot.approval.requested@agent,copilot.approval.expired@system"
+  [ "$acts" = "$want" ] || bad+=("audit $acts")
+  [ "$args" = 0 ] || bad+=("arguments in $args audit rows")
+  [ "$left" = 0 ] || bad+=("$left decided requests keep arguments")
+  if [ ${#bad[@]} -eq 0 ]; then pass audit "every request and decision audited with the right person (agent, supervisor, system for expiry); no arguments kept once decided"
+  else fail audit "${bad[*]}"; fi
 }
 
 check_isolation() {
-  local c; c=$(TENANT=$OTHER gw GET "/ai/usage/report?group=agent" "$(tok supervisor zc-test-other "$OTHER")")
-  info "another company's report: $c $(jq -c '{items: (.items | length), total: .total.requests}' "$WORK/gw.json")"
-  if [ "$c" = 200 ] && jq -e '(.items | length) == 0' "$WORK/gw.json" >/dev/null; then pass isolation "another company sees none of this usage"
-  else fail isolation "$c $(cat "$WORK/gw.json")"; fi
+  local g d
+  call GET "$CI/tenants/$TG/copilot/approvals" "$(tok "$TG" supervisor 00000000-0000-4000-8000-00000000003c)" > "$WORK/g.json"; g=$(code)
+  r=$(ask "$(target_status)"); local a; a=$(jq -r '.approval.id // empty' <<<"$r")
+  call POST "$CI/tenants/$TG/copilot/approvals/$a/decision" "$(tok "$TG" supervisor 00000000-0000-4000-8000-00000000003c)" '{"approved":true}' >/dev/null; d=$(code)
+  local st; st=$(admin_sql "SELECT status FROM insight_copilot_approvals WHERE id = '$a'")
+  info "globex lists $g ($(jq -c '[.items[]?.call_id]' "$WORK/g.json")), decides acme's request: $d; request still $st"
+  decide "$a" '{"approved":false,"note":"p2q cleanup"}' >/dev/null
+  if [ "$g" = 200 ] && ! grep -q "$CALL" "$WORK/g.json" && [ "$d" = 404 ] && [ "$st" = pending ]; then
+    pass isolation "another company does not see the request and cannot decide it (404)"
+  else fail isolation "list $g decide $d status $st"; fi
 }
 
 for c in "${CHECKS[@]}"; do "check_$c"; done

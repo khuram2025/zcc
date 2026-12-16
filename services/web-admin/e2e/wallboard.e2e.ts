@@ -60,6 +60,13 @@ const approvalSession = () => ({
     reasons: ["Refunds over 100 AED need a supervisor"], approver_roles: ["supervisor"], requested_at: new Date(Date.now() - 20_000).toISOString(), timeout_s: 90 }] : [],
 });
 
+// P2-11: a human agent's copilot action waiting for a supervisor (conv-intel's GET copilot/approvals shape).
+let pendingCopilot = false;
+const copilotDecisions: unknown[] = [];
+const copilotRequests = () => pendingCopilot ? [{ id: "0193a1f2-0000-7000-8000-00000000c001", call_id: "call-12", agent_extension: "2001", tool: "update_case",
+  arguments: { case_id: "CS-7001", status: "resolved" }, reasons: ["Case changes need a supervisor"], approver_roles: ["supervisor"], status: "pending",
+  created_at: new Date(Date.now() - 10_000).toISOString(), expires_at: new Date(Date.now() + 110_000).toISOString() }] : [];
+
 function serve(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(DIST, "index.html"))) throw new Error("dist/web is missing: run npm run build first");
   const srv = createServer((req, res) => {
@@ -67,7 +74,14 @@ function serve(): Promise<{ url: string; close: () => void }> {
     if (path.startsWith("/api/")) {
       const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (path === "/api/v1/auth/session") return json(200, session);
-      if (path === "/api/v1/services") return json(200, { items: [{ name: "voice-agent", available: true }, { name: "reporting", available: true }] });
+      if (path === "/api/v1/services") return json(200, { items: [{ name: "voice-agent", available: true }, { name: "reporting", available: true }, { name: "conv-intel", available: true }] });
+      if (path === `/api/v1/svc/conv-intel/tenants/${TID}/copilot/approvals`) return json(200, { items: copilotRequests(), wait_s: 120 });
+      if (path === `/api/v1/svc/conv-intel/tenants/${TID}/copilot/approvals/0193a1f2-0000-7000-8000-00000000c001/decision` && req.method === "POST") {
+        let b = "";
+        req.on("data", (c) => { b += c; });
+        req.on("end", () => { copilotDecisions.push(JSON.parse(b || "{}")); pendingCopilot = false; json(200, { approval: { status: "refused" }, run: null }); });
+        return;
+      }
       if (path === `/api/v1/svc/voice-agent/tenants/${TID}/voice/sessions`) return json(200, { items: [approvalSession()], next_cursor: null });
       if (path === `/api/v1/svc/voice-agent/tenants/${TID}/voice/sessions/sess-9/approvals/t-77` && req.method === "POST") {
         let b = "";
@@ -179,6 +193,19 @@ try {
     check(JSON.stringify(decisions) === JSON.stringify([{ by_header: "zenconnect", approved: true }]), "Approve sends approved=true to the voice agent", decisions);
     check(!(await page.getByTestId("approvals").count()), "the card goes once nothing waits");
     pendingApproval = true;
+
+    // P2-11: a human agent's copilot action joins the same card; Refuse answers conv-intel.
+    pendingApproval = false;
+    pendingCopilot = true;
+    await ap.waitFor({ timeout: 8000 });
+    const cpText = (await ap.innerText()).replace(/\s+/g, " ");
+    check(cpText.includes("An agent is waiting for your approval") && cpText.includes("Agent 2001 wants to update case (copilot action on a live call)")
+      && cpText.includes("case id: CS-7001 · status: resolved") && /\b1(0\d|1\d) s left, then it does not run/.test(cpText), "copilot request on the approvals card", cpText);
+    await ap.getByRole("button", { name: /^Refuse update case/ }).click();
+    await ap.waitFor({ state: "detached", timeout: 6000 }).catch(() => {});
+    check(JSON.stringify(copilotDecisions) === JSON.stringify([{ approved: false }]), "Refuse sends approved=false to conv-intel", copilotDecisions);
+    pendingApproval = true;
+    pendingCopilot = true;
     check(errors.length === 0, "no page errors", errors);
     await ctx.close();
   }

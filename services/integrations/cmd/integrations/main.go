@@ -37,6 +37,23 @@ func env(k, def string) string {
 	return def
 }
 
+// envDuration reads a Go duration ("1m", "45s"); "off" turns the feature off
+// (a negative value), empty gives def.
+func envDuration(k string, def time.Duration) time.Duration {
+	v := os.Getenv(k)
+	if v == "" {
+		return def
+	}
+	if v == "off" {
+		return -1
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Second {
+		return def
+	}
+	return d
+}
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if err := run(log); err != nil {
@@ -113,6 +130,7 @@ func run(log *slog.Logger) error {
 		Store: st, Registry: Registry(), Secrets: box, Bus: bus, Log: log,
 		HTTP:               netguard.Client(netguard.Options{AllowPrivate: allowPrivate}),
 		DefaultCountryCode: os.Getenv("INTEGRATIONS_DEFAULT_COUNTRY_CODE"),
+		HealthInterval:     envDuration("INTEGRATIONS_HEALTH_INTERVAL", 0),
 	})
 
 	// AI action grants (ADR 0023): the AI gateway's grant key only, never the bearer-token keys.
@@ -142,6 +160,7 @@ func run(log *slog.Logger) error {
 
 	go eng.RunWorker(ctx)
 	go eng.RunBackground(ctx)
+	go eng.RunHealth(ctx)
 	if nbus != nil {
 		go func() {
 			if err := nbus.ConsumeCalls(ctx, 32, eng.HandleCallEvent); err != nil && ctx.Err() == nil {

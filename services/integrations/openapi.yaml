@@ -262,6 +262,66 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/CallLog" } }
                   next_cursor: { type: [string, "null"] }
+  /api/v1/tenants/{tenant_id}/integrations/overview:
+    parameters: [{ $ref: "#/components/parameters/TenantId" }]
+    get:
+      summary: Integrations overview for the Integrations page (tenant_admin, supervisor; build plan P3-11)
+      description: |
+        Every connection with its health (status from the health check that runs every
+        health_interval_seconds; "disabled" for a switched-off connection), today's counts and the
+        number of events in each of the last 12 hours (oldest first, the current hour last). today
+        sums the company's day in tz (whole UTC hours); hours is the last 24 hours by actor
+        (ai = service tokens and grant holders, people = signed-in persons, system = screen pops and
+        call logs). Counts only: no record ids, numbers or content (migration 077).
+      parameters:
+        - { name: tz, in: query, description: "IANA time zone for today (default UTC)", schema: { type: string, example: Asia/Riyadh } }
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  time_zone: { type: string }
+                  health_interval_seconds: { type: integer, description: "0 when the health check is off" }
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        connector: { type: string }
+                        enabled: { type: boolean }
+                        status: { type: string, description: "unchecked, ok, unreachable, auth_failed, error or disabled" }
+                        status_detail: { type: string }
+                        last_checked_at: { type: [string, "null"], format: date-time }
+                        today: { $ref: "#/components/schemas/ActivityCounts" }
+                        hourly: { type: array, minItems: 12, maxItems: 12, items: { type: integer } }
+                  today:
+                    type: object
+                    properties:
+                      ai_actions: { type: integer }
+                      ai_reads: { type: integer }
+                      ai_writes: { type: integer }
+                      person_actions: { type: integer }
+                      screen_pops: { type: integer }
+                      approved: { type: integer }
+                      failed: { type: integer }
+                  hours:
+                    type: array
+                    minItems: 24
+                    maxItems: 24
+                    items:
+                      type: object
+                      properties:
+                        hour: { type: string, format: date-time }
+                        ai: { type: integer }
+                        people: { type: integer }
+                        system: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
   /api/v1/tenants/{tenant_id}/integrations/call_logs/{call_log_id}/retry:
     parameters:
       - { $ref: "#/components/parameters/TenantId" }
@@ -327,7 +387,7 @@ paths:
     get:
       summary: One run (supervisor, tenant_admin)
       responses:
-        "200": { description: "id, tool, status, connector, ref, conversation_id, source, undoable, undo_until, undone_at, undone_by, error, created_at" }
+        "200": { description: "id, tool, status, connector, ref, conversation_id, source, approved (a person approved it first), undoable, undo_until, undone_at, undone_by, error, created_at" }
         "404": { $ref: "#/components/responses/Problem" }
   /api/v1/tenants/{tenant_id}/integrations/tools/runs/{run_id}/undo:
     parameters:
@@ -366,6 +426,14 @@ components:
               items: { type: array, items: { $ref: "#/components/schemas/UserLink" } }
               next_cursor: { type: "null" }
   schemas:
+    ActivityCounts:
+      type: object
+      properties:
+        reads: { type: integer }
+        writes: { type: integer }
+        screen_pops: { type: integer }
+        failed: { type: integer }
+        approved: { type: integer, description: Write runs a person approved first (also counted in writes) }
     Problem:
       type: object
       properties:

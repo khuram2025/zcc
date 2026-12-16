@@ -277,7 +277,7 @@ func (s *Server) invokeTool(w http.ResponseWriter, r *http.Request) {
 	var run *store.ActionRun
 	if act.Kind == "write" {
 		got, created, err := s.Store.BeginActionRun(ctx, store.ActionRun{TenantID: tid, Tool: act.Name, IdempotencyKey: ic.IdempotencyKey,
-			ArgsSHA256: argsHash, ConversationID: ic.ConversationID, Source: source}, 2*time.Minute)
+			ArgsSHA256: argsHash, ConversationID: ic.ConversationID, Source: source, Approved: g != nil && len(g.Approvals) > 0}, 2*time.Minute)
 		if err != nil {
 			s.internal(w, r, err)
 			return
@@ -327,6 +327,7 @@ func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string
 			detail["undo_until"] = f.UndoUntil.Format(time.RFC3339)
 		}
 	}
+	s.countInvoke(tid, act, detail, o, err, g)
 	audit := "ai.action.executed"
 	if detail["dry_run"] == true {
 		audit = "ai.action.checked"
@@ -379,6 +380,34 @@ func (s *Server) finishInvoke(w http.ResponseWriter, r *http.Request, tid string
 			return
 		}
 		s.internal(w, r, err)
+	}
+}
+
+// countInvoke adds the call to the hourly activity counters behind the
+// Integrations overview (P3-11). Dry runs and refusals before the connected
+// system was reached are not counted.
+func (s *Server) countInvoke(tid string, act Action, detail map[string]any, o outcome, err error, g *grant.Claims) {
+	if s.Engine == nil || detail["dry_run"] == true {
+		return
+	}
+	actor := store.ActorAI
+	if g == nil {
+		src, _ := detail["source"].(string)
+		actor = engine.ActorOf(src)
+	}
+	switch {
+	case err == nil:
+		kind := store.ActRead
+		if act.Kind == "write" {
+			kind = store.ActWrite
+		}
+		s.Engine.Count(tid, o.ConnectionID, kind, actor)
+		if g != nil && len(g.Approvals) > 0 {
+			s.Engine.Count(tid, o.ConnectionID, store.ActApproved, actor)
+		}
+	case errors.Is(err, errArgs), errors.Is(err, engine.ErrBadPhone), errors.Is(err, errUndo):
+	default:
+		s.Engine.Count(tid, o.ConnectionID, store.ActFailed, actor)
 	}
 }
 

@@ -58,6 +58,14 @@ in front of the phone system.
   rate limits per action (429); results trimmed to 4 KB for the model. The `sandbox` connector keeps
   synthetic orders, bookings and cases in memory, with no network (`INTEGRATIONS_SANDBOX=0` hides it).
 
+- **Health and activity** (P3-11): every enabled connection is checked every
+  `INTEGRATIONS_HEALTH_INTERVAL` (default `45s`, `off` to stop), four at a time, 10 s each; a change
+  of status is stored and published as `zc.<tid>.integration.connection.status_changed` with
+  `previous` and `source: health_check`, so a broken system turns red on the Integrations page within
+  a minute. Reads, writes, screen pops, failures and approved runs are counted per connection, hour
+  and actor (AI, person, system) in memory and written every 10 s to `integration_activity`
+  (migration 077, counts only, kept 35 days). `GET .../overview` serves the page.
+
 ### Offline and on-site behaviour
 
 The appliance may have no internet. Every connection has a circuit breaker:

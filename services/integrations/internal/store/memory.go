@@ -23,6 +23,7 @@ type Memory struct {
 	Audit map[string][]AuditEntry
 	Now   func() time.Time
 	runs  map[string]*ActionRun // action runs by id (P3-02)
+	act   map[ActivityKey]int   // hourly activity (P3-11)
 }
 
 // NewMemory returns an empty store.

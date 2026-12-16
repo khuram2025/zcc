@@ -38,8 +38,10 @@ type ActionRun struct {
 	Error          string          `json:"error,omitempty"`
 	ConversationID string          `json:"conversation_id,omitempty"`
 	Source         string          `json:"source,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// Approved is set when a person approved the run before it went ahead (P3-04 grant approvals).
+	Approved  bool      `json:"approved"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // RunFinish is what a finished run records.
@@ -72,14 +74,14 @@ type ActionRuns interface {
 
 const runCols = `id::text, tenant_id::text, tool, idempotency_key, args_sha256, status, coalesce(connection_id::text, ''),
 	coalesce(connector, ''), result, ref, undo, undo_until, undone_at, coalesce(undone_by, ''), coalesce(error, ''),
-	coalesce(conversation_id, ''), coalesce(source, ''), created_at, updated_at`
+	coalesce(conversation_id, ''), coalesce(source, ''), approved, created_at, updated_at`
 
 func scanRun(row pgx.Row) (ActionRun, error) {
 	var r ActionRun
 	var ref []byte
 	err := row.Scan(&r.ID, &r.TenantID, &r.Tool, &r.IdempotencyKey, &r.ArgsSHA256, &r.Status, &r.ConnectionID, &r.Connector,
 		&r.Result, &ref, &r.Undo, &r.UndoUntil, &r.UndoneAt, &r.UndoneBy, &r.Error, &r.ConversationID, &r.Source,
-		&r.CreatedAt, &r.UpdatedAt)
+		&r.Approved, &r.CreatedAt, &r.UpdatedAt)
 	if err == nil {
 		r.Ref = map[string]any{}
 		_ = json.Unmarshal(ref, &r.Ref)
@@ -100,10 +102,10 @@ func (p *Postgres) BeginActionRun(ctx context.Context, r ActionRun, stale time.D
 	err := p.inTenant(ctx, r.TenantID, func(tx pgx.Tx) error {
 		var err error
 		out, err = scanRun(tx.QueryRow(ctx, `INSERT INTO integration_action_runs
-			(tenant_id, tool, idempotency_key, args_sha256, status, conversation_id, source)
-			VALUES ($1, $2, $3, $4, 'running', nullif($5, ''), nullif($6, ''))
+			(tenant_id, tool, idempotency_key, args_sha256, status, conversation_id, source, approved)
+			VALUES ($1, $2, $3, $4, 'running', nullif($5, ''), nullif($6, ''), $7)
 			ON CONFLICT (tenant_id, tool, idempotency_key) DO NOTHING RETURNING `+runCols,
-			r.TenantID, r.Tool, r.IdempotencyKey, r.ArgsSHA256, r.ConversationID, r.Source))
+			r.TenantID, r.Tool, r.IdempotencyKey, r.ArgsSHA256, r.ConversationID, r.Source, r.Approved))
 		if err == nil {
 			created = true
 			return nil
@@ -117,8 +119,8 @@ func (p *Postgres) BeginActionRun(ctx context.Context, r ActionRun, stale time.D
 			return err
 		}
 		if out.ArgsSHA256 == r.ArgsSHA256 && (out.Status == RunFailed || (out.Status == RunRunning && time.Since(out.UpdatedAt) > stale)) {
-			out, err = scanRun(tx.QueryRow(ctx, `UPDATE integration_action_runs SET status = 'running', error = NULL, updated_at = now()
-				WHERE tenant_id = $1 AND id = $2 RETURNING `+runCols, r.TenantID, out.ID))
+			out, err = scanRun(tx.QueryRow(ctx, `UPDATE integration_action_runs SET status = 'running', error = NULL, approved = $3, updated_at = now()
+				WHERE tenant_id = $1 AND id = $2 RETURNING `+runCols, r.TenantID, out.ID, r.Approved))
 			created = err == nil
 		}
 		return err
@@ -223,7 +225,7 @@ func (m *Memory) BeginActionRun(_ context.Context, r ActionRun, stale time.Durat
 	for _, x := range m.runs {
 		if x.TenantID == r.TenantID && x.Tool == r.Tool && x.IdempotencyKey == r.IdempotencyKey {
 			if x.ArgsSHA256 == r.ArgsSHA256 && (x.Status == RunFailed || (x.Status == RunRunning && m.now().Sub(x.UpdatedAt) > stale)) {
-				x.Status, x.Error, x.UpdatedAt = RunRunning, "", m.now()
+				x.Status, x.Error, x.Approved, x.UpdatedAt = RunRunning, "", r.Approved, m.now()
 				return *x, true, nil
 			}
 			return *x, false, nil

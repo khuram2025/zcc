@@ -135,6 +135,7 @@ type Store interface {
 
 	// ActionRuns: write actions keyed by idempotency key, with what undo needs (migration 072).
 	ActionRuns
+	Activity
 
 	Ping(ctx context.Context) error
 	Close()

@@ -71,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+t+"/presence", s.authed(s.presence, agents))
 
 	mux.HandleFunc("GET "+t+"/call_logs", s.authed(s.listCallLogs, supervisors))
+	mux.HandleFunc("GET "+t+"/overview", s.authed(s.overview, supervisors))
 	mux.HandleFunc("POST "+t+"/call_logs/{call_log_id}/retry", s.authed(s.retryCallLog, admins))
 
 	mux.HandleFunc("GET "+t+"/tools", s.authed(s.listTools, agents))

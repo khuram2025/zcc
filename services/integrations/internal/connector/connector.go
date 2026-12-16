@@ -248,7 +248,38 @@ type Contact struct {
 	OwnerID     string `json:"owner_external_id,omitempty"`
 	// URL opens the record in the remote system (screen-pop).
 	URL string `json:"url,omitempty"`
+	// Profile holds the business facts for the Customer 360 card (P3-12), when the connection maps them.
+	Profile *Profile `json:"profile,omitempty"`
 }
+
+// Profile is what a business system knows about a customer that helps the agent on the call (build plan
+// P3-12): segment, lifetime value, open cases and recent orders. Every part is optional; a connector fills
+// what its connection maps and leaves the rest empty.
+type Profile struct {
+	Segment       string        `json:"segment,omitempty"`
+	LifetimeValue *Money        `json:"lifetime_value,omitempty"`
+	OpenCases     []ProfileItem `json:"open_cases,omitempty"`
+	RecentOrders  []ProfileItem `json:"recent_orders,omitempty"`
+}
+
+// Money is an amount in a currency (ISO 4217 code, or "" when the system does not say).
+type Money struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency,omitempty"`
+}
+
+// ProfileItem is one case or order on the card: newest first, at most ProfileItems of each.
+type ProfileItem struct {
+	ID     string     `json:"id"`
+	Title  string     `json:"title,omitempty"`
+	Status string     `json:"status,omitempty"`
+	Amount *Money     `json:"amount,omitempty"`
+	At     *time.Time `json:"at,omitempty"`
+	URL    string     `json:"url,omitempty"`
+}
+
+// ProfileItems is how many cases and orders a profile carries.
+const ProfileItems = 3
 
 // Direction values follow the call events (ADR 0004).
 const (

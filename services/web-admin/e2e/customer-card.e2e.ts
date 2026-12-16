@@ -3,7 +3,8 @@
  *   - while the call rings the compact card shows who is calling (name, satisfaction, last contact with the AI
  *     agent that took part) within 1 second of the ringing call appearing, asked with the caller's number;
  *   - once answered the full card has identities, open conversations, recent history, CRM (Salesforce match,
- *     with a link) and an ERP slot that says none is connected; every block names its source;
+ *     with a link, segment, lifetime value, open case and recent order: P3-12) and an ERP slot that says none
+ *     is connected; every block names its source;
  *   - an unknown number gives "New caller";
  *   - a supervisor sees the merged profile and can undo the merge (POST unmerge with the merge id);
  *   - axe (WCAG 2.1 A/AA) ringing and answered, light and dark, 320/768/1440 px, no sideways scroll.
@@ -92,7 +93,10 @@ function serve(): Promise<{ url: string; close: () => void }> {
       }
       if (path === `/api/v1/svc/integrations/tenants/${TID}/integrations/lookup`) {
         return setTimeout(() => json(200, { phone: KNOWN, cached: false,
-          matches: u.searchParams.get("phone") === KNOWN ? [{ connection_id: "cn-1", connector: "salesforce", external_id: "003XX", type: "contact", display_name: "Fatima Al Mansoori", company: "Al Noor Trading", email: "fatima@example.com", url: "https://example.my.salesforce.com/003XX" }] : [],
+          matches: u.searchParams.get("phone") === KNOWN ? [{ connection_id: "cn-1", connector: "salesforce", external_id: "003XX", type: "contact", display_name: "Fatima Al Mansoori", company: "Al Noor Trading", email: "fatima@example.com", url: "https://example.my.salesforce.com/003XX",
+            profile: { segment: "Customer - Direct", lifetime_value: { amount: 48250.5, currency: "SAR" },
+              open_cases: [{ id: "00001026", title: "Invoice disputed", status: "Escalated", at: "2026-12-10T08:15:00Z", url: "https://example.my.salesforce.com/500XX" }],
+              recent_orders: [{ id: "00000102", status: "Activated", amount: { amount: 1200, currency: "SAR" }, at: "2026-12-12T00:00:00Z" }] } }] : [],
           sources: [{ connection_id: "cn-1", connector: "salesforce", name: "Salesforce", status: "ok", matches: 1, latency_ms: 140 }] }), 200);
       }
       if (path === "/api/v1/svc/integrations/integrations/connectors") {
@@ -157,6 +161,11 @@ try {
     check(s.includes("Refund for the November invoice") && s.includes("1 conversation"), "open conversation", s.slice(0, 600));
     check(s.includes("Missed call") && s.includes("Call out") && s.includes("6 calls · 4 messages"), "recent history and 90-day counts", s);
     check(s.includes("No ERP connected."), "ERP slot says none is connected", s);
+    const prof = flat(await side.getByTestId("c360-profile").innerText().catch(() => ""));
+    check(prof.includes("Segment Customer - Direct") && prof.includes("Lifetime value SAR 48,250.50") && prof.includes("00001026") && prof.includes("Invoice disputed · Escalated")
+      && prof.includes("00000102") && prof.includes("Activated · SAR 1,200"), "business facts from the CRM: segment, value, open case, recent order (P3-12)", prof);
+    const caseLink = side.getByRole("link", { name: "Open case 00001026 in Salesforce" });
+    check((await caseLink.getAttribute("href")) === "https://example.my.salesforce.com/500XX", "open case links to the CRM");
     const sources = await side.getByTestId("source").allInnerTexts();
     for (const want of ["ZenConnect", "Channels", "Calls and channels", "Integrations", "Salesforce"]) check(sources.includes(want), `source shown: ${want}`, sources);
     const link = side.getByRole("link", { name: /Open Fatima Al Mansoori in Salesforce/ });

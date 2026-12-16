@@ -65,3 +65,45 @@ func TestIdempotentCreateAndVersionGuard(t *testing.T) {
 		t.Fatalf("stale version: %v", err)
 	}
 }
+
+func TestLookupProfile(t *testing.T) {
+	var lu connector.ContactLookuper = open(t, "lookup-profile", true)
+	p, err := connector.ParsePhone("+15550100", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := lu.LookupContacts(context.Background(), p)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	ct := got[0]
+	if ct.DisplayName != "Layla Haddad" || ct.Type != "customer" || ct.Profile == nil {
+		t.Fatalf("contact %+v", ct)
+	}
+	pr := ct.Profile
+	// Orders 1001 (shipped, USD 40.00) and 1005 (shipped, USD 108.52): 148.52, Silver.
+	if pr.Segment != "Silver" || pr.LifetimeValue == nil || pr.LifetimeValue.Amount != 148.52 || pr.LifetimeValue.Currency != "USD" {
+		t.Errorf("value %+v %+v", pr.Segment, pr.LifetimeValue)
+	}
+	if len(pr.RecentOrders) != 2 || pr.RecentOrders[0].ID != "ORD-1005" || pr.RecentOrders[0].At == nil {
+		t.Errorf("orders %+v", pr.RecentOrders)
+	}
+	if len(pr.OpenCases) != 1 || pr.OpenCases[0].Title != "Router keeps dropping" {
+		t.Errorf("cases %+v", pr.OpenCases)
+	}
+	// A cancelled order is listed but not counted; an unknown number is no match.
+	p3, _ := connector.ParsePhone("+15550103", "")
+	got, _ = lu.LookupContacts(context.Background(), p3)
+	if len(got) != 1 || got[0].Profile.LifetimeValue.Amount != 0 || got[0].Profile.Segment != "Standard" || len(got[0].Profile.OpenCases) != 0 {
+		t.Errorf("cancelled-only customer %+v", got)
+	}
+	none, _ := connector.ParsePhone("+15559999", "")
+	if got, err := lu.LookupContacts(context.Background(), none); err != nil || len(got) != 0 {
+		t.Errorf("unknown %v %v", got, err)
+	}
+	// Turned off: no matches.
+	off, _ := New(connector.Config{ConnectionID: "lookup-profile", Values: map[string]any{"screen_pop": false}}, connector.Deps{})
+	if got, _ := off.(connector.ContactLookuper).LookupContacts(context.Background(), p); len(got) != 0 {
+		t.Errorf("screen_pop off: %v", got)
+	}
+}

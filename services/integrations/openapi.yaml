@@ -767,6 +767,34 @@ components:
         phone: { type: string }
         owner_external_id: { type: string }
         url: { type: string, description: Opens the record in the remote system }
+        profile: { $ref: "#/components/schemas/Profile" }
+    Profile:
+      type: object
+      description: >-
+        Business facts for the Customer 360 card (P3-12), on the first match of a connection that maps them:
+        the sandbox (from its orders and cases) and Salesforce with "profile" on (the account's segment field,
+        an optional value field, open Cases and recent Orders in one query). Every part is optional.
+      properties:
+        segment: { type: string }
+        lifetime_value: { $ref: "#/components/schemas/Money" }
+        open_cases: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/ProfileItem" } }
+        recent_orders: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/ProfileItem" } }
+    Money:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: number }
+        currency: { type: string, description: ISO 4217 code when the system gives one }
+    ProfileItem:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        status: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        at: { type: string, format: date-time }
+        url: { type: string }
     SourceStatus:
       type: object
       properties:

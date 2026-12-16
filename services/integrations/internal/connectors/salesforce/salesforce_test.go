@@ -31,6 +31,7 @@ type fakeSF struct {
 	expireNext bool
 	tasks      map[string]map[string]any // by CallObject
 	lastSOSL   string
+	lastSOQL   string
 	jwtKey     *rsa.PublicKey
 }
 
@@ -79,6 +80,13 @@ func (f *fakeSF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"attributes":{"type":"Contact","url":"/x"},"Id":"003000000000001AAA","Name":"Sara Ali","Email":"sara@acme.example",
 			 "Phone":"0501234567","OwnerId":"005000000000001AAA","AccountId":"001000000000001AAA","Account":{"attributes":{"type":"Account"},"Name":"Acme Corp"}},
 			{"attributes":{"type":"Lead","url":"/x"},"Id":"00Q000000000001AAA","Name":"Omar K","Company":"Globex","MobilePhone":"+966501234567"}]}`)
+	case r.URL.Path == "/services/data/v62.0/query/" && strings.Contains(r.URL.Query().Get("q"), "FROM Account WHERE Id"):
+		f.lastSOQL = r.URL.Query().Get("q")
+		_, _ = io.WriteString(w, `{"totalSize":1,"done":true,"records":[{"attributes":{"type":"Account"},"Id":"001000000000001AAA",
+			"Type":"Customer - Direct","Lifetime_Value__c":48250.5,
+			"Cases":{"totalSize":1,"done":true,"records":[{"Id":"500000000000001AAA","CaseNumber":"00001026","Subject":"Invoice disputed","Status":"Escalated","CreatedDate":"2026-12-10T08:15:00.000+0000"}]},
+			"Orders":{"totalSize":2,"done":true,"records":[{"Id":"801000000000002AAA","OrderNumber":"00000102","Status":"Activated","TotalAmount":1200,"EffectiveDate":"2026-12-12"},
+			  {"Id":"801000000000001AAA","OrderNumber":"00000101","Status":"Draft","TotalAmount":null,"EffectiveDate":"2026-11-30"}]}}]}`)
 	case r.URL.Path == "/services/data/v62.0/query/":
 		q := r.URL.Query().Get("q")
 		id := between(q, "CallObject = '", "'")
@@ -254,5 +262,45 @@ func TestConfigErrors(t *testing.T) {
 		Secrets: map[string]string{"private_key_pem": "nope"}}, connector.Deps{})
 	if connector.KindOf(err) != connector.KindConfig {
 		t.Errorf("bad key accepted: %v", err)
+	}
+}
+
+func TestLookupProfile(t *testing.T) {
+	f, ts := newFake(t)
+	ctx := context.Background()
+	p, _ := connector.ParsePhone("+966501234567", "")
+	// Off by default: no account query, no profile.
+	c := build(t, ts, nil, map[string]string{"client_secret": "csecret"})
+	got, err := c.LookupContacts(ctx, p)
+	if err != nil || got[0].Profile != nil || f.lastSOQL != "" {
+		t.Fatalf("profile off: %+v %v %q", got, err, f.lastSOQL)
+	}
+	c = build(t, ts, map[string]any{"profile": true, "value_field": "Lifetime_Value__c", "currency": "SAR"}, map[string]string{"client_secret": "csecret"})
+	got, err = c.LookupContacts(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.lastSOQL, "SELECT Id, Type, Lifetime_Value__c, (SELECT Id, CaseNumber") || !strings.Contains(f.lastSOQL, "WHERE Id = '001000000000001AAA'") {
+		t.Errorf("soql %q", f.lastSOQL)
+	}
+	pr := got[0].Profile // the contact of Acme Corp
+	if pr == nil || got[1].Profile != nil || got[2].Profile != nil {
+		t.Fatalf("profile once, on the account's contact: %+v", got)
+	}
+	if pr.Segment != "Customer - Direct" || pr.LifetimeValue == nil || pr.LifetimeValue.Amount != 48250.5 || pr.LifetimeValue.Currency != "SAR" {
+		t.Errorf("segment/value %+v %+v", pr.Segment, pr.LifetimeValue)
+	}
+	if len(pr.OpenCases) != 1 || pr.OpenCases[0].ID != "00001026" || pr.OpenCases[0].At == nil || pr.OpenCases[0].URL != ts.URL+"/lightning/r/Case/500000000000001AAA/view" {
+		t.Errorf("cases %+v", pr.OpenCases)
+	}
+	if len(pr.RecentOrders) != 2 || pr.RecentOrders[0].Amount.Amount != 1200 || pr.RecentOrders[1].Amount != nil {
+		t.Errorf("orders %+v", pr.RecentOrders)
+	}
+	// A field name that is not an API name is refused; the matches still come back.
+	f.lastSOQL = ""
+	c = build(t, ts, map[string]any{"profile": true, "segment_field": "Type) FROM User --"}, map[string]string{"client_secret": "csecret"})
+	got, err = c.LookupContacts(ctx, p)
+	if err != nil || len(got) != 3 || got[0].Profile != nil || f.lastSOQL != "" {
+		t.Errorf("bad field: %+v %v %q", got, err, f.lastSOQL)
 	}
 }

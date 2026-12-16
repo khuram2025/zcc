@@ -15,7 +15,8 @@ import { Skeleton } from "@/components/ui/misc";
 /**
  * Customer 360 card, first version (build plan P1-08): who is calling, from ZenConnect's own data (channels:
  * profile, identities, last contact, open conversations, satisfaction, history) and the company's business
- * systems (integrations lookup: CRM and ERP slots). Every block names where its facts come from. Asked for
+ * systems (integrations lookup: CRM and ERP slots, with segment, value, open cases and recent orders where a
+ * connection maps them, P3-12). Every block names where its facts come from. Asked for
  * with the caller's number while the call rings, so it is on screen before the agent answers.
  */
 
@@ -33,7 +34,38 @@ export interface CustomerCard {
   timeline: TimelineItem[];
   merges: number;
 }
-interface Contact { connection_id: string; connector: string; external_id: string; type: string; display_name: string; company?: string; email?: string; phone?: string; url?: string }
+interface Money { amount: number; currency?: string }
+interface ProfileItem { id: string; title?: string; status?: string; amount?: Money; at?: string; url?: string }
+/** What a business system knows about the customer (P3-12): each part only when the connection maps it. */
+interface Profile { segment?: string; lifetime_value?: Money; open_cases?: ProfileItem[]; recent_orders?: ProfileItem[] }
+interface Contact { connection_id: string; connector: string; external_id: string; type: string; display_name: string; company?: string; email?: string; phone?: string; url?: string; profile?: Profile }
+
+const money = (m: Money) => `${m.currency ? `${m.currency} ` : ""}${m.amount.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: m.amount % 1 ? 2 : 0 })}`;
+
+function ProfileFacts({ p, system }: { p: Profile; system: string }) {
+  const cases = p.open_cases ?? [], orders = p.recent_orders ?? [];
+  if (!p.segment && !p.lifetime_value && !cases.length && !orders.length) return null;
+  const row = (i: ProfileItem, label: string) => (
+    <li key={i.id} className="flex items-center gap-2 text-[12px]">
+      <span className="shrink-0 font-mono text-[11.5px]">{i.id}</span>
+      <span className="min-w-0 flex-1 truncate text-muted-fg">{[i.title, i.status, i.amount ? money(i.amount) : ""].filter(Boolean).join(" · ")}</span>
+      {i.at && <span className="shrink-0 text-[11px] text-muted-fg" title={dateTime(i.at)}>{new Date(i.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>}
+      {i.url && <a href={i.url} target="_blank" rel="noreferrer noopener" className="text-primary" aria-label={`Open ${label} ${i.id} in ${system}`}><ExternalLink className="h-3 w-3" /></a>}
+    </li>
+  );
+  return (
+    <div className="mt-1.5 space-y-1.5 border-t border-border pt-1.5" data-testid="c360-profile">
+      {(p.segment || p.lifetime_value) && (
+        <dl className="flex flex-wrap gap-x-4 gap-y-0.5 text-[12px]">
+          {p.segment && <div className="flex gap-1"><dt className="text-muted-fg">Segment</dt><dd className="font-medium">{p.segment}</dd></div>}
+          {p.lifetime_value && <div className="flex gap-1"><dt className="text-muted-fg">Lifetime value</dt><dd className="font-medium tabular">{money(p.lifetime_value)}</dd></div>}
+        </dl>
+      )}
+      {cases.length > 0 && <div><div className="text-[11px] font-medium text-muted-fg">Open cases</div><ul className="space-y-0.5" aria-label={`Open cases in ${system}`}>{cases.map((i) => row(i, "case"))}</ul></div>}
+      {orders.length > 0 && <div><div className="text-[11px] font-medium text-muted-fg">Recent orders</div><ul className="space-y-0.5" aria-label={`Recent orders in ${system}`}>{orders.map((i) => row(i, "order"))}</ul></div>}
+    </div>
+  );
+}
 interface Lookup { matches: Contact[]; sources: Array<{ connection_id: string; connector: string; name: string; status: string; matches: number }> }
 interface Manifest { id: string; name: string; category: string }
 interface Merge { id: string; merged_id: string; merged_name?: string; identities: Identity[]; conversations: number; merged_at: string; unmerged_at: string | null }
@@ -132,6 +164,7 @@ export function Customer360Card({ tid, number, compact = false }: { tid: string;
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">{m.display_name}{m.company ? ` · ${m.company}` : ""}</div>
             <div className="truncate text-[11.5px] text-muted-fg">{m.type}{m.email ? ` · ${m.email}` : ""}</div>
+            {m.profile && <ProfileFacts p={m.profile} system={category.get(m.connector)?.name ?? m.connector} />}
           </div>
           <Source>{category.get(m.connector)?.name ?? m.connector}</Source>
           {m.url && <a href={m.url} target="_blank" rel="noreferrer noopener" className="text-primary" aria-label={`Open ${m.display_name} in ${category.get(m.connector)?.name ?? m.connector}`}><ExternalLink className="h-3.5 w-3.5" /></a>}

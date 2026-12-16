@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,9 +26,11 @@ var Manifest = connector.Manifest{
 	Category: "test",
 	Description: "Made-up orders, bookings and support cases for trying AI actions: look up an order, book an appointment, " +
 		"update a case, undo it, log campaign call results. Nothing leaves ZenConnect.",
-	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite},
+	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite, connector.CapContactLookup},
 	Fields: []connector.Field{
 		{Name: "seed", Label: "Start with sample records", Type: connector.FieldBool, Default: true},
+		{Name: "screen_pop", Label: "Show its customers on the customer card", Type: connector.FieldBool, Default: true,
+			Help: "When a customer with sample orders, bookings or cases calls, the card shows their segment, value, open cases and recent orders."},
 		{Name: "simulate_outage", Label: "Simulate an outage", Type: connector.FieldBool, Default: false,
 			Help: "Answer every call as if the system could not be reached (for trying retries, the circuit breaker and the write queue). Records are kept."},
 	},
@@ -118,8 +121,9 @@ func view(object, id string, r *rec) connector.Record {
 }
 
 type conn struct {
-	d    *db
-	down bool
+	d         *db
+	down      bool
+	screenPop bool
 }
 
 func (c *conn) outage() error {
@@ -134,7 +138,11 @@ func New(cfg connector.Config, _ connector.Deps) (connector.Connector, error) {
 	if v, ok := cfg.Values["seed"].(bool); ok {
 		seed = v
 	}
-	return &conn{d: forConnection(cfg.ConnectionID, seed), down: cfg.Bool("simulate_outage")}, nil
+	pop := true
+	if v, ok := cfg.Values["screen_pop"].(bool); ok {
+		pop = v
+	}
+	return &conn{d: forConnection(cfg.ConnectionID, seed), down: cfg.Bool("simulate_outage"), screenPop: pop}, nil
 }
 
 func (c *conn) Check(context.Context) (string, error) {
@@ -266,4 +274,106 @@ func (c *conn) UpdateRecord(_ context.Context, object, id string, fields map[str
 	}
 	r.version++
 	return before, view(object, id, r), nil
+}
+
+// LookupContacts finds the sandbox customer with this phone number (orders, bookings and cases carry
+// customer_phone) and returns them with their profile for the Customer 360 card (P3-12). The sandbox has no
+// customer object, so the customer is the phone number. Segment and value are worked out from the orders
+// that were not cancelled: Gold from 300, Silver from 100, otherwise Standard. Synthetic, like the records.
+func (c *conn) LookupContacts(_ context.Context, p connector.Phone) ([]connector.Contact, error) {
+	if err := c.outage(); err != nil {
+		return nil, err
+	}
+	if !c.screenPop {
+		return []connector.Contact{}, nil
+	}
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	want := map[string]bool{}
+	for _, v := range p.Variants() {
+		want[strings.TrimPrefix(v, "+")] = true
+	}
+	mine := func(r *rec) bool {
+		ph, _ := r.fields["customer_phone"].(string)
+		return ph != "" && want[strings.TrimPrefix(ph, "+")]
+	}
+	name, found := "", false
+	prof := &connector.Profile{OpenCases: []connector.ProfileItem{}, RecentOrders: []connector.ProfileItem{}}
+	var value float64
+	currency := ""
+	for _, object := range []string{"order", "case", "booking"} {
+		ids := make([]string, 0)
+		for id, r := range c.d.objects[object] {
+			if mine(r) {
+				ids = append(ids, id)
+			}
+		}
+		// Newest first: ids grow with each record.
+		sort.Slice(ids, func(i, j int) bool { return idNum(ids[i]) > idNum(ids[j]) })
+		for _, id := range ids {
+			r := c.d.objects[object][id]
+			found = true
+			if n, _ := r.fields["customer_name"].(string); n != "" && name == "" {
+				name = n
+			}
+			status, _ := r.fields["status"].(string)
+			switch object {
+			case "order":
+				amt, cur := money(r.fields["total"])
+				if status != "cancelled" && amt != nil {
+					value += amt.Amount
+					currency = cur
+				}
+				if len(prof.RecentOrders) < connector.ProfileItems {
+					it := connector.ProfileItem{ID: id, Status: status, Amount: amt}
+					if d, err := time.Parse("2006-01-02", fmt.Sprint(r.fields["delivery_date"])); err == nil {
+						it.At, it.Title = &d, "Delivery "+d.Format("2 Jan")
+					}
+					prof.RecentOrders = append(prof.RecentOrders, it)
+				}
+			case "case":
+				if status != "closed" && status != "resolved" && len(prof.OpenCases) < connector.ProfileItems {
+					t, _ := r.fields["subject"].(string)
+					prof.OpenCases = append(prof.OpenCases, connector.ProfileItem{ID: id, Title: t, Status: status})
+				}
+			}
+		}
+	}
+	if !found {
+		return []connector.Contact{}, nil
+	}
+	if value > 0 || len(prof.RecentOrders) > 0 {
+		prof.LifetimeValue = &connector.Money{Amount: float64(int(value*100+0.5)) / 100, Currency: currency}
+		switch {
+		case value >= 300:
+			prof.Segment = "Gold"
+		case value >= 100:
+			prof.Segment = "Silver"
+		default:
+			prof.Segment = "Standard"
+		}
+	}
+	if name == "" {
+		name = p.E164
+	}
+	return []connector.Contact{{ExternalID: p.E164, Type: "customer", DisplayName: name, Phone: p.E164, Profile: prof}}, nil
+}
+
+func idNum(id string) int {
+	n, _ := strconv.Atoi(id[strings.LastIndexByte(id, '-')+1:])
+	return n
+}
+
+// money reads "USD 40.00" (the sandbox's order totals).
+func money(v any) (*connector.Money, string) {
+	s, _ := v.(string)
+	cur, num, ok := strings.Cut(strings.TrimSpace(s), " ")
+	if !ok {
+		num, cur = s, ""
+	}
+	f, err := strconv.ParseFloat(num, 64)
+	if err != nil {
+		return nil, ""
+	}
+	return &connector.Money{Amount: f, Currency: cur}, cur
 }

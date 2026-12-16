@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/khuram2025/zenconnect/services/conv-intel/internal/actions"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/auth"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/engine"
 	"github.com/khuram2025/zenconnect/services/conv-intel/internal/events"
@@ -167,6 +168,22 @@ func run(log *slog.Logger) error {
 		log.Warn("AI_GATEWAY_URL not set: summaries are extractive, AI scorecard questions need human review, no model suggestions")
 	}
 
+	// Copilot actions (P2-11): the action catalogue and runs in services/integrations, signed with the
+	// same key as the gateway calls (integrations trusts it for service:conv-intel only, AUTH_JWKS_DIR).
+	var acts *actions.Client
+	if u := os.Getenv("INTEGRATIONS_URL"); u != "" {
+		if seed := os.Getenv("AI_GATEWAY_SIGNING_KEY"); seed != "" && eng.Gateway != nil {
+			ts, err := gateway.SigningKeyHexFor(seed, env("AI_GATEWAY_SIGNING_KID", "conv-intel"), "integrations")
+			if err != nil {
+				return fmt.Errorf("AI_GATEWAY_SIGNING_KEY: %w", err)
+			}
+			acts = &actions.Client{BaseURL: u, Token: ts}
+			eng.Actions = acts
+		} else {
+			log.Warn("INTEGRATIONS_URL is set but no AI gateway or AI_GATEWAY_SIGNING_KEY: copilot actions are off")
+		}
+	}
+
 	// Media streams from the phone system.
 	key := os.Getenv("MEDIA_TOKEN_KEY")
 	if key == "" {
@@ -218,7 +235,7 @@ func run(log *slog.Logger) error {
 
 	maxStreams, _ := strconv.Atoi(env("MAX_MEDIA_STREAMS", "200"))
 	srv := &server.Server{
-		Store: st, Engine: eng, Pub: pub, Verifier: ver, Log: log,
+		Store: st, Engine: eng, Actions: acts, Pub: pub, Verifier: ver, Log: log,
 		Media: &media.Handler{Engine: eng, Speech: router, Log: log, MaxStreams: maxStreams},
 		STT:   &media.STT{Speech: router, Log: log},
 		KB:    indexer, FetchPolicy: knowledge.FetchPolicy{AllowHosts: allowHosts},

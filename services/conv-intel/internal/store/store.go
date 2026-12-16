@@ -550,6 +550,15 @@ type Suggestion struct {
 	Useful    *bool      `json:"useful"`
 	CreatedAt time.Time  `json:"created_at"`
 	DedupeKey string     `json:"-"`
+	// Action is the proposal of a kind "action" suggestion (P2-11).
+	Action *ProposedAction `json:"action,omitempty"`
+}
+
+// ProposedAction is a catalogue action the copilot proposes, with draft
+// arguments the agent can change before pressing Run.
+type ProposedAction struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // AddSuggestion stores a suggestion; ok is false when the same dedupe key
@@ -559,11 +568,15 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 		g.Citations = []Citation{}
 	}
 	cit, _ := json.Marshal(g.Citations)
+	var act []byte
+	if g.Action != nil {
+		act, _ = json.Marshal(g.Action)
+	}
 	ok := false
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
-			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200)).
+		err := tx.QueryRow(ctx, `INSERT INTO insight_suggestions (tenant_id, conversation_id, kind, source, title, text, citations, dedupe_key, action)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (conversation_id, dedupe_key) DO NOTHING
+			RETURNING id, created_at`, tid, convID, g.Kind, g.Source, trunc(g.Title, 200), trunc(SafeText(g.Text), 2000), cit, trunc(g.DedupeKey, 200), act).
 			Scan(&g.ID, &g.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -578,16 +591,20 @@ func (s *Store) AddSuggestion(ctx context.Context, tid, convID string, g Suggest
 func (s *Store) Suggestions(ctx context.Context, tid, convID string) ([]Suggestion, error) {
 	var out []Suggestion
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at FROM insight_suggestions
+		rows, err := tx.Query(ctx, `SELECT id, kind, source, title, text, citations, useful, created_at, action FROM insight_suggestions
 			WHERE conversation_id = $1 ORDER BY created_at`, convID)
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Suggestion, error) {
 			var g Suggestion
-			var cit []byte
-			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt)
+			var cit, act []byte
+			err := r.Scan(&g.ID, &g.Kind, &g.Source, &g.Title, &g.Text, &cit, &g.Useful, &g.CreatedAt, &act)
 			_ = json.Unmarshal(cit, &g.Citations)
+			if len(act) > 0 {
+				g.Action = &ProposedAction{}
+				_ = json.Unmarshal(act, g.Action)
+			}
 			return g, err
 		})
 		return err
@@ -681,15 +698,20 @@ func (s *Store) Alerts(ctx context.Context, tid, convID string) ([]Alert, error)
 
 // Summary is the after-call summary and wrap-up.
 type Summary struct {
-	Summary     string            `json:"summary"`
-	Disposition *string           `json:"disposition"`
+	Summary     string  `json:"summary"`
+	Disposition *string `json:"disposition"`
+	// Reason is a code from the company's contact reasons (settings.reasons).
+	Reason      *string           `json:"reason"`
 	Fields      map[string]string `json:"fields"`
 	Method      string            `json:"method"`
 	Model       *string           `json:"model"`
 	Status      string            `json:"status"`
 	ConfirmedBy *string           `json:"confirmed_by"`
 	ConfirmedAt *time.Time        `json:"confirmed_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	// GeneratedAt is when the draft was written; Edited is set on confirmation (null: no draft to compare).
+	GeneratedAt *time.Time `json:"generated_at"`
+	Edited      *bool      `json:"edited"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // SaveGeneratedSummary stores a generated draft, unless the agent already
@@ -701,13 +723,15 @@ func (s *Store) SaveGeneratedSummary(ctx context.Context, tid, convID string, sm
 	fields, _ := json.Marshal(sm.Fields)
 	saved := false
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		ct, err := tx.Exec(ctx, `INSERT INTO insight_summaries (conversation_id, tenant_id, summary, disposition, fields, method, model, generated_text)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $3)
+		ct, err := tx.Exec(ctx, `INSERT INTO insight_summaries (conversation_id, tenant_id, summary, disposition, reason, fields, method,
+			  model, generated_text, generated_disposition, generated_reason, generated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $3, $4, $5, now())
 			ON CONFLICT (conversation_id) DO UPDATE SET summary = EXCLUDED.summary, disposition = EXCLUDED.disposition,
-			  fields = EXCLUDED.fields, method = EXCLUDED.method, model = EXCLUDED.model, generated_text = EXCLUDED.generated_text,
-			  updated_at = now()
+			  reason = EXCLUDED.reason, fields = EXCLUDED.fields, method = EXCLUDED.method, model = EXCLUDED.model,
+			  generated_text = EXCLUDED.generated_text, generated_disposition = EXCLUDED.generated_disposition,
+			  generated_reason = EXCLUDED.generated_reason, generated_at = EXCLUDED.generated_at, updated_at = now()
 			WHERE insight_summaries.status = 'draft'`,
-			convID, tid, trunc(SafeText(sm.Summary), 4000), sm.Disposition, fields, sm.Method, sm.Model)
+			convID, tid, trunc(SafeText(sm.Summary), 4000), sm.Disposition, sm.Reason, fields, sm.Method, sm.Model)
 		saved = err == nil && ct.RowsAffected() == 1
 		return err
 	})
@@ -729,13 +753,19 @@ func (s *Store) ConfirmSummary(ctx context.Context, tid, convID string, sm Summa
 		status = "confirmed"
 	}
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO insight_summaries (conversation_id, tenant_id, summary, disposition, fields, method, status, confirmed_by, confirmed_at)
-			VALUES ($1, $2, $3, $4, $5, 'human', $6, CASE WHEN $6 = 'confirmed' THEN $7 END, CASE WHEN $6 = 'confirmed' THEN now() END)
+		// edited compares with what the draft proposed (no draft: null); it is only set on confirmation.
+		_, err := tx.Exec(ctx, `INSERT INTO insight_summaries (conversation_id, tenant_id, summary, disposition, reason, fields, method, status,
+			  confirmed_by, confirmed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'human', $7, CASE WHEN $7 = 'confirmed' THEN $8 END, CASE WHEN $7 = 'confirmed' THEN now() END)
 			ON CONFLICT (conversation_id) DO UPDATE SET summary = EXCLUDED.summary, disposition = EXCLUDED.disposition,
-			  fields = EXCLUDED.fields, status = EXCLUDED.status,
+			  reason = EXCLUDED.reason, fields = EXCLUDED.fields, status = EXCLUDED.status,
 			  method = CASE WHEN insight_summaries.generated_text IS NOT DISTINCT FROM EXCLUDED.summary THEN insight_summaries.method ELSE 'human' END,
+			  edited = CASE WHEN EXCLUDED.status <> 'confirmed' OR insight_summaries.generated_at IS NULL THEN NULL
+			                ELSE insight_summaries.generated_text IS DISTINCT FROM EXCLUDED.summary
+			                  OR insight_summaries.generated_disposition IS DISTINCT FROM EXCLUDED.disposition
+			                  OR insight_summaries.generated_reason IS DISTINCT FROM EXCLUDED.reason END,
 			  confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at, updated_at = now()`,
-			convID, tid, trunc(SafeText(sm.Summary), 4000), sm.Disposition, fields, status, by)
+			convID, tid, trunc(SafeText(sm.Summary), 4000), sm.Disposition, sm.Reason, fields, status, by)
 		return err
 	})
 	if err != nil {
@@ -749,9 +779,11 @@ func (s *Store) Summary(ctx context.Context, tid, convID string) (Summary, error
 	var sm Summary
 	err := s.Tx(ctx, tid, func(tx pgx.Tx) error {
 		var fields []byte
-		err := tx.QueryRow(ctx, `SELECT summary, disposition, fields, method, model, status, confirmed_by, confirmed_at, updated_at
+		err := tx.QueryRow(ctx, `SELECT summary, disposition, reason, fields, method, model, status, confirmed_by, confirmed_at,
+			  generated_at, edited, updated_at
 			FROM insight_summaries WHERE conversation_id = $1`, convID).
-			Scan(&sm.Summary, &sm.Disposition, &fields, &sm.Method, &sm.Model, &sm.Status, &sm.ConfirmedBy, &sm.ConfirmedAt, &sm.UpdatedAt)
+			Scan(&sm.Summary, &sm.Disposition, &sm.Reason, &fields, &sm.Method, &sm.Model, &sm.Status, &sm.ConfirmedBy, &sm.ConfirmedAt,
+				&sm.GeneratedAt, &sm.Edited, &sm.UpdatedAt)
 		if err == nil {
 			_ = json.Unmarshal(fields, &sm.Fields)
 		}

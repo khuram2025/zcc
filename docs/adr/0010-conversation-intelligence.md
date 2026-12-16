@@ -96,7 +96,8 @@ All use the ADR 0003 envelope, `correlationid` = `call_id`, `subject` = `call/<c
 | `segment_transcribed` | `segment_id`, `seq`, `speaker` (customer, agent, system, unknown), `text`, `lang`, `start_ms`, `end_ms`, `confidence` |
 | `live.segment_partial` | core NATS only, not stored: `speaker`, `text`, `lang`, `start_ms`, `end_ms` |
 | `sentiment_scored` | `speaker` (always `customer`), `score` (-1..1), `label`, `trend` (rising, steady, falling), `method`, `at`, `segment_end_ms` |
-| `suggestion_made` | `suggestion_id`, `kind` (reply, next_action, knowledge, compliance), `source` (rule, knowledge, model), `title`, `text`, `citations [{article_id, title}]` |
+| `suggestion_made` | `suggestion_id`, `kind` (reply, next_action, knowledge, compliance, action), `source` (rule, knowledge, model), `title`, `text`, `citations [{article_id, title}]`; kind action also `action {tool, arguments}` (P2-11) |
+| `action_run` | a copilot action the agent ran (P2-11, ADR 0023 section 9): `copilot_action_id`, `tool`, `status` (succeeded, failed, refused, needs_approval, needs_confirmation), `summary` (chip text), `reason`, `run_id`, `suggestion_id`, `by`, `at` |
 | `alert_raised` / `alert_resolved` | `alert_id` (stable per call and kind), `kind` (negative_sentiment, escalation_risk, compliance, long_silence), `severity`, `message` |
 | `summary_generated` / `summary_confirmed` | `summary`, `disposition`, `fields`, `status`, `method`, `contact_id` (`confirmed_by` on confirmed) |
 | `evaluation_completed` | `evaluation_id`, `contact_id`, `agent_id` (acd_agents.id), `extension`, `scorecard_id`, `scorecard_name`, `scorecard_version`, `score_pct`, `passed`, `auto_fail`, `evaluator` (ai, human), `status` (auto, reviewed, disputed, resolved), `needs_review`, `evaluated_at`, `sections [{name, score_pct}]`, `customer_sentiment` (positive, neutral, negative, null). Re-published with the same id after reviews; consumers keep the latest. |

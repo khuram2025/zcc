@@ -179,6 +179,37 @@ script: money with currency names and Arabic number-noun agreement, dates, times
 numbers digit by digit, IBANs, e-mail addresses, order references and percentages. Agents
 can add a pronunciation lexicon and choose day-first or month-first dates.
 
+### 10. Durable sessions (build plan P2-07)
+
+A runtime can die mid-call (crash, out of memory, `docker kill`). The caller
+must reach a person within 3 s, and the person must still get a brief.
+
+- **Caller.** The media WebSocket closes when the process dies. The media
+  gateway pings every `WS_PING_INTERVAL_S` (1 s) with a `WS_PING_TIMEOUT_S`
+  (1.5 s) timeout, so a hung process is noticed within about 2.5 s.
+  pbx-control sees a close without an end frame (`call.ai_ended` reason
+  `no_end_frame`) and runs the fallbacks from `session_open`: the agent's
+  handover queue, then the route's. This depends on no runtime being alive.
+- **Brief and record.** Each runtime writes a checkpoint of each live session
+  to the NATS KV bucket `zc_voice_sessions` (key `s.<tid>.<session>`, TTL 6 h)
+  whenever the conversation changes. It also writes a heartbeat `i.<instance>`
+  every second.
+- **Claiming.** Every runtime follows the bucket. A session whose runtime has
+  not beaten for `VOICE_AGENT_DURABLE_STALE_S` (3 s), or that marked itself
+  gone, is claimed by deleting its key at the revision seen. Only one claimer
+  wins. The claimer publishes `voice.handoff_requested` (brief from the
+  checkpoint, reason `runtime_lost`, `recovered: true`) and `voice.ended`
+  (outcome `handoff`). With one runtime (the appliance), the restarted process
+  claims at start.
+- **Payments.** While a card number may be spoken, the checkpoint holds no
+  caller words.
+- **Clean exit.** A clean stop drains for `VOICE_AGENT_DRAIN_SECONDS` (default
+  5) and hands callers over itself.
+- **Switch.** `VOICE_AGENT_DURABLE=0` turns checkpoints off.
+
+`tests/phase2o_test.sh` kills and freezes the runtime mid-call on the
+appliance.
+
 ## Consequences
 
 - PBX work for AI calls is: send `session_open`, connect the stream, follow the transfer

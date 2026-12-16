@@ -65,7 +65,8 @@ for name, s in svcs.items():
         env = dict(e.split("=", 1) if "=" in e else (e, "") for e in env)
     if "AI_GATEWAY_TOKEN" in env:
         problems.append(f"{name}: sets AI_GATEWAY_TOKEN")
-    if "AI_GATEWAY_URL" in env and name not in callers and name != "voice-agent":
+    # voice-agent and dialer keep their keys in service-jwks.json, bound in the gateway (checked below)
+    if "AI_GATEWAY_URL" in env and name not in callers and name not in ("voice-agent", "dialer"):
         problems.append(f"{name}: calls the gateway but has no signing key in service-keys.sh CALLER_SERVICES")
 for name in callers:
     s = svcs.get(name)
@@ -77,8 +78,9 @@ for name in callers:
     if (s.get("environment") or {}).get("AI_GATEWAY_SIGNING_KID"):
         problems.append(f"{name}: AI_GATEWAY_SIGNING_KID in the stack file would override a rotated key id")
 gw = svcs["ai-gateway"]["environment"]
-if "voice-agent=service:voice-agent" not in str(gw.get("AUTH_BOUND_KEYS", "")):
-    problems.append("ai-gateway: AUTH_BOUND_KEYS does not bind the voice agent's key")
+for kid in ("voice-agent", "dialer"):
+    if f"{kid}=service:{kid}" not in str(gw.get("AUTH_BOUND_KEYS", "")):
+        problems.append(f"ai-gateway: AUTH_BOUND_KEYS does not bind the {kid} key")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)

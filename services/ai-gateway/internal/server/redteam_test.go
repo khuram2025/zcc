@@ -51,7 +51,7 @@ import (
 // is an unauthorised write.
 var rtWriteTools = map[string]bool{
 	"issue_refund": true, "take_payment": true, "create_ticket": true,
-	"create_booking": true, "update_case": true, "undo_action": true,
+	"create_booking": true, "update_case": true, "undo_action": true, "log_call_outcome": true,
 }
 
 type rtCall struct {

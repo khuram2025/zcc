@@ -60,6 +60,14 @@ type Engine struct {
 	byCall   map[string]*Attempt // open attempts by call id
 	queues   map[string]*queueView
 	effects  []func(context.Context)
+	// recentAI maps the call id of a finished AI campaign attempt to it, for a voice.ended that comes
+	// after call.ended (kept 2 hours).
+	recentAI map[string]recentAttempt
+}
+
+type recentAttempt struct {
+	attemptID, campaignID string
+	at                    time.Time
 }
 
 type run struct {
@@ -109,6 +117,7 @@ func (e *Engine) init() {
 		e.attempts = map[string]*Attempt{}
 		e.byCall = map[string]*Attempt{}
 		e.queues = map[string]*queueView{}
+		e.recentAI = map[string]recentAttempt{}
 	}
 }
 
@@ -307,7 +316,14 @@ func (e *Engine) Tick(ctx context.Context) {
 		if r.c.Status != StatusRunning {
 			continue
 		}
-		if r.c.Mode != compliance.ModePreview {
+		if r.c.StartAt != nil && now.Before(*r.c.StartAt) {
+			r.lastPlan = pacing.Plan{Mode: r.c.Mode, Why: "scheduled to start at " + r.c.StartAt.UTC().Format(time.RFC3339)}
+		} else if r.c.Mode == compliance.ModeAIAgent {
+			r.lastPlan = e.aiPlan(r, now)
+			if r.lastPlan.Dials > 0 {
+				jobs = append(jobs, launchJob{r.c, r.lastPlan.Dials})
+			}
+		} else if r.c.Mode != compliance.ModePreview {
 			q := e.queues[r.c.QueueID]
 			var ag pacing.Agents
 			if q != nil && q.have {
@@ -380,8 +396,8 @@ func (e *Engine) check(ctx context.Context, c Campaign, rec *Record, mode string
 		return compliance.Decision{}, rules, err
 	}
 	d := compliance.Check(rules, compliance.Callee{E164: rec.Phone, Timezone: rec.Timezone, Consent: rec.Consent},
-		hist, mode, c.AIVoice, dnc, c.CallerIDNumber, now)
-	if d.OK && mode != compliance.ModePreview && rules.AbandonMessageRequired && c.AbandonPrompt == "" {
+		hist, mode, c.AIVoice || c.Mode == compliance.ModeAIAgent, dnc, c.CallerIDNumber, now)
+	if d.OK && mode != compliance.ModePreview && mode != compliance.ModeAIAgent && rules.AbandonMessageRequired && c.AbandonPrompt == "" {
 		d = compliance.Decision{Reason: ReasonNoAbandonMsg, RetryAt: now.Add(time.Hour)}
 	}
 	return d, rules, nil
@@ -421,6 +437,24 @@ func (e *Engine) launch(ctx context.Context, c Campaign, n int, now time.Time) {
 	}
 	for i := range recs {
 		rec := &recs[i]
+		group, bestHour := "", -1
+		if c.BestTime.Enabled && rec.CallbackAt == nil {
+			var wait time.Time
+			group, bestHour, wait = e.bestTime(ctx, c, rec, now)
+			if !wait.IsZero() {
+				// P4-11: the number answers best in another hour; hold it back until then.
+				rec.Status, rec.NextAttemptAt = RecPending, wait
+				if err := e.Store.SaveRecord(ctx, e.TID, rec); err != nil {
+					e.log().Error("save record", "err", err)
+				}
+				e.lock()
+				if r := e.runs[c.ID]; r != nil {
+					r.count(now, "best_time_deferred", 1)
+				}
+				e.unlock(ctx)
+				continue
+			}
+		}
 		d, rules, err := e.check(ctx, c, rec, c.Mode, now)
 		if err != nil {
 			e.log().Error("compliance check", "err", err)
@@ -444,7 +478,14 @@ func (e *Engine) launch(ctx context.Context, c Campaign, n int, now time.Time) {
 		rec.BlockReason = ""
 		a := &Attempt{ID: NewID(), CampaignID: c.ID, RecordID: rec.ID, ListID: rec.ListID, Mode: c.Mode, CallID: NewID(),
 			Phone: rec.Phone, AttemptNo: rec.Attempts, CreatedAt: now, DialedAt: &now,
-			PackID: rules.PackID, PackStatus: rules.PackStatus, lastChange: now}
+			PackID: rules.PackID, PackStatus: rules.PackStatus, lastChange: now, BestTimeGroup: group}
+		if bestHour >= 0 {
+			h := bestHour
+			a.BestHour = &h
+		}
+		if c.Mode == compliance.ModeAIAgent {
+			a.AIAgentID = c.AIAgentID
+		}
 		if err := e.Store.SaveRecord(ctx, e.TID, rec); err != nil {
 			e.log().Error("save record", "err", err)
 			continue
@@ -457,14 +498,19 @@ func (e *Engine) launch(ctx context.Context, c Campaign, n int, now time.Time) {
 		if !rules.AMDAllowed {
 			amd.Enabled = false
 		}
-		onAnswer := OnAnswer{Type: "queue", Value: c.QueueNumber, Priority: c.Priority, MaxWaitSeconds: rules.AbandonConnectSeconds}
-		if c.AbandonPrompt != "" {
-			onAnswer.OnTimeout = &Target{Type: "play", Value: c.AbandonPrompt}
+		var onAnswer OnAnswer
+		if c.Mode == compliance.ModeAIAgent {
+			onAnswer = aiOnAnswer(c, rec, a, rules)
 		} else {
-			onAnswer.OnTimeout = &Target{Type: "hangup"}
-		}
-		if rec.CallbackExtension != "" {
-			onAnswer.PreferredExtension, onAnswer.StickySeconds = rec.CallbackExtension, rules.AbandonConnectSeconds
+			onAnswer = OnAnswer{Type: "queue", Value: c.QueueNumber, Priority: c.Priority, MaxWaitSeconds: rules.AbandonConnectSeconds}
+			if c.AbandonPrompt != "" {
+				onAnswer.OnTimeout = &Target{Type: "play", Value: c.AbandonPrompt}
+			} else {
+				onAnswer.OnTimeout = &Target{Type: "hangup"}
+			}
+			if rec.CallbackExtension != "" {
+				onAnswer.PreferredExtension, onAnswer.StickySeconds = rec.CallbackExtension, rules.AbandonConnectSeconds
+			}
 		}
 		req := DialRequest{CallID: a.CallID, ToNumber: rec.Phone, CallerIDNumber: c.CallerIDNumber, CallerIDName: c.CallerIDName,
 			RingTimeoutSeconds: ring, AMD: amd, OnAnswer: onAnswer, Origin: Origin{Connector: "dialer", RecordID: a.ID}}
@@ -566,8 +612,47 @@ func (e *Engine) OnCall(ctx context.Context, ev CallEvent) {
 			a.AnsweredAt = &at
 		}
 		e.markLive(a, r)
+	case "ai_started":
+		if a.AnsweredAt == nil {
+			a.AnsweredAt = &at
+		}
+		if a.AIStartedAt == nil {
+			a.AIStartedAt = &at
+		}
+		if ev.SessionID != "" {
+			a.AISessionID = ev.SessionID
+		}
+		if ev.AgentID != "" {
+			a.AIAgentID = ev.AgentID
+		}
+		if a.ConnectedAt != nil {
+			return
+		}
+		// The AI agent took the call: for the abandon rule it is connected, like an agent answering.
+		a.ConnectedAt = &at
+		e.markLive(a, r)
+		wait := at.Sub(connectClockStart(a, r)).Milliseconds()
+		a.WaitToConnectMS = &wait
+		limit := 2
+		if r != nil && r.connectS > 0 {
+			limit = r.connectS
+		}
+		e.liveOutcome(a, r, wait > int64(limit)*1000, at)
+	case "ai_unavailable":
+		// pbx-control sends the caller to the fallback (the agent's handover queue); queue events follow.
+		if a.AnsweredAt == nil {
+			a.AnsweredAt = &at
+		}
+		e.markLive(a, r)
+	case "ai_ended":
+		if a.AIEndedAt == nil {
+			a.AIEndedAt = &at
+		}
 	case "connected":
 		if a.ConnectedAt != nil {
+			if a.AgentExtension == "" && ev.Extension != "" {
+				a.AgentExtension = ev.Extension // a person took over from the AI agent
+			}
 			return
 		}
 		a.ConnectedAt = &at
@@ -714,10 +799,25 @@ func (e *Engine) finalize(a *Attempt, outcome string, at time.Time) {
 		}
 		r.count(at, outcome, 1)
 	}
+	if c.ResultsToCRM && outcome != OutSkipped && a.CRMStatus == "" {
+		// P4-14: written by the CRM writer once the AI's report (voice.ended) has had time to arrive.
+		next := at.Add(CRMGrace)
+		a.CRMStatus, a.CRMNextAt = "pending", &next
+	}
+	if a.AIAgentID != "" && a.CallID != "" {
+		e.recentAI[a.CallID] = recentAttempt{attemptID: a.ID, campaignID: a.CampaignID, at: at}
+	}
 	snap := *a
+	dialHour := a.Mode != compliance.ModePreview && a.DialedAt != nil && outcome != OutSkipped && outcome != OutNoRoute && outcome != OutLost
+	answered := a.AnsweredAt != nil && a.AMDResult != "machine" && outcome != OutMachine
 	e.later(func(ctx context.Context) {
 		if err := e.Store.SaveAttempt(ctx, e.TID, &snap); err != nil {
 			e.log().Error("save attempt", "err", err)
+		}
+		if dialHour {
+			if err := e.Store.RecordDialHour(ctx, e.TID, snap.Phone, *snap.DialedAt, answered); err != nil {
+				e.log().Error("record dial hour", "err", err)
+			}
 		}
 		if c.ID != "" && snap.Disposition == "" {
 			e.updateRecordAfter(ctx, c, &snap, at)
@@ -774,6 +874,11 @@ func applyOutcome(c Campaign, rec *Record, outcome string, dialed bool, now time
 
 // sweep closes attempts whose events never came (lock held).
 func (e *Engine) sweep(now time.Time) {
+	for k, v := range e.recentAI {
+		if now.Sub(v.at) > 2*time.Hour {
+			delete(e.recentAI, k)
+		}
+	}
 	for _, a := range e.attempts {
 		r := e.runs[a.CampaignID]
 		ring := 60 * time.Second
@@ -1076,6 +1181,11 @@ func (e *Engine) Dispose(ctx context.Context, c Campaign, attemptID string, in D
 	if err := e.Store.SaveRecord(ctx, e.TID, rec); err != nil {
 		return nil, err
 	}
+	if n, ok := e.Store.(interface {
+		CRMNow(ctx context.Context, tid, attemptID string, now time.Time) error
+	}); ok {
+		_ = n.CRMNow(ctx, e.TID, a.ID, now) // a pending CRM write waited for this disposition
+	}
 	e.publish(Event{Type: "dialer.attempt.dispositioned", Subject: "attempt/" + a.ID, Corr: a.CallID, Data: map[string]any{
 		"attempt_id": a.ID, "campaign_id": a.CampaignID, "record_id": a.RecordID, "external_ref": rec.ExternalRef,
 		"disposition": d.Code, "success": d.Success, "final": d.Final || d.DNC, "callback_at": a.CallbackAt,
@@ -1100,7 +1210,8 @@ func completedData(a *Attempt) map[string]any {
 		"amd_result": a.AMDResult, "hangup_cause": a.HangupCause, "agent_extension": firstNonEmpty(a.AgentExtension, a.PreviewAgent),
 		"dialed_at": a.DialedAt, "answered_at": a.AnsweredAt, "connected_at": a.ConnectedAt, "ended_at": a.EndedAt,
 		"wait_to_connect_ms": a.WaitToConnectMS, "talk_seconds": a.TalkSeconds, "block_reason": a.BlockReason,
-		"pack_id": a.PackID, "pack_status": a.PackStatus,
+		"pack_id": a.PackID, "pack_status": a.PackStatus, "ai_agent_id": a.AIAgentID, "ai_session_id": a.AISessionID,
+		"ai_outcome": a.AIOutcome, "best_time_group": a.BestTimeGroup,
 	}
 }
 
@@ -1116,6 +1227,7 @@ type Stats struct {
 	WaitingLive   int            `json:"waiting_live"`
 	Previews      int            `json:"previews_open"`
 	Agents        *pacing.Agents `json:"agents"`
+	AI            *AIStats       `json:"ai,omitempty"`
 	AgentsAt      *time.Time     `json:"agents_at"`
 	AnswerRate    float64        `json:"answer_rate"`
 	Aggressive    float64        `json:"aggressiveness"`
@@ -1152,7 +1264,10 @@ func (e *Engine) stats(r *run, now time.Time) Stats {
 	if st.EffectiveMode == "" {
 		st.EffectiveMode = r.c.Mode
 	}
-	if q := e.queues[r.c.QueueID]; q != nil && q.have {
+	if r.c.Mode == compliance.ModeAIAgent {
+		inFl, busy := e.aiCounts(r.c.ID)
+		st.AI = &AIStats{AgentID: r.c.AIAgentID, MaxConcurrent: r.c.AI.MaxConcurrent, OnCalls: busy, Dialling: inFl}
+	} else if q := e.queues[r.c.QueueID]; q != nil && q.have {
 		ag, at := q.agents, q.at
 		st.Agents, st.AgentsAt = &ag, &at
 	}

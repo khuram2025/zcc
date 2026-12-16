@@ -24,7 +24,7 @@ var Manifest = connector.Manifest{
 	Name:     "Sandbox (synthetic records)",
 	Category: "test",
 	Description: "Made-up orders, bookings and support cases for trying AI actions: look up an order, book an appointment, " +
-		"update a case, undo it. Nothing leaves ZenConnect.",
+		"update a case, undo it, log campaign call results. Nothing leaves ZenConnect.",
 	Capabilities: []connector.Capability{connector.CapRecordRead, connector.CapRecordWrite},
 	Fields: []connector.Field{
 		{Name: "seed", Label: "Start with sample records", Type: connector.FieldBool, Default: true},
@@ -40,6 +40,10 @@ var writable = map[string]map[string]bool{
 	"booking": {"customer_phone": true, "customer_name": true, "service": true, "start": true, "duration_min": true, "status": true, "notes": true},
 	"case":    {"customer_phone": true, "subject": true, "status": true, "priority": true, "notes": true},
 	"order":   {},
+	// activity: a call logged against a customer (the dialer's campaign results, P4-14).
+	"activity": {"customer_phone": true, "customer_ref": true, "customer_name": true, "campaign": true, "attempt_id": true,
+		"attempt_no": true, "outcome": true, "handled_by": true, "ai_agent": true, "ai_outcome": true, "disposition": true,
+		"agent_extension": true, "summary": true, "ended_at": true, "talk_seconds": true, "type": true},
 }
 
 type rec struct {
@@ -66,8 +70,8 @@ func forConnection(id string, seed bool) *db {
 	if d, ok := dbs[id]; ok {
 		return d
 	}
-	d := &db{objects: map[string]map[string]*rec{"order": {}, "booking": {}, "case": {}},
-		next: map[string]int{"order": 1001, "booking": 5001, "case": 7001}, keys: map[string]string{}}
+	d := &db{objects: map[string]map[string]*rec{"order": {}, "booking": {}, "case": {}, "activity": {}},
+		next: map[string]int{"order": 1001, "booking": 5001, "case": 7001, "activity": 90001}, keys: map[string]string{}}
 	if seed {
 		d.seed()
 	}
@@ -95,7 +99,7 @@ func (d *db) seed() {
 }
 
 func (d *db) put(object string, fields map[string]any) (string, *rec) {
-	prefix := map[string]string{"order": "ORD-", "booking": "BK-", "case": "CS-"}[object]
+	prefix := map[string]string{"order": "ORD-", "booking": "BK-", "case": "CS-", "activity": "ACT-"}[object]
 	id := prefix + strconv.Itoa(d.next[object])
 	d.next[object]++
 	r := &rec{fields: fields, version: 1}
@@ -124,11 +128,11 @@ func New(cfg connector.Config, _ connector.Deps) (connector.Connector, error) {
 func (c *conn) Check(context.Context) (string, error) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	return fmt.Sprintf("sandbox: %d orders, %d bookings, %d cases", len(c.d.objects["order"]), len(c.d.objects["booking"]),
-		len(c.d.objects["case"])), nil
+	return fmt.Sprintf("sandbox: %d orders, %d bookings, %d cases, %d call activities", len(c.d.objects["order"]),
+		len(c.d.objects["booking"]), len(c.d.objects["case"]), len(c.d.objects["activity"])), nil
 }
 
-func (c *conn) Objects() []string { return []string{"booking", "case", "order"} }
+func (c *conn) Objects() []string { return []string{"activity", "booking", "case", "order"} }
 
 func (c *conn) GetRecord(_ context.Context, object, id string) (connector.Record, error) {
 	c.d.mu.Lock()

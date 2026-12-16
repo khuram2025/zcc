@@ -32,7 +32,10 @@ the call/extension (else tenant_mismatch):
   zc.<tid>.call.cmd.transfer       {call_id, contact_id, attempt, target:{type: extension|voicemail|ivr|hangup, value}}
   zc.<tid>.call.cmd.originate      {from_extension, to_number, origin:{connector, record_id}, ring_timeout_seconds?, caller_id_number?}
   zc.<tid>.call.cmd.dial           {call_id, to_number, caller_id_number, caller_id_name?, ring_timeout_seconds, amd?, on_answer, origin}
-                                    customer first (ADR 0004 section 4); events call.* (direction outbound, origin) + call.amd
+                                    customer first (ADR 0004 section 4); events call.* (direction outbound, origin) + call.amd;
+                                    on_answer {type: queue, ...} or {type: ai_agent, value: <agent id>, language?, node?,
+                                    inputs?, fallback?: {type: queue, value: 80xx}} (ADR 0012 section 10: the live answer
+                                    opens a voice agent session; call.ai_started / call.ai_unavailable follow)
   zc.<tid>.call.cmd.recording      {call_id, action: start|pause|resume|stop, reason?: policy|on_demand}   (ADR 0021)
                                     start records the A-leg in stereo (left = the A-leg's party) to
                                     <recordings>/<sip_domain>/<YYYYMMDD>/<call_id>.wav and sets zen_recording (CDR
@@ -128,6 +131,7 @@ EXT_RE = re.compile(r"^[0-9]{3,6}$")
 QUEUE_RE = re.compile(r"^80[0-9]{2}$")
 QNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")  # ACD queue name (handoff by name)
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")
+AGENT_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")  # AI agent id (registry, migration 071)
 NUMBER_RE = re.compile(r"^\+?[0-9]{2,20}$")
 E164_RE = re.compile(r"^\+[1-9][0-9]{6,14}$")
 CID_RE = re.compile(r"^\+?[0-9]{3,16}$")
@@ -2004,10 +2008,17 @@ class Control:
                 "sample_rate": rate if rate in (8000, 16000) else 16000}
         if target.get("language"):
             data["language"] = str(target["language"])
-        if info["caller_id_number"]:
-            data["caller_number"] = info["caller_id_number"]
-        if info["destination_number"]:
-            data["called_number"] = info["destination_number"]
+        if target.get("direction") == "outbound":
+            # a campaign call (call.cmd.dial): the far end is the customer, the channel's caller ID is ours
+            data["caller_number"] = str(target.get("caller_number") or "")
+            if info["caller_id_number"]:
+                data["called_number"] = info["caller_id_number"]
+            info["destination_number"] = None  # no voicemail fallback for a customer we called
+        else:
+            if info["caller_id_number"]:
+                data["caller_number"] = info["caller_id_number"]
+            if info["destination_number"]:
+                data["called_number"] = info["destination_number"]
         if TOKEN_RE.match(info["zc_contact_id"] or ""):
             data["contact_id"] = info["zc_contact_id"]
         if target.get("flow_id") and TOKEN_RE.match(str(target["flow_id"])):
@@ -2068,7 +2079,35 @@ class Control:
                     self.dial_replies.pop(k, None)
         return rep
 
+    def clean_ai_on_answer(self, oa):
+        """on_answer {type: ai_agent, value: <agent id>, language?, node?, inputs?, fallback?} (ADR 0012 section 10):
+        a live answer opens a voice agent session instead of a queue entry. fallback is where the caller goes
+        when the AI cannot take the call or the session dies (a queue, by number)."""
+        v = str(oa.get("value", ""))
+        if not AGENT_RE.match(v):
+            return None
+        t = {"type": "ai_agent", "value": v}
+        if oa.get("language") is not None:
+            if not LANG_RE.match(str(oa["language"])):
+                return None
+            t["language"] = str(oa["language"])
+        for k in ("node", "inputs"):
+            x = oa.get(k)
+            if x is None:
+                continue
+            if not isinstance(x, dict) or len(x) > 40 or len(json.dumps(x)) > 8000:
+                return None
+            t[k] = x
+        f = oa.get("fallback")
+        if f is not None:
+            if not isinstance(f, dict) or f.get("type") != "queue" or not QUEUE_RE.match(str(f.get("value", ""))):
+                return None
+            t["fallback"] = {"type": "queue", "value": str(f["value"])}
+        return {"ai_agent": t}
+
     def clean_on_answer(self, oa):
+        if isinstance(oa, dict) and oa.get("type") == "ai_agent":
+            return self.clean_ai_on_answer(oa)
         if not isinstance(oa, dict) or oa.get("type") != "queue":
             return None
         v = str(oa.get("value", ""))
@@ -2112,7 +2151,8 @@ class Control:
             return {"ok": False, "code": "invalid", "message": "amd: machine_action hangup|play (play needs a prompt id)"}
         on_answer = self.clean_on_answer(req.get("on_answer"))
         if on_answer is None:
-            return {"ok": False, "code": "invalid", "message": "on_answer must be {type:queue, value:<queue number|queue_id>, ...}"}
+            return {"ok": False, "code": "invalid",
+                    "message": "on_answer must be {type:queue, value:<queue number|queue_id>, ...} or {type:ai_agent, value:<agent id>, ...}"}
         origin = req.get("origin") or {}
         conn, rec = str(origin.get("connector", "")), str(origin.get("record_id", ""))
         if not isinstance(origin, dict) or any(v and not TOKEN_RE.match(v) for v in (conn, rec)):
@@ -2199,6 +2239,13 @@ class Control:
                     else:
                         await self.esl.api(f"uuid_kill {call_id} NORMAL_CLEARING")
                     return
+            if "ai_agent" in d["on_answer"]:
+                # live answer of an AI agent campaign: the voice agent takes the call (ADR 0012 section 10). The
+                # session's caller is the customer, not the campaign's caller ID on the channel.
+                target = dict(d["on_answer"]["ai_agent"])
+                target["caller_number"], target["direction"] = d["to"], "outbound"
+                await self.ai_agent(tid, call_id, target)
+                return
             # live answer (human / unknown / AMD off): queue entry, as for an inbound queue call (section 5)
             opts = dict(d["on_answer"])
             opts["caller_number"] = d["to"]

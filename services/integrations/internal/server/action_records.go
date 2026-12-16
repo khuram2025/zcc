@@ -30,9 +30,9 @@ func init() {
 	actions = append(actions,
 		Action{
 			Name:        "get_record",
-			Description: "Read one booking, case or order by its id. Returns its fields, or found=false.",
+			Description: "Read one booking, case, order or call activity by its id. Returns its fields, or found=false.",
 			InputSchema: obj([]string{"object", "id"}, map[string]any{
-				"object": map[string]any{"enum": []string{"booking", "case", "order"}},
+				"object": map[string]any{"enum": []string{"booking", "case", "order", "activity"}},
 				"id":     map[string]any{"type": "string", "pattern": `^[A-Za-z0-9-]{1,40}$`},
 			}),
 			Kind: "read", Risk: "low", Reversible: false, Idempotency: "none", Capability: connector.CapRecordRead,
@@ -40,7 +40,7 @@ func init() {
 		},
 		Action{
 			Name:        "search_records",
-			Description: "Find bookings, cases or orders of a customer by phone number, optionally by status. At most 10.",
+			Description: "Find bookings, cases, orders or call activities of a customer by phone number, optionally by status. At most 10.",
 			InputSchema: obj([]string{"object"}, map[string]any{
 				"object":         map[string]any{"enum": []string{"booking", "case", "order"}},
 				"customer_phone": map[string]any{"type": "string", "pattern": `^\+?[0-9]{6,15}$`},
@@ -79,6 +79,15 @@ func init() {
 			UndoWindowSeconds: undoWindow, run: runUpdateCase,
 		},
 		Action{
+			Name: "log_call_outcome",
+			Description: "Log the result of an outbound campaign call on the customer in the connected CRM or ERP: who " +
+				"handled it, the outcome and a short summary. One record per call attempt (the attempt id is the key).",
+			InputSchema: callOutcomeSchema,
+			Kind:        "write", Risk: "low", Reversible: false, Idempotency: "tool_call", Capability: connector.CapRecordWrite,
+			DefaultEffect: "allow", SideEffects: "creates a call activity record", RatePerMinute: 600,
+			OnlyFor: []string{"service:dialer"}, run: runLogCallOutcome,
+		},
+		Action{
 			Name:        "undo_action",
 			Description: "Reverse an earlier booking or case change by its run id, within 24 hours, if nobody changed the record since.",
 			InputSchema: obj([]string{"run_id"}, map[string]any{
@@ -98,7 +107,7 @@ var (
 	reRecordID = regexp.MustCompile(`^[A-Za-z0-9-]{1,40}$`)
 	rePhone    = regexp.MustCompile(`^\+?[0-9]{6,15}$`)
 	reRunID    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	objects    = map[string]bool{"booking": true, "case": true, "order": true}
+	objects    = map[string]bool{"booking": true, "case": true, "order": true, "activity": true}
 )
 
 // recordView is what the model sees of a record.
@@ -291,6 +300,109 @@ func runUpdateCase(s *Server, ctx context.Context, tid string, raw json.RawMessa
 	o.Result = map[string]any{"case_id": a.CaseID, "updated": true, "status": after.Fields["status"], "priority": after.Fields["priority"]}
 	o.Undo = &undoPlan{ConnectionID: recs.ConnectionID, Object: "case", ID: a.CaseID, IfVersion: after.Version, Fields: restore,
 		Says: "case change reversed"}
+	return o, nil
+}
+
+// ---- campaign call results (build plan P4-14, ADR 0012 section 12) ---------------------------------------
+
+var callOutcomeSchema = obj([]string{"campaign", "attempt_id", "customer_phone", "outcome", "handled_by", "summary"}, map[string]any{
+	"campaign":        map[string]any{"type": "string", "minLength": 1, "maxLength": 80},
+	"attempt_id":      map[string]any{"type": "string", "pattern": `^[0-9a-f-]{36}$`},
+	"attempt_no":      map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+	"customer_phone":  map[string]any{"type": "string", "pattern": `^\+?[0-9]{6,15}$`},
+	"customer_ref":    map[string]any{"type": "string", "maxLength": 80},
+	"customer_name":   map[string]any{"type": "string", "maxLength": 80},
+	"outcome":         map[string]any{"type": "string", "pattern": `^[a-z_]{2,30}$`},
+	"handled_by":      map[string]any{"enum": []string{"none", "person", "ai_agent", "ai_agent_then_person"}},
+	"ai_agent":        map[string]any{"type": "string", "pattern": `^[a-z][a-z0-9_-]{1,39}$`},
+	"ai_outcome":      map[string]any{"enum": []string{"contained", "handoff", "abandoned", "error"}},
+	"disposition":     map[string]any{"type": "string", "pattern": `^[a-z0-9_]{1,40}$`},
+	"agent_extension": map[string]any{"type": "string", "pattern": `^[0-9]{2,6}$`},
+	"summary":         map[string]any{"type": "string", "minLength": 1, "maxLength": 500},
+	"ended_at":        map[string]any{"type": "string", "format": "date-time"},
+	"talk_seconds":    map[string]any{"type": "integer", "minimum": 0, "maximum": 86400},
+})
+
+var (
+	reAttemptID   = regexp.MustCompile(`^[0-9a-f-]{36}$`)
+	reOutcomeCode = regexp.MustCompile(`^[a-z_]{2,30}$`)
+	reAgentID     = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
+	reDisposition = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
+	reExtension   = regexp.MustCompile(`^[0-9]{2,6}$`)
+)
+
+func runLogCallOutcome(s *Server, ctx context.Context, tid string, raw json.RawMessage, ic invocation) (outcome, error) {
+	var a struct {
+		Campaign       string `json:"campaign"`
+		AttemptID      string `json:"attempt_id"`
+		AttemptNo      int    `json:"attempt_no"`
+		CustomerPhone  string `json:"customer_phone"`
+		CustomerRef    string `json:"customer_ref"`
+		CustomerName   string `json:"customer_name"`
+		Outcome        string `json:"outcome"`
+		HandledBy      string `json:"handled_by"`
+		AIAgent        string `json:"ai_agent"`
+		AIOutcome      string `json:"ai_outcome"`
+		Disposition    string `json:"disposition"`
+		AgentExtension string `json:"agent_extension"`
+		Summary        string `json:"summary"`
+		EndedAt        string `json:"ended_at"`
+		TalkSeconds    *int   `json:"talk_seconds"`
+	}
+	handled := map[string]bool{"none": true, "person": true, "ai_agent": true, "ai_agent_then_person": true}
+	aiOut := map[string]bool{"": true, "contained": true, "handoff": true, "abandoned": true, "error": true}
+	if err := strictArgs(raw, &a); err != nil || a.Campaign == "" || len(a.Campaign) > 80 || !reAttemptID.MatchString(a.AttemptID) ||
+		a.AttemptNo < 0 || a.AttemptNo > 50 || !rePhone.MatchString(a.CustomerPhone) || len(a.CustomerRef) > 80 ||
+		len(a.CustomerName) > 80 || !reOutcomeCode.MatchString(a.Outcome) || !handled[a.HandledBy] || !aiOut[a.AIOutcome] ||
+		(a.AIAgent != "" && !reAgentID.MatchString(a.AIAgent)) || (a.Disposition != "" && !reDisposition.MatchString(a.Disposition)) ||
+		(a.AgentExtension != "" && !reExtension.MatchString(a.AgentExtension)) || strings.TrimSpace(a.Summary) == "" ||
+		len(a.Summary) > 500 || (a.TalkSeconds != nil && (*a.TalkSeconds < 0 || *a.TalkSeconds > 86400)) {
+		return outcome{}, errArgs
+	}
+	fields := map[string]any{"type": "outbound_call", "campaign": a.Campaign, "attempt_id": a.AttemptID,
+		"customer_phone": normalPhone(a.CustomerPhone), "outcome": a.Outcome, "handled_by": a.HandledBy,
+		"summary": strings.TrimSpace(a.Summary)}
+	if a.EndedAt != "" {
+		t, err := time.Parse(time.RFC3339, a.EndedAt)
+		if err != nil {
+			return outcome{}, errArgs
+		}
+		fields["ended_at"] = t.UTC().Format(time.RFC3339)
+	}
+	for k, v := range map[string]string{"customer_ref": a.CustomerRef, "customer_name": a.CustomerName, "ai_agent": a.AIAgent,
+		"ai_outcome": a.AIOutcome, "disposition": a.Disposition, "agent_extension": a.AgentExtension} {
+		if v != "" {
+			fields[k] = v
+		}
+	}
+	if a.AttemptNo > 0 {
+		fields["attempt_no"] = a.AttemptNo
+	}
+	if a.TalkSeconds != nil {
+		fields["talk_seconds"] = *a.TalkSeconds
+	}
+	recs, err := s.Engine.RecordsFor(ctx, tid, "activity", true, "")
+	if err != nil {
+		return outcome{}, err
+	}
+	o := outcome{ConnectionID: recs.ConnectionID, Connector: recs.Connector, Ref: map[string]any{"connector": recs.Connector, "connection_id": recs.ConnectionID}}
+	if ic.DryRun {
+		o.Result = map[string]any{"dry_run": true, "would": map[string]any{"create": "activity", "fields": fields}}
+		return o, nil
+	}
+	// The key makes a retry return the first record (the run log replays it too; this also covers a run whose
+	// write reached the system but whose result was lost).
+	key := ic.IdempotencyKey
+	if key == "" {
+		key = "attempt:" + a.AttemptID
+	}
+	rec, err := recs.Writer.CreateRecord(ctx, "activity", fields, key)
+	recs.Done(err)
+	if err != nil {
+		return o, err
+	}
+	o.Ref["record_id"] = rec.ID
+	o.Result = map[string]any{"record_id": rec.ID, "created": true}
 	return o, nil
 }
 

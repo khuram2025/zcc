@@ -166,6 +166,8 @@ class VoiceSession:
         # What the AI did with each action it tried (P2-06 handover brief): tool name + outcome only.
         self.actions: list[dict[str, str]] = []
         self.barge_ins = 0
+        self.disclosed = False  # the AI disclosure was said (outbound campaign rules, P4-08)
+        self.rev = 0  # bumped on every change a checkpoint holds (P2-07)
         self.intent = agent.intent
         self.taken_over_by: str | None = None
         self.pending_approvals: dict[str, dict[str, Any]] = {}
@@ -314,6 +316,7 @@ class VoiceSession:
     def _record(self, role: str, text: str, **extra: Any) -> None:
         entry = {"role": role, "text": text, "lang": self.lang, "at": now_iso(), **extra}
         self.transcript.append(entry)
+        self.rev += 1
         if role in ("caller", "agent"):
             self._bg(self._publish("utterance", {"role": role, "text": text, "language": self.lang,
                                                               "interrupted": bool(extra.get("interrupted"))}))
@@ -321,8 +324,11 @@ class VoiceSession:
     def _system_prompt(self) -> str:
         a = self.agent
         outcomes = ", ".join(sorted(o for o in a.outcomes if o != "handoff")) or "resolved"
+        outbound = self.info.inputs.get("direction") == "outbound"
         lines = [
-            f"You are {a.name}, an AI voice agent answering a phone call.",
+            f"You are {a.name}, an AI voice agent "
+            + ("calling a customer on behalf of the company (an outbound campaign call): say who you are and "
+               "why you call, and respect a no at once." if outbound else "answering a phone call."),
             a.instructions.strip(),
             "This is a live phone call: answer in one to three short spoken sentences, no lists, markdown, "
             "emojis or URLs. Ask one question at a time.",
@@ -335,7 +341,8 @@ class VoiceSession:
             lines.append(f"Caller number: {self.info.caller_number}.")
         safe_inputs = {k: v for k, v in self.info.inputs.items() if isinstance(v, str | int | float | bool)}
         if safe_inputs:
-            lines.append(f"Details from the phone menu: {json.dumps(safe_inputs, ensure_ascii=False)}.")
+            what = "Details about this customer from the campaign list" if outbound else "Details from the phone menu"
+            lines.append(f"{what}: {json.dumps(safe_inputs, ensure_ascii=False)}.")
         if self.facts:
             lines.append(f"Verified facts: {json.dumps(self.facts, ensure_ascii=False)}.")
         for g in self.guidance:
@@ -383,6 +390,7 @@ class VoiceSession:
     async def _opening(self) -> None:
         if self.agent.disclosure:
             self._say(self.agent.text(self.agent.disclosure, self.lang), interruptible=False)
+            self.disclosed = True
         greeting = self.agent.text(self.agent.greeting, self.lang) if self.agent.greeting else ""
         if greeting:
             seg = self._say(greeting)
@@ -445,6 +453,8 @@ class VoiceSession:
             "latency_ms": self.latencies,
             "survey": self.survey_result,
             "csat": self.survey_score,
+            "summary": (r.summary or "")[:2000],
+            "disclosed": self.disclosed,
         }
 
     async def _finish(self, outcome: str, flow_outcome: str, *, reason: str | None = None, queue: str | None = None,
@@ -946,6 +956,7 @@ class VoiceSession:
     def _note_action(self, name: str, result: Any) -> None:
         if name in (END_CALL, TRANSFER, COLLECT_DTMF) or self.agent.tool(name) is None:
             return
+        self.rev += 1
         err = result.get("error") if isinstance(result, dict) else None
         if err:
             outcome = ACTION_OUTCOMES.get(str(err), "failed")
@@ -1302,6 +1313,24 @@ class VoiceSession:
         """Shutdown drain: the runtime is going away, so give the caller to a human now."""
         await self._handoff(reason, "The AI service is restarting; continue the call.", from_responder=False)
 
+    def checkpoint(self) -> dict[str, Any]:
+        """What another runtime needs to hand this caller over if this process dies (P2-07, ADR 0011 s.9):
+        who, which agent and queue, and enough of the conversation for a rule-made brief. While a card
+        number may be spoken (payment step) the conversation is left out."""
+        caller = [] if self._pci else [e["text"][:300] for e in self.transcript if e["role"] == "caller"][-5:]
+        tried = [c["name"] for m in self.history for c in (m.get("tool_calls") or [])][-10:]
+        target, enqueue = handoff_target(self.agent, self.lang, intent=self.intent)
+        ident = self._identity()
+        return {
+            "v": 1, "session_id": self.info.session_id, "tenant_id": self.info.tenant_id, "call_id": self.info.call_id,
+            "agent_id": self.agent.id, "agent_name": self.agent.name, "language": self.lang, "intent": self.intent,
+            "contact_id": self.info.contact_id, "flow_id": self.info.flow_id, "started_at": self.started_at,
+            "turns": self.turns, "state": self.state, "caller_lines": caller, "tried": tried,
+            "actions": list(self.actions[-10:]), "identity_verified": bool(ident.get("verified")),
+            "sentiment": self._sentiment(), "disclosed": self.disclosed, "queue": self.agent.handoff.queue,
+            "target": target, "enqueue": enqueue, "ai_profile": self.profile.name,
+        }
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "session_id": self.info.session_id,
@@ -1336,6 +1365,7 @@ class VoiceSession:
         self._spawn(self._read_s2s())
         if self.agent.disclosure:
             await self._s2s_stream.say(self.agent.text(self.agent.disclosure, self.lang))
+            self.disclosed = True
 
     def _s2s_segment(self, text: str) -> None:
         q: asyncio.Queue[bytes | None] = asyncio.Queue()

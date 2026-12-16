@@ -40,6 +40,8 @@ type Server struct {
 	Log      *slog.Logger
 	Ready    func(context.Context) error
 	Now      func() time.Time
+	// CRMEnabled says the CRM writer runs (P4-14); campaigns that save results warn when it does not.
+	CRMEnabled bool
 }
 
 func (s *Server) now() time.Time {
@@ -73,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+t+"/campaigns/{id}/complete", s.authed(ops, s.statusAction(campaign.StatusCompleted)))
 	mux.HandleFunc("POST "+t+"/campaigns/{id}/archive", s.authed(admin, s.statusAction(campaign.StatusArchived)))
 	mux.HandleFunc("GET "+t+"/campaigns/{id}/stats", s.authed(read, s.campaignStats))
+	mux.HandleFunc("GET "+t+"/campaigns/overview", s.authed(read, s.overview))
+	mux.HandleFunc("GET "+t+"/campaigns/{id}/best_time", s.authed(read, s.bestTimeReport))
 	mux.HandleFunc("GET "+t+"/campaigns/{id}/check", s.authed(read, s.checkNumber))
 
 	mux.HandleFunc("GET "+t+"/campaigns/{id}/lists", s.authed(read, s.listLists))
@@ -281,6 +285,12 @@ type campaignInput struct {
 	DNCLists           []string                      `json:"dnc_lists"`
 	PreviewSeconds     *int                          `json:"preview_seconds"`
 	PreviewAutoDial    *bool                         `json:"preview_auto_dial"`
+	AIAgentID          *string                       `json:"ai_agent_id"`
+	AI                 *campaign.AISettings          `json:"ai"`
+	BestTime           *campaign.BestTimeSettings    `json:"best_time"`
+	ResultsToCRM       *bool                         `json:"results_to_crm"`
+	StartAt            json.RawMessage               `json:"start_at"` // RFC 3339, or null to start at once
+	Source             *string                       `json:"source"`
 }
 
 func (in campaignInput) apply(c *campaign.Campaign) {
@@ -333,6 +343,28 @@ func (in campaignInput) apply(c *campaign.Campaign) {
 	}
 	if in.PreviewAutoDial != nil {
 		c.PreviewAutoDial = *in.PreviewAutoDial
+	}
+	set(&c.AIAgentID, in.AIAgentID)
+	set(&c.Source, in.Source)
+	if in.AI != nil {
+		c.AI = *in.AI
+	}
+	if in.BestTime != nil {
+		c.BestTime = *in.BestTime
+	}
+	if in.ResultsToCRM != nil {
+		c.ResultsToCRM = *in.ResultsToCRM
+	}
+	if len(in.StartAt) > 0 {
+		var t *time.Time
+		if string(in.StartAt) != "null" {
+			var v time.Time
+			if json.Unmarshal(in.StartAt, &v) == nil {
+				v = v.UTC()
+				t = &v
+			}
+		}
+		c.StartAt = t
 	}
 }
 
@@ -449,7 +481,7 @@ func (s *Server) startChecks(ctx context.Context, tid string, c *campaign.Campai
 	if rules.CallerIDRequired && c.CallerIDNumber == "" {
 		errs = append(errs, campaign.FieldError{Field: "caller_id_number", Message: "the country pack requires a caller id"})
 	}
-	if c.Mode != compliance.ModePreview && rules.AbandonMessageRequired && c.AbandonPrompt == "" {
+	if c.Mode != compliance.ModePreview && c.Mode != compliance.ModeAIAgent && rules.AbandonMessageRequired && c.AbandonPrompt == "" {
 		errs = append(errs, campaign.FieldError{Field: "abandon_prompt", Message: "the country pack requires a message on abandoned calls"})
 	}
 	if (c.Mode == compliance.ModePredictive || c.Mode == compliance.ModePower) && !rules.PredictiveAllowed {
@@ -467,7 +499,27 @@ func (s *Server) startChecks(ctx context.Context, tid string, c *campaign.Campai
 			warns = append(warns, Warning{"amd_eats_connect_time", fmt.Sprintf("The %s pack counts the %d s connect limit from the answer, and answering-machine detection takes about 1.5-2 s of it, so calls will often count as abandoned. Turn AMD off, or use a pack whose rules count from the end of the greeting.", pack.Country, rules.AbandonConnectSeconds)})
 		}
 	}
+	if c.Mode == compliance.ModeAIAgent {
+		if contains(rules.ConsentRequiredFor, compliance.ModeAIVoice) {
+			warns = append(warns, Warning{"ai_consent_required", "The country pack needs recorded consent for AI calls: numbers without consent_ai_voice on the list are skipped."})
+		}
+		if c.QueueNumber == "" {
+			warns = append(warns, Warning{"no_people_queue", "Callers the AI agent cannot take (switched off, down or full) go to the AI agent's own handover queue. Pick a queue to send them to a team of your choice."})
+		}
+	}
+	if c.ResultsToCRM && !s.CRMEnabled {
+		warns = append(warns, Warning{"crm_not_configured", "Results are to be saved to the CRM, but this dialer has no AI gateway or integrations address or signing key: results wait until it is configured."})
+	}
 	return errs, warns, nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) statusAction(target string) http.HandlerFunc {

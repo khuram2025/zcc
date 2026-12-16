@@ -107,6 +107,21 @@ paths:
       responses:
         "200": {description: stats, content: {application/json: {schema: {$ref: "#/components/schemas/CampaignStats"}}}}
         "404": {$ref: "#/components/responses/Problem"}
+  /api/v1/tenants/{tenant_id}/campaigns/overview:
+    parameters: [{$ref: "#/components/parameters/tenant"}]
+    get:
+      summary: "Campaigns page: today's tiles and every campaign's figures, funnel, calls per hour and pacing (supervisor, tenant_admin)"
+      parameters: [{name: tz, in: query, schema: {type: string}, description: "IANA zone for \"today\" and the hours (default UTC)"}]
+      responses:
+        "200": {description: overview, content: {application/json: {schema: {type: object, properties: {tiles: {type: object}, campaigns: {type: array, items: {type: object}}, time_zone: {type: string}}}}}}
+  /api/v1/tenants/{tenant_id}/campaigns/{id}/best_time:
+    parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/id"}]
+    get:
+      summary: Connect rate with and without best time (supervisor, tenant_admin)
+      parameters: [{name: days, in: query, schema: {type: integer, minimum: 1, maximum: 365, default: 30}}]
+      responses:
+        "200": {description: "groups best_time, control, control_with_history, no_history with dials and rate_pct; lift_pts; method", content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /api/v1/tenants/{tenant_id}/campaigns/{id}/check:
     parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/id"}]
     get:
@@ -327,7 +342,7 @@ components:
       type: object
       properties: {code: {type: string}, message: {type: string}}
     CampaignStatus: {enum: [draft, running, paused, completed, archived]}
-    Mode: {enum: [preview, progressive, power, predictive]}
+    Mode: {enum: [preview, progressive, power, predictive, ai_agent], description: "ai_agent: every live answer goes to the campaign's AI agent (ADR 0012 section 10)"}
     Window:
       type: object
       description: local time of the callee, HH:MM; end after start
@@ -396,6 +411,27 @@ components:
         dnc_lists: {type: array, items: {type: string}, description: "lists checked besides `internal`, e.g. `tps`, `national`"}
         preview_seconds: {type: integer}
         preview_auto_dial: {type: boolean}
+        ai_agent_id: {type: string, description: "mode ai_agent only: the published AI agent that takes the answered calls"}
+        ai:
+          type: object
+          description: mode ai_agent only
+          properties:
+            max_concurrent: {type: integer, minimum: 1, maximum: 200, description: "calls with the AI at once, dials in flight included (default 5)"}
+            language: {type: string, description: "language to start in (default: the agent's)"}
+            opening: {type: object, additionalProperties: {type: string}, description: "greeting on these calls per language (en, ar)"}
+            disclose: {type: boolean, description: "say it is an automated call first even where the pack does not require it"}
+            brief: {type: string, maxLength: 2000, description: added to the agent's instructions for these calls}
+            success_outcomes: {type: array, items: {type: string}, description: AI flow outcomes that count as a conversion}
+        best_time:
+          type: object
+          description: "best time to call (ADR 0012 section 11)"
+          properties:
+            enabled: {type: boolean}
+            holdout_pct: {type: integer, minimum: 0, maximum: 50, description: "records that keep the default order (default 20)"}
+            max_delay_hours: {type: integer, minimum: 1, maximum: 72}
+        results_to_crm: {type: boolean, description: "write each completed attempt to the CRM through the action framework (ADR 0012 section 12)"}
+        start_at: {type: string, format: date-time, description: a started campaign dials from this time}
+        source: {type: string, maxLength: 60, description: "where the list came from, shown on the Campaigns page"}
     Campaign:
       allOf:
         - {$ref: "#/components/schemas/CampaignInput"}
@@ -543,6 +579,21 @@ components:
         block_reason: {type: string}
         preview_agent: {type: string}
         preview_until: {type: string, format: date-time}
+        ai_agent_id: {type: string}
+        ai_session_id: {type: string}
+        ai_started_at: {type: string, format: date-time}
+        ai_ended_at: {type: string, format: date-time}
+        ai_outcome: {enum: [contained, handoff, abandoned, error]}
+        ai_flow_outcome: {type: string}
+        ai_handoff_reason: {type: string}
+        ai_disclosed: {type: boolean, description: the AI said it is automated}
+        ai_summary: {type: string}
+        best_time_group: {enum: [best_time, control, no_history]}
+        best_hour: {type: integer, description: UTC hour chosen by best time}
+        crm_status: {enum: [pending, written, failed, skipped]}
+        crm_ref: {type: string}
+        crm_written_at: {type: string, format: date-time}
+        crm_error: {type: string}
     AttemptPage:
       type: object
       properties: {items: {type: array, items: {$ref: "#/components/schemas/Attempt"}}, next_cursor: {type: [string, "null"]}}

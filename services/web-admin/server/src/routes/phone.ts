@@ -139,6 +139,8 @@ export async function phoneRoutes(api: FastifyInstance, ctx: Ctx) {
     } catch {
       throw new Problem(503, "phone_system_unavailable", "Phone system did not answer", "The phone system did not answer. Try again in a moment.");
     }
+    // A company whose extensions the phone system has not been given yet has no phone signed in.
+    if (res.ok !== true && res.code === "unknown_tenant") res = { ok: true, extensions: [] };
     if (res.ok !== true || !Array.isArray(res.extensions)) {
       throw new Problem(502, "phone_system_failed", "Phone system error", "The phone system could not list signed-in phones.");
     }

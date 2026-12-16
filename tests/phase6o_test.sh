@@ -3,7 +3,7 @@
 # stack, in a throwaway company (zz-p6o-*) that the test creates and deletes. Read only for every other company.
 #   company   a member of the new company gets 200 with no phone online (pbx-control answered through NATS);
 #             signed out 401; another company 404
-#   live      for every company the phone system has phones registered for, the platform admin's answer equals
+#   live      for every company the phone system has a directory or a registration for, the platform admin's answer equals
 #             FreeSWITCH's registrations for that company's SIP domain, minus hidden staff (read only)
 #   tests/phase6o_test.sh            all checks
 # Signs in as the platform admin from secrets/web-admin-logins.txt (read by the script, never printed).
@@ -85,14 +85,16 @@ check_company() {
   other=$(http agent GET "/tenants/$other/agent/phones")
   anon=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$WA/tenants/$T/agent/phones")
   if [ "$s" = 200 ] && jq -e '.online == [] and (.checked_at | type) == "string"' <<<"$body" >/dev/null && [ "$other $anon" = "404 401" ]; then
-    pass company "new company: 200, no phone online (pbx-control answered); another company 404; signed out 401"
+    pass company "new company (no extensions on the phone system yet): 200, no phone online; another company 404; signed out 401"
   else fail company "status $s $(jq -c . <<<"$body" 2>/dev/null | head -c 200); other $other; signed out $anon"; fi
 }
 
 check_live() {
   local regs realms n=0 bad=0 realm tid want got
   regs=$(fs "show registrations as json")
-  realms=$(jq -r '(.rows // [])[] | .realm' <<<"$regs" 2>/dev/null | tr 'A-Z' 'a-z' | sort -u)
+  # Every company the phone system has a directory for, plus any realm with a registration.
+  realms=$( { jq -r '(.rows // [])[] | .realm' <<<"$regs" 2>/dev/null
+              "${DC[@]}" exec -T pbx-control sh -c 'ls /zen/directory' </dev/null | sed -n 's/\.xml$//p'; } | tr 'A-Z' 'a-z' | sort -u)
   for realm in $realms; do
     tid=$(q "SELECT id FROM tenants WHERE lower(sip_domain) = '$realm'")
     [ -n "$tid" ] || continue
@@ -108,7 +110,7 @@ check_live() {
     [ "$got" = "$want" ] || { bad=$((bad + 1)); info "  expected: ${want:-none}"; }
   done
   if [ "$bad" = 0 ]; then
-    pass live "$n companies with registered phones: every answer equals the phone system's registrations (hidden staff left out)"
+    pass live "$n companies on the phone system: every answer equals the phone system's registrations (hidden staff left out)"
   else fail live "$bad of $n companies differ"; fi
 }
 

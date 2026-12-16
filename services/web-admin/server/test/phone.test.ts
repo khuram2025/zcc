@@ -160,8 +160,12 @@ suite("phone features for native clients and the console", () => {
       expect((await alice.get(path)).body.online).toEqual(["1002"]);
       expect(asked).toHaveLength(2);
       now += PHONES_TTL_MS + 1;
-      answer = { ok: false, code: "unknown_tenant" };
+      answer = { ok: false, code: "failed" };
       expect((await alice.get(path)).status).toBe(502);
+      // No extensions given to the phone system yet: nobody can be signed in.
+      now += PHONES_TTL_MS + 1;
+      answer = { ok: false, code: "unknown_tenant" };
+      expect((await alice.get(path)).body).toMatchObject({ online: [] });
       // Another company's phones are not this user's business; signed-out callers get nothing.
       expect((await alice.get(`/tenants/${globex}/agent/phones`)).status).toBe(404);
       expect((await client(h.app).get(path)).status).toBe(401);

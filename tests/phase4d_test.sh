@@ -53,8 +53,9 @@ NUMS="'$N1','$N2','$N3','$N4'"
 WORK=$(mktemp -d /tmp/zen_p4d.XXXXXX)
 
 # ---- Twilio stand-in on the Docker bridge (the channels container reaches the host there) ----
-GW=$("${DC[@]}" exec -T channels sh -c 'ip route 2>/dev/null | awk "/default/ {print \$3}"' 2>/dev/null </dev/null)
-[ -n "$GW" ] || GW=$(docker network inspect "$(docker inspect "$("${DC[@]}" ps -q channels)" -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')" -f '{{(index .IPAM.Config 0).Gateway}}')
+NET=$(docker inspect "$("${DC[@]}" ps -q channels)" -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
+GW=$(docker network inspect "$NET" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null)
+[[ "$GW" =~ ^[0-9.]+$ ]] || { echo "no Docker bridge gateway for the channels container (network '$NET')"; exit 1; }
 cat >"$WORK/fake.py" <<'PY'
 import json, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

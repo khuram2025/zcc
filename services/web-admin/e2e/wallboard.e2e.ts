@@ -1,12 +1,14 @@
 /**
- * Queue targets on the live wallboard (build plan P1-10). Serves dist/web with a stubbed session and a
- * stubbed live stream (snapshot, then ACD events) and checks:
+ * Live wallboard (build plan P1-04 and P1-10). Serves dist/web with a stubbed session, a stubbed live
+ * stream (snapshot, then ACD events), today's reporting batch and the AI live count, and checks:
+ *   - the six tiles of the mock, incl. "Resolved by AI agents" from reports, the hourly chart split by who
+ *     handled the conversation, Definitions and the full-screen button;
  *   - a queue below its own goal and abandon limit gets the supervisor banner and a "Below target" flag;
  *     a queue with no goal is never flagged and says "No goal set" (80% is only a reference);
  *   - the ACD's queue.on_target event clears the flag and the banner without a page reload;
  *   - axe (WCAG 2.1 A/AA) with the banner showing, light and dark, 320/768/1440 px.
  *
- *   npm run build && npx tsx e2e/wallboard-targets.e2e.ts
+ *   npm run build && npx tsx e2e/wallboard.e2e.ts
  */
 import { createServer, type ServerResponse } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
@@ -55,6 +57,17 @@ function serve(): Promise<{ url: string; close: () => void }> {
     if (path.startsWith("/api/")) {
       const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (path === "/api/v1/auth/session") return json(200, session);
+      if (path === `/api/v1/tenants/${TID}/ai-agents/live`) return json(200, { live: 4, source: "voice-agent", agents: [{ id: "noor", name: "Noor", languages: ["en"], live: 4 }] });
+      if (path === `/api/v1/svc/reporting/tenants/${TID}/reporting/query/batch`) {
+        const day = new Date().toISOString().slice(0, 10);
+        const h = (n: number) => `${day} ${String(n).padStart(2, "0")}:00`;
+        const rows = [[8, "ai", 30], [8, "agent", 50], [8, "none", 3], [9, "ai", 41], [9, "ai_then_agent", 9], [9, "agent", 62], [9, "none", 5]]
+          .map(([hr, by, n]) => ({ hour: h(hr as number), handled_by: by, conversations: n }));
+        return json(200, { results: [
+          { key: "ai", result: { columns: [], rows: [], totals: { conversations: 200, resolved_by_ai: 71, ai_resolution_rate_pct: 35.5 } } },
+          { key: "hourly", result: { columns: [], rows, totals: {} } },
+        ] });
+      }
       if (path === `/api/v1/tenants/${TID}/live/stream`) {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`);
@@ -103,7 +116,36 @@ try {
     await banner.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
     check(!(await banner.count()), "queue.on_target clears the banner live", await banner.innerText().catch(() => ""));
     check(!(await rowText(page, "Support")).includes("Below target"), "and the row flag", await rowText(page, "Support"));
+    const tiles = (await page.locator("main").innerText()).replace(/\s+/g, " ");
+    check(["Waiting now", "Service level", "Answered today", "Resolved by AI agents", "Abandoned", "Agents available"].every((t) => tiles.includes(t)), "six tiles of the mock", tiles.slice(0, 400));
+    check(tiles.includes("Resolved by AI agents 71 35.5% of today's conversations"), "AI tile from today's reports", tiles.match(/Resolved by AI agents.{0,60}/)?.[0]);
+    check(tiles.includes("Conversations today by hour") && tiles.includes("Answered by people") && tiles.includes("09:00"), "hourly chart split by who handled it", tiles.match(/Conversations today by hour.{0,160}/)?.[0]);
+    check(tiles.includes("4 more with AI agents now"), "live AI conversations counted next to sentiment");
+    await page.getByRole("button", { name: "Definitions" }).click();
+    const defs = page.getByRole("dialog", { name: "Definitions" });
+    await defs.waitFor();
+    check((await defs.innerText()).includes("Below target"), "Definitions explain every number, incl. below target");
+    await page.addScriptTag({ content: AXE });
+    const dv = await page.evaluate(async () => {
+      const r = await (window as unknown as { axe: { run: (c: unknown, o: unknown) => Promise<{ violations: Array<{ id: string; nodes: unknown[] }> }> } }).axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] }, rules: { "scrollable-region-focusable": { enabled: false } } });
+      return r.violations.map((x) => `${x.id} (${x.nodes.length})`);
+    });
+    check(dv.length === 0, "axe: Definitions dialog", dv);
+    await page.keyboard.press("Escape");
+    check(await page.getByRole("button", { name: "Full screen" }).isVisible(), "full-screen button for a wall display");
     check(errors.length === 0, "no page errors", errors);
+    await ctx.close();
+  }
+
+  // SHOT=<file.png>: a full-page picture for review (not a check).
+  if (process.env.SHOT) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    await page.goto(url + "/wallboard");
+    await page.getByTestId("target-banner").waitFor({ timeout: 8000 });
+    await page.getByText("Answered by people").first().waitFor({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: process.env.SHOT, fullPage: true });
     await ctx.close();
   }
 

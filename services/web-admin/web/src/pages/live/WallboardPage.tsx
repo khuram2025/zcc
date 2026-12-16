@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, Bell, Ear, Hourglass, Megaphone, MessageSquareText, PhoneIncoming, PhoneMissed, Timer, Users, Volume2 } from "lucide-react";
+import { AlertTriangle, Bell, BookOpen, Bot, Ear, Hourglass, Maximize2, Megaphone, Minimize2, PhoneIncoming, PhoneMissed, Timer, Users, Volume2 } from "lucide-react";
 import { useTenantId } from "@/lib/session";
 import { useLive, useNow, type LiveAgent, type LiveCall, type Segment, type Suggestion } from "@/lib/live";
 import { queueTargets, segmentFrom, SL_REFERENCE_PCT, suggestionFrom, type QueueStat } from "@server/live/projection";
@@ -15,6 +15,36 @@ import { Tip } from "@/components/ui/tooltip";
 import { LANG_LABEL, LiveIndicator, SentimentBar, StateChip, STATE_META } from "@/components/live";
 import { cn } from "@/lib/cn";
 import { duration, phone, shortDuration, time } from "@/lib/format";
+import { bucketLabel, num, useBatch, type Spec } from "@/lib/analytics";
+import { useAiAgentsLive } from "@/lib/aiAgents";
+import { Columns, color } from "@/components/charts/analytics";
+
+/** Today's figures the live feed does not carry (reporting, refreshed every minute): AI resolution and calls by hour. */
+const TODAY = { tp: "today" as const };
+const TODAY_QUERIES: Record<string, Spec> = {
+  ai: { metrics: ["conversations", "resolved_by_ai", "ai_resolution_rate_pct"] },
+  hourly: { metrics: ["conversations"], dimensions: ["hour", "handled_by"], limit: 200 },
+};
+const HOURLY_PARTS = [
+  { key: "ai", label: "Resolved by AI agents", match: ["ai"], color: color(2) },
+  { key: "people", label: "Answered by people", match: ["agent", "ai_then_agent"], color: color(0) },
+  { key: "none", label: "Abandoned or failed", match: ["none"], color: "hsl(var(--warning))" },
+];
+
+/** Full screen for a wall display: the browser's own full screen on the page, Escape leaves it. */
+function useFullScreen() {
+  const [on, setOn] = useState(!!document.fullscreenElement);
+  useEffect(() => {
+    const f = () => setOn(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", f);
+    return () => document.removeEventListener("fullscreenchange", f);
+  }, []);
+  const toggle = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen?.().catch(() => toast.error("Full screen is not available in this browser"));
+  };
+  return { on, toggle };
+}
 
 const SLA_TARGET = SL_REFERENCE_PCT;
 
@@ -23,6 +53,10 @@ export function WallboardPage() {
   const { live, status, simulated, lag, onEvent } = useLive(tid);
   const now = useNow();
   const [openCall, setOpenCall] = useState<string | null>(null);
+  const [defsOpen, setDefsOpen] = useState(false);
+  const full = useFullScreen();
+  const today = useBatch(tid, "wallboard", TODAY, TODAY_QUERIES);
+  const aiLive = useAiAgentsLive(tid);
 
   if (!live && status==="reconnecting") return <div role="status"><EmptyState title="Live connection interrupted" description="Reconnecting to the contact center. Check your network if this message persists." /></div>;
   if (!live) {
@@ -44,7 +78,19 @@ export function WallboardPage() {
     { offered: 0, answered: 0, abandoned: 0, sla: 0, handle: 0 },
   );
   const sl = tot.answered + tot.abandoned ? Math.round((tot.sla / (tot.answered + tot.abandoned)) * 100) : null;
-  const aht = tot.answered ? tot.handle / tot.answered : 0;
+  const aiTot = today.data?.ai?.result?.totals;
+  const aiResolved = num(aiTot, "resolved_by_ai");
+  const aiRate = num(aiTot, "ai_resolution_rate_pct");
+  const hourlyRows = today.data?.hourly?.result?.rows ?? [];
+  const hours = [...new Set(hourlyRows.map((r) => String(r.hour ?? "")).filter(Boolean))].sort();
+  const hourly = HOURLY_PARTS.map((p) => ({
+    key: p.key, label: p.label, color: p.color,
+    values: hours.map((h) => hourlyRows.filter((r) => String(r.hour) === h && p.match.includes(String(r.handled_by))).reduce((a, r) => a + (num(r, "conversations") ?? 0), 0)),
+  }));
+  const abandonRate = tot.offered ? (tot.abandoned / tot.offered) * 100 : null;
+  const limits = queues.map((q) => q.abandon_limit_pct).filter((x): x is number => x != null);
+  const abandonLimit = limits.length ? Math.min(...limits) : null;
+  const onCalls = (q: QueueStat) => calls.filter((c) => (c.state === "talking" || c.state === "held") && (c.queue_id ? c.queue_id === q.id : c.queue === q.name)).length;
   const staffed = agents.filter((a) => a.state !== "offline" && a.state !== "away");
   const available = agents.filter((a) => a.state === "available");
   const belowTarget = queues.map((q) => ({ q, t: queueTargets(q) })).filter((x) => x.t.below.length);
@@ -57,9 +103,13 @@ export function WallboardPage() {
           <h1 className="text-[22px] font-semibold tracking-tight">Live wallboard</h1>
           <p className="text-[13px] text-muted-fg">Queues, agents and AI alerts in real time. Today since midnight.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <LiveIndicator status={status} lag={lag} simulated={simulated} />
           <span className="font-mono text-[13px] tabular text-muted-fg">{time(now)}</span>
+          <Button variant="secondary" size="sm" onClick={() => setDefsOpen(true)}><BookOpen className="h-3.5 w-3.5" />Definitions</Button>
+          <Button variant="secondary" size="sm" onClick={full.toggle} aria-pressed={full.on}>
+            {full.on ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{full.on ? "Leave full screen" : "Full screen"}
+          </Button>
         </div>
       </div>
 
@@ -74,10 +124,12 @@ export function WallboardPage() {
           tone={sl === null || sl >= SLA_TARGET ? "success" : sl >= SLA_TARGET - 10 ? "warning" : "danger"}
           sub={<SlaBar value={sl} />}
         />
-        <Kpi label="Answered" value={tot.answered} icon={<PhoneIncoming />} tone="info" sub={`of ${tot.offered} offered`} />
-        <Kpi label="Abandoned" value={tot.abandoned} icon={<PhoneMissed />} tone={tot.offered && tot.abandoned / tot.offered > 0.05 ? "danger" : "neutral"} sub={tot.offered ? `${((tot.abandoned / tot.offered) * 100).toFixed(1)}% of offered` : "–"} />
-        <Kpi label="Avg handle time" value={tot.answered ? shortDuration(aht) : "–"} icon={<MessageSquareText />} tone="neutral" sub="Talk time per answered call" />
-        <Kpi label="Agents available" value={`${available.length}/${staffed.length}`} icon={<Users />} tone={available.length ? "success" : "warning"} sub={`${agents.filter((a) => a.state === "busy").length} on calls`} />
+        <Kpi label="Answered today" value={tot.answered.toLocaleString("en-US")} icon={<PhoneIncoming />} tone="info" sub={`of ${tot.offered.toLocaleString("en-US")} offered`} />
+        <Kpi label="Resolved by AI agents" value={aiResolved === null ? "–" : aiResolved.toLocaleString("en-US")} icon={<Bot />} tone="ai"
+          sub={aiRate !== null ? `${aiRate}% of today's conversations` : today.isError ? "Reports are not reachable" : "No AI conversations yet today"} />
+        <Kpi label="Abandoned" value={tot.abandoned} icon={<PhoneMissed />} tone={abandonRate !== null && abandonRate > (abandonLimit ?? 10) ? "danger" : "neutral"}
+          sub={abandonRate !== null ? `${abandonRate.toFixed(1)}% of offered${abandonLimit !== null ? ` · lowest queue limit ${abandonLimit}%` : ""}` : "–"} />
+        <Kpi label="Agents available" value={`${available.length}/${staffed.length}`} icon={<Users />} tone={available.length ? "success" : "warning"} sub={`${agents.filter((a) => a.state === "busy").length} on calls · ${agents.filter((a) => a.state === "wrap_up").length} in wrap-up`} />
       </div>
 
       <div className="mt-5 grid gap-5 2xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -86,9 +138,9 @@ export function WallboardPage() {
             <CardHeader title="Queues" description={`Service level is the share of calls answered within each queue's answer time. The mark on each bar is the queue's goal, or ${SLA_TARGET}% as a reference when it has none.`} />
             <div className="mt-3">
               <Table>
-                <thead><tr><Th>Queue</Th><Th className="text-right">Waiting</Th><Th className="text-right">Longest wait</Th><Th className="text-right">Offered</Th><Th className="text-right">Answered</Th><Th className="text-right">Abandoned</Th><Th>Service level</Th><Th className="text-right">Avg handle</Th></tr></thead>
+                <thead><tr><Th>Queue</Th><Th className="text-right">Waiting</Th><Th className="text-right">Longest wait</Th><Th className="text-right">Offered</Th><Th className="text-right">Answered</Th><Th className="text-right">Abandoned</Th><Th>Service level</Th><Th className="text-right">On calls</Th><Th className="text-right">Avg handle</Th></tr></thead>
                 <tbody>
-                  {queues.length === 0 && <tr><Td colSpan={8} className="py-8 text-center text-muted-fg">No queue activity yet today.</Td></tr>}
+                  {queues.length === 0 && <tr><Td colSpan={9} className="py-8 text-center text-muted-fg">No queue activity yet today.</Td></tr>}
                   {queues.map((q) => {
                     const t = queueTargets(q);
                     const qsl = t.serviceLevel === null ? null : Math.round(t.serviceLevel);
@@ -109,11 +161,12 @@ export function WallboardPage() {
                         </Td>
                         <Td>
                           <div className="flex items-center gap-2">
-                            <SlaBar value={qsl} target={t.goal ?? SLA_TARGET} className="w-24" />
+                            <SlaBar value={qsl} target={t.goal ?? SLA_TARGET} judged={t.goal !== null} className="w-24" />
                             <span className={cn("w-10 text-right text-[12.5px] font-medium tabular", slLow && "font-semibold text-danger dark:text-red-300")}>{qsl === null ? "–" : `${qsl}%`}</span>
                           </div>
                           <span className="text-[11.5px] text-muted-fg">{t.goal !== null ? `Goal ${t.goal}%` : "No goal set"}</span>
                         </Td>
+                        <Td className="text-right tabular">{onCalls(q)}</Td>
                         <Td className="text-right tabular text-muted-fg">{q.answered ? shortDuration(q.handle_seconds / q.answered) : "–"}</Td>
                       </tr>
                     );
@@ -121,6 +174,15 @@ export function WallboardPage() {
                 </tbody>
               </Table>
             </div>
+          </Card>
+
+          <Card>
+            <CardHeader title="Conversations today by hour" description="Who handled each conversation: an AI agent on its own, people (also after an AI handover), or nobody. From reports, refreshed every minute." />
+            <CardBody>
+              {today.isError ? <p className="py-6 text-center text-[13px] text-muted-fg">Reports are not reachable right now.</p>
+                : hours.length === 0 ? <p className="py-6 text-center text-[13px] text-muted-fg">{today.isLoading ? "Loading" : "No conversations yet today."}</p>
+                : <Columns labels={hours.map((h) => bucketLabel(h, "hour"))} longLabels={hours.map((h) => bucketLabel(h, "hour", true))} series={hourly} height={190} totalLabel="Conversations" />}
+            </CardBody>
           </Card>
 
           <Card>
@@ -172,7 +234,7 @@ export function WallboardPage() {
           </Card>
 
           <Card>
-            <CardHeader title="Customer sentiment" description="Live calls, most negative first." />
+            <CardHeader title="Customer sentiment" description={`Live calls with people, most negative first.${aiLive.data?.live != null ? ` ${aiLive.data.live} more with AI agents now.` : ""}`} />
             <CardBody className="space-y-1">
               {talking.length === 0 && <p className="py-6 text-center text-[13px] text-muted-fg">No calls in progress.</p>}
               {talking.slice(0, 10).map((c) => {
@@ -192,13 +254,37 @@ export function WallboardPage() {
         </div>
       </div>
 
+      <DefinitionsDialog open={defsOpen} onClose={() => setDefsOpen(false)} />
       <MonitorDialog tid={tid} uuid={openCall} onClose={() => setOpenCall(null)} call={openCall ? live.calls.get(openCall) : undefined} agent={openCall ? live.agents.get(live.calls.get(openCall)?.agent_extension ?? "") : undefined} onEvent={onEvent} />
     </div>
   );
 }
 
-function Kpi({ label, value, sub, icon, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; icon: React.ReactNode; tone: "success" | "warning" | "danger" | "info" | "neutral" }) {
-  const t = { success: "text-success bg-success/10", warning: "text-warning bg-warning/10", danger: "text-danger bg-danger/10", info: "text-info bg-info/10", neutral: "text-muted-fg bg-muted" }[tone];
+const DEFINITIONS: Array<[string, string]> = [
+  ["Waiting now", "Callers in a queue who have not reached a person yet, and the longest current wait."],
+  ["Service level", "Share of today's queue calls answered within the queue's answer time (short abandons left out). Each queue's own goal marks its bar; 80% is a reference when it has none."],
+  ["Answered today", "Queue calls a person answered since midnight, of all calls offered to queues."],
+  ["Resolved by AI agents", "Conversations today that an AI agent finished without a person, from reports (refreshed every minute)."],
+  ["Abandoned", "Callers who hung up while waiting in a queue. A queue over its abandon limit is flagged."],
+  ["Below target", "From 10 contacts today, a queue under its service level goal or over its abandon limit. Supervisors see the banner at once."],
+  ["On calls", "Calls of the queue that a person is talking on now (held calls included)."],
+  ["Agents available", "Signed-in people free for the next call, of everyone signed in and not away."],
+];
+
+function DefinitionsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()} title="Definitions" description="How the numbers on this wallboard are counted. Counts start at midnight.">
+      <dl className="space-y-3 text-[13px]">
+        {DEFINITIONS.map(([k, v]) => (
+          <div key={k}><dt className="font-semibold">{k}</dt><dd className="text-muted-fg">{v}</dd></div>
+        ))}
+      </dl>
+    </Dialog>
+  );
+}
+
+function Kpi({ label, value, sub, icon, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; icon: React.ReactNode; tone: "success" | "warning" | "danger" | "info" | "neutral" | "ai" }) {
+  const t = { success: "text-success bg-success/10", warning: "text-warning bg-warning/10", danger: "text-danger bg-danger/10", info: "text-info bg-info/10", neutral: "text-muted-fg bg-muted", ai: "text-ai bg-ai/10" }[tone];
   return (
     <div className="rounded-xl border border-border bg-card p-4 shadow-card">
       <div className="flex items-center justify-between">
@@ -234,8 +320,9 @@ function TargetBanner({ items }: { items: Array<{ q: QueueStat; t: ReturnType<ty
   );
 }
 
-function SlaBar({ value, className, target = SLA_TARGET }: { value: number | null; className?: string; target?: number }) {
-  const tone = value === null ? "bg-st-offline" : value >= target ? "bg-success" : value >= target - 10 ? "bg-warning" : "bg-danger";
+/** judged = false: the queue has no goal, so the bar is not coloured as good or bad (80% is only a reference mark). */
+function SlaBar({ value, className, target = SLA_TARGET, judged = true }: { value: number | null; className?: string; target?: number; judged?: boolean }) {
+  const tone = value === null ? "bg-st-offline" : !judged ? "bg-primary" : value >= target ? "bg-success" : value >= target - 10 ? "bg-warning" : "bg-danger";
   return (
     <span className={cn("relative block h-1.5 w-full overflow-hidden rounded-full bg-muted", className)} role="meter" aria-valuenow={value ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Service level">
       <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-500", tone)} style={{ width: `${value ?? 0}%` }} />

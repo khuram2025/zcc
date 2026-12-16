@@ -75,7 +75,7 @@ start_export() {  # on|off -> (re)create the container with these switches
   local i; for i in $(seq 1 30); do curl -sf -m 2 http://127.0.0.1:8109/readyz >"$WORK/health.json" 2>/dev/null && return 0; sleep 1; done
   return 1
 }
-lines() { grep -c . "$1" 2>/dev/null || echo 0; }
+lines() { local n; n=$(grep -c . "$1" 2>/dev/null); echo "${n:-0}"; }
 wait_lines() {  # file n seconds
   local i; for i in $(seq 1 "$3"); do [ "$(lines "$1")" -ge "$2" ] && return 0; sleep 1; done; return 1
 }

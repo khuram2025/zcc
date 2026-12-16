@@ -42,6 +42,11 @@ zenctl update zenconnect-<version>.zcb    # backup, switch, migrations, health c
 An update that fails puts the previous release and its database back by itself. Plan updates outside
 opening hours: calls in progress end when the stack restarts.
 
+On a build or test server that is updated from source rather than with `zenctl`: when a pull changes
+`deploy/compose/docker-compose.yml`, the next `docker compose up -d <service>` also recreates any service whose
+definition changed, the database included (a short restart). Run one full `docker compose up -d` in a quiet
+window after such a pull, then deploy single services as usual.
+
 After an update on a test appliance, run the acceptance journeys: `make test-journeys` (or
 `JOURNEYS="1 9" make test-journeys` for some). It runs the checks behind the 12 journeys of the demo
 acceptance script one test script at a time (about 15 minutes on the build server; tests that drive SIP need a `sudo -v` ticket)

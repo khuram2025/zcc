@@ -37,7 +37,7 @@ zc() { "$VENV/bin/python" "$ZC" "$@"; }
 admin_sql() { "${DC[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtAX -c "$1" </dev/null; }
 TA=$(admin_sql "SELECT id FROM tenants WHERE sip_domain = 'acme.local'")
 DEVTOKEN="$COMPOSE_DIR/secrets/acd-dev-keys/devtoken"
-tok() { "$DEVTOKEN" -keys "$COMPOSE_DIR/secrets/acd-dev-keys" -tid "$TA" -sub "$3" -roles "$1" -aud ai-gateway; }
+tok() { "$DEVTOKEN" -keys "$COMPOSE_DIR/secrets/acd-dev-keys" -tid "$TA" -sub "$2" -roles "$1" -aud ai-gateway; }
 cleanup() {
   admin_sql "DELETE FROM ai_action_permissions WHERE tenant_id = '$TA'" >/dev/null
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"

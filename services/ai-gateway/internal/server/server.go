@@ -79,8 +79,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/chat", s.authed(s.chat, accessRuntime))
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/tool_authorizations", s.authed(s.authorizeTool, accessRuntime))
 	mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/ai/redactions", s.authed(s.redact, accessRuntime))
-	mux.HandleFunc("GET /api/v1/tenants/{tenant_id}/ai/usage", s.authed(s.usage, accessUsage))
 	s.featureRoutes(mux)
+	s.usageRoutes(mux)
 	s.permissionRoutes(mux)
 	s.settingsRoutes(mux)
 	return mux
@@ -308,12 +308,22 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	resp := ChatResponse{ID: events.UUIDv7(), ConversationID: req.ConversationID, Route: routeName, ToolCalls: []ToolCallOut{}}
 	gr := &resp.Guardrails
 
-	// 1. Hard limits, before any model is called.
-	if err := s.Meter.Check(tid, req.ConversationID, tenant.Limits); err != nil {
+	// 1. Hard limits and daily budgets (P2-19), before any model is called.
+	agentID, featureID := usageAgent(req.Context.AgentID), usageFeature(callerOf(r), req.Route)
+	if err := s.Meter.Check(r.Context(), tid, req.ConversationID, agentID, featureID, tenant.Limits); err != nil {
 		var le *meter.LimitError
 		errors.As(err, &le)
-		s.Events.Publish(r.Context(), tid, "limit.reached", corr, "conversation/"+req.ConversationID, map[string]any{"code": le.Code, "detail": le.Detail})
-		problem(w, 429, le.Code, "AI limit reached", le.Detail, map[string]any{"fallback": route.Fallback})
+		data := map[string]any{"code": le.Code, "detail": le.Detail, "agent_id": agentID, "feature": featureID}
+		ext := map[string]any{"fallback": route.Fallback}
+		if le.Budget != nil {
+			// A budget stop sends the work to people: the caller's handover queue, never a menu.
+			data["budget"] = le.Budget
+			ext["fallback"] = &config.Fallback{Action: "human_queue"}
+			ext["budget"] = le.Budget
+			ext["resets_at"] = s.Meter.NextReset()
+		}
+		s.Events.Publish(r.Context(), tid, "limit.reached", corr, "conversation/"+req.ConversationID, data)
+		problem(w, 429, le.Code, "AI limit reached", le.Detail, ext)
 		return
 	}
 
@@ -425,9 +435,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 
 	resp.OutputText, resp.StopReason = out.Text, out.StopReason
 	resp.Provider, resp.Model, resp.Usage, resp.ProviderState = out.Provider, out.Model, out.Usage, out.ProviderState
-	cost, _ := s.Meter.Cost(out.Provider, out.Model, out.Usage)
+	cost, priced := s.Meter.Cost(out.Provider, out.Model, out.Usage)
 	resp.CostUSD = cost
-	s.Meter.Record(tid, req.ConversationID, cost, out.Usage)
+	s.Meter.Record(r.Context(), meter.Turn{Tenant: tid, Conversation: req.ConversationID, Agent: agentID, Feature: featureID,
+		Route: usageRoute(routeName), Provider: out.Provider, Model: out.Model, Cost: cost, Priced: priced, Usage: out.Usage})
 
 	// 6. Policy verdict on every proposed tool call (advisory here; the
 	// binding check is POST .../tool_authorizations right before execution).
@@ -531,12 +542,6 @@ func (s *Server) redact(w http.ResponseWriter, r *http.Request) {
 		req.Categories = guard.AllCategories
 	}
 	writeJSON(w, 200, guard.Redact(req.Text, req.Categories))
-}
-
-func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
-	tid := r.PathValue("tenant_id")
-	tenant, _ := s.Cfg.Tenant(tid)
-	writeJSON(w, 200, s.Meter.Snapshot(tid, tenant.Limits))
 }
 
 func (s *Server) providers(w http.ResponseWriter, _ *http.Request) {

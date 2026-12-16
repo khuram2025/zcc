@@ -97,6 +97,8 @@ cleanup() {
   local left; left=$(q "SELECT count(*) FROM tenants WHERE id = '$T'")
   [ "$left" = 0 ] && echo "     test company removed" || echo "     WARNING: test company left"
   unset PW
+  # Leave the sign-in limit (10 a minute per address) clear for the next script in a chain.
+  local wait=$(( 62 - ($(date +%s) - LOGINS_T0) )); [ $LOGINS_N -gt 0 ] && [ $wait -gt 0 ] && { echo "     waiting ${wait}s so the next script's sign-ins are not limited"; sleep $wait; }
   [ -n "${KEEP_WORK:-}" ] && echo "work files kept in $WORK" || rm -rf "$WORK"
 }
 trap cleanup EXIT

@@ -99,6 +99,13 @@ setup() {
   pub trunk.created "{\"trunk_id\":\"$TR\"}"; pub did.created "{\"did_id\":null,\"e164\":\"$DID\"}"
   local i; for i in $(seq 1 30); do sudo test -s "$GEN/ivr/$FLOW.json" && break; sleep 1; done
   sudo test -s "$GEN/ivr/$FLOW.json" || info "flow file not written yet"
+  # The edge (Kamailio) must trust the carrier address before the call, else the INVITE is refused at once.
+  # The provisioner reloads it after the gateways; a busy reload is retried and can take several seconds.
+  for i in $(seq 1 30); do
+    curl -s -m 3 -d '{"jsonrpc":"2.0","method":"permissions.addressDump","id":1}' http://127.0.0.1:8088/RPC 2>/dev/null | grep -q "\"$CAR_IP\"" && break
+    sleep 1
+  done
+  [ "$i" -lt 30 ] || info "edge does not trust $CAR_IP yet"
   jq -n --arg a "$LINE1" --arg b "$LINE2" '{caller: [$a, $b]}' > "$SCRIPT"
   chmod 644 "$SCRIPT"
   sleep 2

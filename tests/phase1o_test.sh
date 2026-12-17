@@ -54,10 +54,12 @@ started() { docker inspect -f '{{.State.StartedAt}}' "$("${DC[@]}" ps -q "$1")" 
 wait_http() {  # url seconds
   local i; for i in $(seq 1 "$2"); do curl -sf -m 2 -o /dev/null "$1" && return 0; sleep 1; done; return 1
 }
+# A question the built-in rules (P2-16) cannot plan, so reporting has to ask the AI gateway; a question the
+# rules answer ("how many calls did we answer today?") never reaches the gateway.
 ask() {  # reporting "Ask your reports" without a forwarded gateway token -> reporting signs its own
   curl -s -m 60 -X POST -H "Authorization: Bearer $(tok tenant_admin,supervisor reporting zc-test-admin)" \
     -H 'Content-Type: application/json' -H 'X-Requested-With: zenconnect' \
-    -d '{"question":"How many calls did we answer today?","time_zone":"UTC"}' "http://127.0.0.1:8104/api/v1/tenants/$TA/reporting/analytics/ask"
+    -d '{"question":"Which customers mentioned a competitor most often this month?","time_zone":"UTC"}' "http://127.0.0.1:8104/api/v1/tenants/$TA/reporting/analytics/ask"
 }
 generate() {
   curl -s -m 120 -X POST -H "Authorization: Bearer $(tok tenant_admin ivr-studio zc-test-admin)" \

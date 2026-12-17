@@ -561,6 +561,7 @@ class Seed:
             queue_key = None
             ai_end = t
             contact_id = None
+            ai_part = None
             if ai:
                 st["ai"] += 1
                 contain = ai["contain_start"] + (ai["contain_end"] - ai["contain_start"]) * frac
@@ -583,8 +584,12 @@ class Seed:
                             round(dur, 1), max(2, int(dur / 14)), outcome, reason,
                             self.queues[queue_key]["name"] if queue_key else None, contact_id, ai["id"], [lang],
                             tools, barge, "appliance")
-                self._ai_part(call_id, session, cust, ai, lang, intent, outcome, reason, t + timedelta(seconds=1), ai_end,
-                              contact_id, "inbound", tools)
+                # A handed-over call's AI part is written after the person's part, about the same reason.
+                ai_part = (session, ai, outcome, reason, t + timedelta(seconds=1), ai_end, contact_id, tools)
+                if outcome != "handoff":
+                    self._ai_part(call_id, session, cust, ai, lang, intent, outcome, reason, t + timedelta(seconds=1), ai_end,
+                                  contact_id, "inbound", tools)
+                    ai_part = None
             else:
                 if lang == "ar" and r.random() < 0.7:
                     queue_key = "arabic"
@@ -665,8 +670,12 @@ class Seed:
                            [agent["ext"]] if agent else [], answered_by, contact_id,
                            self.queues[queue_key]["id"] if queue_key else None, t, ans, end, dur, max(0, dur - 1),
                            "NORMAL_CLEARING", recorded)
+            topic = None
             if agent:
-                self._after_call(call_id, contact_id, agent, queue_key, lang, intent, qrow, insight_from, cust)
+                topic = self._after_call(call_id, contact_id, agent, queue_key, lang, intent, qrow, insight_from, cust)
+            if ai_part:
+                session, pa, outcome, reason, started, ended, contact, tools = ai_part
+                self._ai_part(call_id, session, cust, pa, lang, topic or intent, outcome, reason, started, ended, contact, "inbound", tools)
         self._rayan(day0, frac)
         self._states(plan)
 
@@ -722,6 +731,7 @@ class Seed:
                       topic, [topic.lower()], json.dumps([talk[2]] if talk and talk[2] else []), "[]", "model", "demo-model",
                       qrow["end"] + timedelta(seconds=45))
         self._score(cid, call_id, contact_id, a, qd, lang, sent, label, qrow, talk)
+        return topic
 
     def _order_of(self, cust, call_id):
         """An order the call can be about: one of the customer's own, or a made-up number for a customer with

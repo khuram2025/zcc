@@ -331,6 +331,13 @@ suite("call intelligence: calls", () => {
     expect(a.summary).toBeNull();
     expect(a.steps.map((s: any) => [s.kind, s.tone])).toEqual([["start", "neutral"], ["queue", "danger"], ["end", "danger"]]);
 
+    // The reason conversation intelligence recorded for the AI agent's part wins over the session's own.
+    await q(`UPDATE insight_summaries SET fields = fields || '{"topic": "Delivery delay"}'::jsonb WHERE conversation_id IN
+              (SELECT i.id FROM insight_conversations i JOIN rpt_ai_sessions a ON i.call_id = 'ai:' || a.session_id WHERE a.call_id::text = $1)`, [uuid.handoff]);
+    const reason = (await c.admin!.get(`${base()}/calls/${uuid.handoff}`)).body;
+    expect(reason.ai_session.intent).toBe("Delivery delay");
+    expect(reason.steps[1].detail).toContain("Reason: Delivery delay");
+
     expect((await c.admin!.get(`${base()}/calls/${uuid.globex}`)).status).toBe(404);
     expect((await c.admin!.get(`${base()}/calls/${randomUUID()}`)).status).toBe(404);
     expect((await c.admin!.get(`${base()}/calls/not-a-call`)).status).toBe(404);

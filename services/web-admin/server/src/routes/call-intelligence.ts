@@ -568,12 +568,15 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
       }
       const person = convs.find((v) => v.call_id === callId) ?? null;
       const main = person ?? convs[0] ?? null;
+      // The reason of the AI agent's part: what conversation intelligence recorded for it, else the session's.
+      let aiReason = ai?.intent ?? null;
       if (convs.length) {
         const sums = await c.query<{ conversation_id: string; summary: string | null; disposition: string | null; fields: Record<string, unknown> | null }>(
           "SELECT conversation_id, summary, disposition, fields FROM insight_summaries WHERE conversation_id = ANY ($1::uuid[])", [convs.map((v) => v.id)]);
         convs.forEach((v, i) => {
           const m = sums.rows.find((x) => x.conversation_id === v.id);
           if (m) parts[i]!.summary = { summary: m.summary, disposition: m.disposition, note: typeof m.fields?.lookup === "string" ? m.fields.lookup : null };
+          if (m && parts[i]!.kind === "ai" && typeof m.fields?.topic === "string" && m.fields.topic) aiReason = m.fields.topic;
         });
       }
 
@@ -629,7 +632,7 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
           : ai.outcome === "abandoned" ? "The caller left" : ai.outcome ? ai.outcome.replace(/_/g, " ") : null;
         push({ kind: "ai", at: ai.started_at.toISOString(), seconds: ai.duration_sec === null ? secs(ai.started_at, ai.ended_at) : Math.round(ai.duration_sec), tone: "ai",
           title: `AI agent ${ai.agent_name ?? ""} answered`.replace(/\s+/g, " ").trim(),
-          detail: [ai.intent ? `Reason: ${ai.intent}` : null, outcome].filter(Boolean).join(" · ") || null });
+          detail: [aiReason ? `Reason: ${aiReason}` : null, outcome].filter(Boolean).join(" · ") || null });
       }
       for (const l of legs) {
         const left = l.outcome === "abandoned";
@@ -693,7 +696,7 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
         call,
         customer,
         ai_session: ai && {
-          agent_id: ai.agent_id, agent_name: ai.agent_name, intent: ai.intent, outcome: ai.outcome, handoff_reason: ai.handoff_reason,
+          agent_id: ai.agent_id, agent_name: ai.agent_name, intent: aiReason, outcome: ai.outcome, handoff_reason: ai.handoff_reason,
           handoff_queue: ai.handoff_queue, turns: ai.turns, tools_called: ai.tools_called, interruptions: ai.barge_ins,
           languages: ai.languages_used ?? [], seconds: ai.duration_sec === null ? null : Math.round(ai.duration_sec),
         },

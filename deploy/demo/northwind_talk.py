@@ -292,6 +292,18 @@ AI_GREETING = ("a", "Hello, this is {ai}, Northwind's AI assistant. How can I he
 AI_CLOSE = [("a", "Is there anything else I can help with?", "هل في شيء ثاني أقدر أساعدك فيه؟", "close"),
             ("c", "No, that's all. Thanks.", "لا، بس هذا. شكراً."),
             ("a", "Thank you for calling Northwind. Goodbye.", "شكراً لاتصالك بنورثويند. مع السلامة.")]
+# What a customer still asks once the first thing is done, on the longer calls an AI agent finishes itself.
+AI_MORE = [
+    [("c", "Can you send me all of this in a message?", "ممكن ترسل لي كل هذا برسالة؟"),
+     ("a", "Done. I've sent a summary by SMS to the number you're calling from.", "تم. أرسلت لك ملخص برسالة نصية على الرقم اللي تتصل منه.")],
+    [("c", "How long do I have to return an item?", "كم المدة المسموحة لإرجاع المنتج؟"),
+     ("a", "You can return most items within 15 days. You only need the order number.", "تقدر ترجع أغلب المنتجات خلال 15 يوم. تحتاج رقم الطلب فقط.")],
+    [("c", "Will I get a message before the driver arrives?", "بتوصلني رسالة قبل ما يوصل المندوب؟"),
+     ("a", "Yes. You'll get an SMS with a tracking link when the driver is on the way.", "نعم. توصلك رسالة نصية فيها رابط التتبع أول ما يتحرك المندوب.")],
+    [("c", "Can someone else receive the order for me?", "ممكن أحد ثاني يستلم الطلب عني؟"),
+     ("a", "Yes. They only need the order number and an ID.", "نعم. يحتاج رقم الطلب وإثبات هوية فقط.")],
+]
+AI_ELSE = ("a", "Anything else?", "شيء ثاني؟")
 AI_HANDOFF = {
     "caller_request": [("c", "Can I talk to a person, please?", "ممكن أكلم موظف لو سمحت؟"),
                        ("a", "Of course. I'm connecting you to a colleague now, and I've passed on what you told me so you won't need to repeat it.",
@@ -389,6 +401,23 @@ AI_TALK = {
         ("a", "Sent. You can pay any time before {d}. Thank you, and have a good day.", "تم الإرسال. تقدر تدفع أي وقت قبل يوم {d}. شكراً لك ويومك سعيد.", "fix"),
     ], "Sent the payment link for order {o}"),
 }
+# Reasons an AI agent hands over more often than it finishes: the same words open the person's part.
+AI_TALK["Delivery delay"] = ([
+    ("c", "My order was supposed to arrive yesterday and it still isn't here.", "طلبي كان المفروض يوصل أمس وللحين ما وصل."),
+    ("a", "I'm sorry about that. What is the order number?", "آسف على هذا. كم رقم الطلب؟", "need"),
+    ("c", "{o}.", "{o}."),
+    ("a", "Order {o} is delayed at the {city} depot. The new delivery date is {d}, and I've sent it to you by SMS.",
+     "الطلب {o} متأخر في مستودع {city}. موعد التوصيل الجديد يوم {d}، وأرسلته لك برسالة نصية.", "fix"),
+    ("c", "All right, thank you.", "تمام، شكراً."),
+], "Looked up the delayed order {o} in the order system")
+AI_TALK["Account access"] = ([
+    ("c", "I can't sign in to my account.", "ما أقدر أدخل على حسابي."),
+    ("a", "I'm sorry to hear that. Which e-mail or phone number is on the account?", "آسف على هذا. ما هو البريد أو رقم الجوال المسجل في الحساب؟", "need"),
+    ("c", "It's the number I'm calling from.", "نفس الرقم اللي أتصل منه."),
+    ("a", "I've sent a sign-in link to that number. It works for 15 minutes.", "أرسلت رابط دخول على هذا الرقم. الرابط صالح 15 دقيقة.", "fix"),
+    ("c", "Got it, thanks.", "وصلني، شكراً."),
+], "Sent a sign-in link to the phone on the account")
+
 AI_GENERIC = ([
     ("c", "I have a question about my order.", "عندي استفسار عن طلبي."),
     ("a", "I can help. What is the order number?", "أقدر أساعدك. كم رقم الطلب؟", "need"),
@@ -467,7 +496,7 @@ def timeline(lines, total_ms: int, rnd, agent_ms: int | None = None, customer_ms
     spare = max(0, total_ms - speech)
     gaps = [rnd.uniform(0.4, 1.6) for _ in lines]
     hold_at = None
-    if spare > 45_000 and len(lines) > 8:  # the agent looks something up
+    if spare > 45_000 and len(lines) > 8 and max_gap_ms is None:  # the agent looks something up
         hold_at = rnd.randint(4, len(lines) - 4)
         gaps[hold_at] += sum(gaps) * rnd.uniform(0.9, 1.6)
     scale = spare / sum(gaps) if gaps else 0
@@ -531,10 +560,15 @@ def ai_call(intent: str, lang: str, outcome: str, reason: str | None, total_ms: 
     elif outcome == "abandoned":
         parts = parts[: max(2, min(len(parts) - 1, 2 + rnd.randint(0, 2)))]
     elif not outbound:
-        parts += AI_CLOSE
+        parts += AI_CLOSE[:1]
+        # A longer call has more in it: about one more question for every 20 s the first one leaves over.
+        said = sum(_words(ln[1]) * 380 + 1500 for ln in parts + AI_CLOSE[1:])
+        for more in rnd.sample(AI_MORE, max(0, min(len(AI_MORE), (total_ms - said) // 20_000))):
+            parts += more + [AI_ELSE]
+        parts += AI_CLOSE[1:]
     lines = _lines(parts, lang, ctx_en, ctx_ar)
     think = next((i for i, ln in enumerate(lines) if ln[3] == "fix"), None)
-    times, _ = timeline(lines, total_ms, rnd, max_gap_ms=2200, think_at=think)
+    times, _ = timeline(lines, total_ms, rnd, max_gap_ms=2800, think_at=think)
     fix = next((ln[1] if lang != "ar" else ln[2] for ln in lines if ln[3] == "fix"), "")
     summary = _fill(AI_SUMMARY.get(outcome, AI_SUMMARY["contained"]), {
         "ai": ai, "topic": intent.lower() if intent else "an order", "done": _fill(note, ctx_en), "why": HANDOFF_WHY.get(reason or "", "it needed a person")})

@@ -86,11 +86,11 @@ export function StatTile({ label, value, hint, icon, tone = "primary", loading, 
         <span className={cn("inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg [&>svg]:h-4 [&>svg]:w-4", TILE_TONE[tone])} aria-hidden>{icon}</span>
       </span>
       {loading ? <span className="mt-1 block h-8 w-20 animate-pulse rounded bg-muted" />
-        : <span className="mt-0.5 block text-[26px] font-semibold leading-8 tracking-tight tabular">{value}</span>}
+        : <span className="mt-0.5 block h-8 text-[26px] font-semibold leading-8 tracking-tight tabular">{value}</span>}
       <span className="mt-1 block min-h-[16px] text-[11.5px] leading-snug text-muted-fg">{loading ? "" : hint}</span>
     </>
   );
-  const cls = cn("zc-card block min-w-0 rounded-xl border bg-card p-3.5 text-left shadow-card transition-colors",
+  const cls = cn("zc-card flex min-w-0 flex-col items-stretch justify-start rounded-xl border bg-card p-3.5 text-left shadow-card transition-colors",
     active ? "border-primary ring-1 ring-primary/30" : "border-border", onClick && "hover:border-primary/50");
   return onClick
     ? <button type="button" className={cls} onClick={onClick} aria-pressed={!!active} data-testid={testId}>{body}</button>

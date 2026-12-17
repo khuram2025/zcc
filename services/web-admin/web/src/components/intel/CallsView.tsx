@@ -30,7 +30,7 @@ const HANDLED = [
 ];
 const MOODS = [{ value: "all", label: "Any mood" }, { value: "positive", label: "Positive" }, { value: "neutral", label: "Neutral" }, { value: "negative", label: "Negative" }];
 const QUALITY = [
-  { value: "all", label: "Any quality score" }, { value: "passed", label: "Passed" }, { value: "below", label: "Below the pass mark" },
+  { value: "all", label: "Any quality" }, { value: "passed", label: "Passed" }, { value: "below", label: "Below the pass mark" },
   { value: "review", label: "Flagged for review" }, { value: "auto_fail", label: "Failed a must-pass question" }, { value: "unscored", label: "Not scored" },
 ];
 const DIRECTIONS = [{ value: "all", label: "Any direction" }, { value: "inbound", label: "Incoming" }, { value: "outbound", label: "Outgoing" }, { value: "internal", label: "Internal" }];
@@ -169,7 +169,7 @@ export function CallsView({ viewSwitch }: { viewSwitch?: ReactNode }) {
           )}
         </div>
 
-        <div className="grid gap-2 px-4 pt-3 sm:grid-cols-2 sm:px-5 lg:grid-cols-[minmax(250px,1.7fr)_repeat(5,minmax(0,1fr))]">
+        <div className="grid gap-2 px-4 pt-3 sm:grid-cols-2 sm:px-5 lg:grid-cols-4">
           <div className="relative sm:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden />
             <Input type="search" aria-label="Search calls" placeholder="Search name, number or reason" className="pl-9"
@@ -185,6 +185,10 @@ export function CallsView({ viewSwitch }: { viewSwitch?: ReactNode }) {
             onValueChange={(v) => set({ mood: v === "all" ? "" : v as CallFilters["mood"] })} /></Labelled>
           <Labelled id="ci-f-quality" label="Quality"><Select id="ci-f-quality" value={f.quality || "all"} options={QUALITY}
             onValueChange={(v) => set({ quality: v === "all" ? "" : v as CallFilters["quality"] })} /></Labelled>
+          <Labelled id="ci-f-direction" label="Direction"><Select id="ci-f-direction" value={f.direction || "all"} options={DIRECTIONS}
+            onValueChange={(v) => set({ direction: v === "all" ? "" : v as CallFilters["direction"] })} /></Labelled>
+          <Labelled id="ci-f-language" label="Language"><Select id="ci-f-language" value={f.language || "all"} options={LANGS}
+            onValueChange={(v) => set({ language: v === "all" ? "" : v })} /></Labelled>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 sm:px-5" data-testid="ci-topics">
@@ -197,12 +201,6 @@ export function CallsView({ viewSwitch }: { viewSwitch?: ReactNode }) {
             </button>
           ))}
           {P && P.topics.length === 0 && <span className="text-[12px] text-muted-fg">No reasons found in this period yet.</span>}
-          <span className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Labelled id="ci-f-direction" label="Direction"><Select id="ci-f-direction" className="h-8 w-[136px] text-[12.5px]" value={f.direction || "all"} options={DIRECTIONS}
-              onValueChange={(v) => set({ direction: v === "all" ? "" : v as CallFilters["direction"] })} /></Labelled>
-            <Labelled id="ci-f-language" label="Language"><Select id="ci-f-language" className="h-8 w-[136px] text-[12.5px]" value={f.language || "all"} options={LANGS}
-              onValueChange={(v) => set({ language: v === "all" ? "" : v })} /></Labelled>
-          </span>
         </div>
         {chips.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 px-4 pt-2 sm:px-5">

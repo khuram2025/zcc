@@ -40,6 +40,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: clients/mobile/android/**/*.gradle*
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -59,7 +61,10 @@ jobs:
           name: mobile-screens-${{ github.run_id }}
           path: clients/mobile/test/screens/*.png
       - name: Android APK
-        run: flutter build apk --release --build-number "${{ github.run_number }}"
+        run: |
+          # Maven Central answers 429 to shared runners: use Google's mirror first.
+          mkdir -p ~/.gradle/init.d && cp android/ci/central-mirror.gradle ~/.gradle/init.d/
+          flutter build apk --release --build-number "${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
         with:
           name: zenconnect-android-${{ github.run_id }}

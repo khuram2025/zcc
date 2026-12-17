@@ -45,6 +45,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import northwind_data as D  # noqa: E402
+import northwind_talk as T  # noqa: E402
 
 ROOT = HERE.parent.parent
 COMPOSE_DIR = ROOT / "deploy" / "compose"
@@ -54,6 +55,9 @@ TID = D.TENANT_ID
 LOCAL = timezone(timedelta(hours=D.UTC_OFFSET_H))
 QA_SECTIONS = [("greeting", "Greeting and verification"), ("need", "Understanding the need"), ("resolution", "Resolution"),
                ("empathy", "Empathy and tone"), ("closing", "Closing"), ("compliance", "Compliance")]
+# What was said (northwind_talk.py) is kept for the calls of the last two weeks: every recent call opens with its
+# transcript in Call intelligence, and the reset stays quick. NORTHWIND_TRANSCRIPT_DAYS=0 leaves transcripts out.
+TRANSCRIPT_DAYS = int(os.environ.get("NORTHWIND_TRANSCRIPT_DAYS", "14"))
 INSIGHT_DAYS = 60  # summaries and call insights: two months, so topics compare with a full previous month
 
 # ----------------------------------------------------------------------------------- database access
@@ -236,6 +240,10 @@ class Seed:
         # Every conversation in the insight window is scored (P2-13), with its own generator as well.
         self.r_qa = Rnd(rng_seed + 213)
         self.scorecard_id = str(uuid.UUID(int=Rnd(rng_seed + 2131).getrandbits(128), version=4))
+        # Transcripts, and the AI agents' own conversations and scores, came later still: their ids and wording are
+        # derived from each call's id, never drawn from the generators above.
+        self.ai_scorecard_id = str(uuid.uuid5(uuid.UUID(D.TENANT_ID), "scorecard/ai-agent-conversation"))
+        self.transcript_from = now - timedelta(days=TRANSCRIPT_DAYS)
         self.sql: list[str] = []
 
     # -- people, queues, skills ---------------------------------------------------------------
@@ -342,6 +350,11 @@ class Seed:
                         f"({q(self.scorecard_id)}, {q(TID)}, 'Northwind service standard', true, true, 1);")
         self.sql.append(f"INSERT INTO insight_scorecard_versions (tenant_id, scorecard_id, version, definition, created_by) VALUES "
                         f"({q(TID)}, {q(self.scorecard_id)}, 1, {q(json.dumps(definition))}::jsonb, 'admin@{D.MAIL_DOMAIN}');")
+        # AI agents' conversations are scored with conv-intel's starter scorecard for AI agents (migration 100).
+        self.sql.append(f"INSERT INTO insight_scorecards (id, tenant_id, name, active, is_default, current_version, applies_to) VALUES "
+                        f"({q(self.ai_scorecard_id)}, {q(TID)}, {q(T.AI_SCORECARD['name'])}, true, true, 1, 'ai_agents');")
+        self.sql.append(f"INSERT INTO insight_scorecard_versions (tenant_id, scorecard_id, version, definition, created_by) VALUES "
+                        f"({q(TID)}, {q(self.ai_scorecard_id)}, 1, {q(json.dumps(T.AI_SCORECARD))}::jsonb, 'system');")
         # Sales reasons the admin marked as opportunities on the managed topic list (P2-14).
         self.sql.append("INSERT INTO insight_topics (tenant_id, key, kind, updated_by) VALUES "
                         + ", ".join(f"({q(TID)}, {q(k)}, 'opportunity', 'admin@{D.MAIL_DOMAIN}')"
@@ -438,7 +451,7 @@ class Seed:
         C["iconv"] = Copy("insight_conversations", ["id", "tenant_id", "call_id", "channel", "status", "agent_extension",
                                                      "agent_id", "queue_id", "contact_id", "direction", "language", "source",
                                                      "started_at", "ended_at", "customer_sentiment", "post_call_status",
-                                                     "created_at", "updated_at"])
+                                                     "created_at", "updated_at", "ai_agent_id", "ai_facts"])
         C["isum"] = Copy("insight_summaries", ["conversation_id", "tenant_id", "summary", "disposition", "fields", "method",
                                                "model", "status", "generated_text", "created_at", "updated_at"])
         C["iins"] = Copy("insight_call_insights", ["tenant_id", "conversation_id", "customer_talk_ms", "agent_talk_ms",
@@ -448,7 +461,8 @@ class Seed:
         C["ieval"] = Copy("insight_evaluations", ["id", "tenant_id", "conversation_id", "scorecard_id", "scorecard_version",
                                                   "agent_extension", "agent_id", "queue_id", "status", "evaluator", "score_pct",
                                                   "passed", "auto_fail", "needs_review", "answers", "sections", "model",
-                                                  "customer_sentiment", "evaluated_at", "created_at", "updated_at"])
+                                                  "customer_sentiment", "evaluated_at", "created_at", "updated_at",
+                                                  "ai_agent_id"])
         C["ievent"] = Copy("insight_evaluation_events", ["tenant_id", "evaluation_id", "kind", "by_user", "by_role", "score_pct",
                                                          "created_at"])
         # Rayan's campaign (P7-08): the dialer's view of the same outbound calls (records and attempts).
@@ -460,6 +474,11 @@ class Seed:
                                                  "outcome", "hangup_cause", "talk_seconds", "ai_agent_id", "ai_session_id",
                                                  "ai_started_at", "ai_ended_at", "ai_outcome", "ai_flow_outcome",
                                                  "ai_handoff_reason", "ai_disclosed"])
+        # Last, because a segment needs its conversation.
+        C["iseg"] = Copy("insight_segments", ["tenant_id", "conversation_id", "seq", "speaker", "text", "lang", "start_ms",
+                                              "end_ms", "confidence", "translation", "translation_lang", "translation_ms",
+                                              "created_at"])
+        self.order_by_id = {o["id"]: o for o in self.orders}
         self.ray_records: dict[str, dict] = {}
         self.C = C
         self.pending_logout: dict[str, list] = {}
@@ -559,10 +578,13 @@ class Seed:
                     contact_id = r.uuid()
                 else:
                     st["contained"] += outcome == "contained"
-                C["ai"].add(TID, r.uuid(), call_id, "voice", ai["name"], lang, intent, t + timedelta(seconds=1), ai_end,
+                session, tools, barge = r.uuid(), r.choice([0, 1, 1, 2, 2, 3]), r.choice([0, 0, 0, 1])
+                C["ai"].add(TID, session, call_id, "voice", ai["name"], lang, intent, t + timedelta(seconds=1), ai_end,
                             round(dur, 1), max(2, int(dur / 14)), outcome, reason,
                             self.queues[queue_key]["name"] if queue_key else None, contact_id, ai["id"], [lang],
-                            r.choice([0, 1, 1, 2, 2, 3]), r.choice([0, 0, 0, 1]), "appliance")
+                            tools, barge, "appliance")
+                self._ai_part(call_id, session, cust, ai, lang, intent, outcome, reason, t + timedelta(seconds=1), ai_end,
+                              contact_id, "inbound", tools)
             else:
                 if lang == "ar" and r.random() < 0.7:
                     queue_key = "arabic"
@@ -644,11 +666,11 @@ class Seed:
                            self.queues[queue_key]["id"] if queue_key else None, t, ans, end, dur, max(0, dur - 1),
                            "NORMAL_CLEARING", recorded)
             if agent:
-                self._after_call(call_id, contact_id, agent, queue_key, lang, intent, qrow, insight_from)
+                self._after_call(call_id, contact_id, agent, queue_key, lang, intent, qrow, insight_from, cust)
         self._rayan(day0, frac)
         self._states(plan)
 
-    def _after_call(self, call_id, contact_id, a, queue_key, lang, intent, qrow, insight_from):
+    def _after_call(self, call_id, contact_id, a, queue_key, lang, intent, qrow, insight_from, cust):
         r, C = self.r, self.C
         qd = self.queues[queue_key]
         sent = max(-1.0, min(1.0, r.gauss(0.25 if qrow["wait"] < qd["sla"] else -0.05, 0.35)))
@@ -686,17 +708,85 @@ class Seed:
         silence = int(talk_ms * r.uniform(0.05, 0.14))
         speech = talk_ms - silence
         C["iconv"].add(cid, TID, call_id, "voice", "ended", a["ext"], a["id"], qd["id"], contact_id, "inbound", lang, "live",
-                       qrow["answered"], qrow["end"], round(sent, 2), "done", qrow["answered"], qrow["end"])
+                       qrow["answered"], qrow["end"], round(sent, 2), "done", qrow["answered"], qrow["end"], None, None)
         summary = D.SUMMARY.get(topic, "Customer call handled and resolved.")
         C["isum"].add(cid, TID, summary, "resolved" if r.random() < 0.86 else "follow_up", {"topic": topic, "language": lang},
                       "model", "demo-model", "confirmed" if r.random() < 0.7 else "draft", summary,
                       qrow["end"] + timedelta(seconds=40), qrow["end"] + timedelta(seconds=40))
+        talk = None
+        if qrow["end"] >= self.transcript_from:
+            talk = self._said(cid, call_id, cust, a, topic, lang, label, talk_ms, qrow["answered"],
+                              int(speech * agent_ratio), int(speech * (1 - agent_ratio)))
         C["iins"].add(TID, cid, int(speech * (1 - agent_ratio)), int(speech * agent_ratio), silence, int(talk_ms * r.uniform(0.01, 0.04)),
                       int(r.uniform(3, 18) * 1000), int(r.uniform(15, 70) * 1000), round(agent_ratio, 3), r.randint(0, 6),
-                      topic, [topic.lower()], "[]", "[]", "model", "demo-model", qrow["end"] + timedelta(seconds=45))
-        self._score(cid, call_id, contact_id, a, qd, lang, sent, label, qrow)
+                      topic, [topic.lower()], json.dumps([talk[2]] if talk and talk[2] else []), "[]", "model", "demo-model",
+                      qrow["end"] + timedelta(seconds=45))
+        self._score(cid, call_id, contact_id, a, qd, lang, sent, label, qrow, talk)
 
-    def _score(self, cid, call_id, contact_id, a, qd, lang, sent, label, qrow):
+    def _order_of(self, cust, call_id):
+        """An order the call can be about: one of the customer's own, or a made-up number for a customer with
+        none. The same order for the AI agent's part and the person's part of one call."""
+        rnd = Rnd(int(md5("order:" + call_id)[:16], 16))
+        if cust["orders"]:
+            o = self.order_by_id[rnd.choice(cust["orders"])]
+            return o["id"], o["items"][0]["name"], o["city"]
+        return f"NW-{rnd.randint(400000, 418199)}", rnd.choice(D.PRODUCTS)[1], rnd.choice(D.CITIES)
+
+    def _segments(self, cid, lines, times, lang, started, agent_speaker="agent"):
+        seg = self.C["iseg"]
+        for i, ((sp, text, tr, _tag), (s_ms, e_ms)) in enumerate(zip(lines, times)):
+            seg.add(TID, cid, i + 1, agent_speaker if sp == "a" else "customer", text, lang, s_ms, e_ms,
+                    round(0.9 + (int(md5(cid + str(i))[:4], 16) % 90) / 1000, 3), tr, "en" if tr else None,
+                    300 + int(md5(cid + str(i))[4:7], 16) % 500 if tr else None, started + timedelta(milliseconds=e_ms))
+
+    def _said(self, cid, call_id, cust, a, topic, lang, label, talk_ms, answered, agent_ms, customer_ms):
+        """The transcript of a person's call (insight_segments). Its wording comes from a generator made from the
+        call id, so the figures every other generator produces stay as they were."""
+        rnd = Rnd(int(md5("talk:" + call_id)[:16], 16))
+        order, product, city = self._order_of(cust, call_id)
+        day = answered.astimezone(LOCAL).weekday() + rnd.randint(1, 3)
+        lines, times, item = T.person_call(topic, lang, label, talk_ms, rnd, agent=a["name"].split(" ")[0], customer=cust["first"],
+                                           order=order, product=product, city=city, day=day, agent_ms=agent_ms,
+                                           customer_ms=customer_ms)
+        self._segments(cid, lines, times, lang, answered)
+        return lines, times, item
+
+    def _ai_part(self, call_id, session, cust, ai, lang, intent, outcome, reason, started, ended, contact_id, direction, tools):
+        """An AI agent's part of a call as conv-intel keeps it (migration 100): a conversation under call id
+        "ai:<session>" with the session's facts, its transcript, a summary and a score on the AI scorecard.
+        No call insight row, so the contact reasons and their trends count people's calls as before."""
+        if ended < self.transcript_from:
+            return
+        C = self.C
+        rnd = Rnd(int(md5("ai:" + session)[:16], 16))
+        cid = str(uuid.uuid5(uuid.UUID(TID), "ai-conversation/" + session))
+        order, _product, city = self._order_of(cust, call_id)
+        total_ms = max(4000, int((ended - started).total_seconds() * 1000))
+        day = started.astimezone(LOCAL).weekday() + rnd.randint(1, 3)
+        lines, times, note, summary = T.ai_call(intent, lang, outcome, reason, total_ms, rnd, ai=ai["name"], order=order,
+                                                city=city, day=day)
+        sent = max(-1.0, min(1.0, rnd.gauss({"contained": 0.3, "handoff": 0.02}.get(outcome, -0.18), 0.28)))
+        facts = {"outcome": outcome, "disclosed": True, "turns": (len(lines) + 1) // 2, "tools_called": tools}
+        if reason:
+            facts["handoff_reason"] = reason
+        if reason == "error":
+            facts["tools_failed"] = 1
+        if reason == "tool_denied":
+            facts["tools_denied"] = 1
+        C["iconv"].add(cid, TID, "ai:" + session, "voice", "ended", None, None, None, contact_id, direction, lang, "live",
+                       started, ended, round(sent, 2), "done", started, ended, ai["id"], json.dumps(facts))
+        self._segments(cid, lines, times, lang, started)
+        at = ended + timedelta(seconds=rnd.randint(6, 30))
+        C["isum"].add(cid, TID, summary, {"contained": "resolved", "handoff": "transferred"}.get(outcome, "abandoned"),
+                      {"topic": intent, "language": lang, "lookup": note}, "model", "demo-model", "draft", summary, at, at)
+        answers, secs, score, passed, review = T.ai_answers(lines, times, outcome, reason, sent, rnd, lang)
+        eid = str(uuid.uuid5(uuid.UUID(TID), "ai-evaluation/" + session))
+        at = ended + timedelta(seconds=rnd.randint(25, 240))
+        C["ieval"].add(eid, TID, cid, self.ai_scorecard_id, 1, None, None, None, "auto", "ai", score, passed, False, review,
+                       json.dumps(answers, ensure_ascii=False), json.dumps(secs), "demo-model", round(sent, 2), at, at, at, ai["id"])
+        C["ievent"].add(TID, eid, "scored", "service:conv-intel", "ai", score, at)
+
+    def _score(self, cid, call_id, contact_id, a, qd, lang, sent, label, qrow, talk=None):
         """Every conversation scored by the AI within minutes of the call (P2-13): one evaluation in conv-intel
         (insight_evaluations) and the same in reporting (rpt_qa_evaluations), as conv-intel would publish it.
         About 3% were reviewed by a team lead, mostly agreeing with the AI score."""
@@ -726,8 +816,9 @@ class Seed:
         eid = rq.uuid()
         sj = json.dumps(secs)
         C["ieval"].add(eid, TID, cid, self.scorecard_id, 1, a["ext"], a["id"], qd["id"], "reviewed" if reviewed else "auto",
-                       "human" if reviewed else "ai", final, passed, auto_fail, needs_review and not reviewed, "[]", sj,
-                       "demo-model", round(sent, 2), at, at, at)
+                       "human" if reviewed else "ai", final, passed, auto_fail, needs_review and not reviewed,
+                       json.dumps(T.person_answers(talk[0], talk[1], secs, lang), ensure_ascii=False) if talk else "[]", sj,
+                       "demo-model", round(sent, 2), at, at, at, None)
         C["qa"].add(TID, eid, call_id, contact_id, a["id"], a["ext"], qd["id"], self.scorecard_id, "Northwind service standard", "1",
                     final, passed, auto_fail, "human" if reviewed else "ai", "reviewed" if reviewed else "auto", at,
                     json.dumps([{"name": x["name"], "score_pct": x["score_pct"]} for x in secs]), label)
@@ -784,6 +875,8 @@ class Seed:
                             "caller_request" if outcome == "handoff" else None,
                             self.queues["billing"]["name"] if outcome == "handoff" else None, None, ray["id"], [cust["lang"]],
                             1, 0, "appliance")
+                self._ai_part(call_id, session, cust, ray, cust["lang"], "Payment reminder", outcome,
+                              "caller_request" if outcome == "handoff" else None, ans, end, None, "outbound", 1)
             self._rayan_attempt(cust, call_id, t, ans, end, outcome, session)
 
     # The campaign's ids are derived from fixed names (uuid5), not drawn from the seed's random stream, so adding
@@ -988,7 +1081,9 @@ class Seed:
         script.write("\n".join(self.sql) + "\n")
         for c in self.copies:
             script.write(c.sql())
-        script.write("ANALYZE cdrs; ANALYZE rpt_calls; ANALYZE rpt_queue_legs; ANALYZE rpt_agent_states;\nCOMMIT;\n")
+        script.write("ANALYZE cdrs; ANALYZE rpt_calls; ANALYZE rpt_queue_legs; ANALYZE rpt_agent_states;\n"
+                     "ANALYZE rpt_ai_sessions; ANALYZE insight_conversations; ANALYZE insight_segments; ANALYZE insight_summaries;\n"
+                     "ANALYZE insight_call_insights; ANALYZE insight_evaluations;\nCOMMIT;\n")
         body = script.getvalue()
         t1 = time.time()
         r = subprocess.run(psql_cmd_any(self.env), input=body, capture_output=True, text=True)

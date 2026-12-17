@@ -376,7 +376,18 @@ export interface CiPart {
   source: string;
   post_call_status: string;
   sentiment: number | null;
+  /** This part's own summary: what the AI agent did before the handover, or the person's wrap-up. */
+  summary: { summary: string | null; disposition: string | null; note: string | null } | null;
   segments: CiSegment[];
+}
+/** The customer behind the call's outside number: who they are and how their other calls went. */
+export interface CiCustomer {
+  id: string | null; name: string | null; number: string; language: string | null; since: string | null;
+  identities: Array<{ kind: string; value: string }>;
+  calls: number; calls_90d: number; first_call_at: string | null;
+  csat: { average: number | null; answers: number };
+  /** Their other calls, newest first (at most eight). */
+  other_calls: CiCall[];
 }
 export interface CiStep {
   kind: "start" | "ai" | "queue" | "ring" | "talk" | "survey" | "end";
@@ -525,6 +536,7 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
           source: v.source,
           post_call_status: v.post_call_status,
           sentiment: v.customer_sentiment,
+          summary: null,
           segments: seg.rows.map((g) => ({
             seq: g.seq, speaker: isAi && g.speaker === "agent" ? "ai" : g.speaker, text: g.text, lang: g.lang || null, translation: g.translation || null,
             start_ms: Number(g.start_ms), end_ms: Number(g.end_ms), at_ms: off + Number(g.start_ms),
@@ -533,6 +545,14 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
       }
       const person = convs.find((v) => v.call_id === callId) ?? null;
       const main = person ?? convs[0] ?? null;
+      if (convs.length) {
+        const sums = await c.query<{ conversation_id: string; summary: string | null; disposition: string | null; fields: Record<string, unknown> | null }>(
+          "SELECT conversation_id, summary, disposition, fields FROM insight_summaries WHERE conversation_id = ANY ($1::uuid[])", [convs.map((v) => v.id)]);
+        convs.forEach((v, i) => {
+          const m = sums.rows.find((x) => x.conversation_id === v.id);
+          if (m) parts[i]!.summary = { summary: m.summary, disposition: m.disposition, note: typeof m.fields?.lookup === "string" ? m.fields.lookup : null };
+        });
+      }
 
       const summary = main ? one((await c.query(
         `SELECT summary, disposition, reason, fields, method, model, status, confirmed_by, confirmed_at, edited, generated_at
@@ -616,8 +636,39 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
       }
       steps.sort((a, b) => a.at.localeCompare(b.at) || (a.kind === "end" ? 1 : b.kind === "end" ? -1 : 0));
 
+      // The customer: their profile and their other calls (within what this reviewer may see).
+      let customer: CiCustomer | null = null;
+      const number = call.direction === "internal" ? null : call.customer.number;
+      if (number && /^\+?\d{6,16}$/.test(number)) {
+        const prof = call.customer.id ? one((await c.query<{ language: string | null; created_at: Date; identities: Array<{ kind: string; value: string }> | null }>(
+          `SELECT cu.language, cu.created_at,
+                  (SELECT jsonb_agg(jsonb_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind DESC, i.value)
+                     FROM chn_customer_identities i WHERE i.customer_id = cu.id AND i.kind IN ('phone', 'email')) AS identities
+             FROM chn_customers cu WHERE cu.id = $1`, [call.customer.id])).rows) : null;
+        const theirs = "(c.caller_id_number = $1 OR c.destination_number = $1)";
+        const tot = one((await c.query<{ calls: number; calls_90d: number; first_call_at: Date | null; csat: number | null; answers: number }>(
+          `WITH mine AS MATERIALIZED (SELECT c.call_uuid, c.start_stamp FROM cdrs c WHERE ${theirs})
+           SELECT count(*)::int AS calls, count(*) FILTER (WHERE start_stamp > now() - interval '90 days')::int AS calls_90d,
+                  min(start_stamp) AS first_call_at,
+                  (SELECT round(avg((a->>'value')::int)::numeric, 1)::float8 FROM mine m JOIN csat_responses cs ON cs.call_id = m.call_uuid,
+                          jsonb_array_elements(cs.answers) a WHERE a->>'tag' = 'csat' AND a->>'value' ~ '^[1-5]$') AS csat,
+                  (SELECT count(*)::int FROM mine m JOIN csat_responses cs ON cs.call_id = m.call_uuid,
+                          jsonb_array_elements(cs.answers) a WHERE a->>'tag' = 'csat' AND a->>'value' ~ '^[1-5]$') AS answers
+             FROM mine`, [number])).rows);
+        const others = (await c.query<Row>(named(`SELECT z.* FROM (${callsSql([theirs, "c.call_uuid <> $2::uuid"], "ORDER BY c.id DESC LIMIT 8")}) z`), [number, callId])).rows
+          .filter((x) => !scope || (x.queue_id && scope.queueIds.has(x.queue_id)) || (x.agent_ext && scope.extensions.has(x.agent_ext)));
+        customer = {
+          id: call.customer.id, name: call.customer.name, number, language: prof?.language || null, since: prof?.created_at.toISOString() ?? null,
+          identities: prof?.identities ?? [{ kind: "phone", value: number }],
+          calls: tot?.calls ?? 0, calls_90d: tot?.calls_90d ?? 0, first_call_at: tot?.first_call_at?.toISOString() ?? null,
+          csat: { average: tot?.csat ?? null, answers: tot?.answers ?? 0 },
+          other_calls: others.map((x) => toItem(x, 160)),
+        };
+      }
+
       return {
         call,
+        customer,
         ai_session: ai && {
           agent_id: ai.agent_id, agent_name: ai.agent_name, intent: ai.intent, outcome: ai.outcome, handoff_reason: ai.handoff_reason,
           handoff_queue: ai.handoff_queue, turns: ai.turns, tools_called: ai.tools_called, interruptions: ai.barge_ins,

@@ -67,10 +67,12 @@ jobs:
 
   ios:
     name: iPhone build (no signing)
-    runs-on: macos-15
+    # Xcode 26 (iOS 26 SDK) is needed: device_info_plus 13 calls isiOSAppOnVision.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - run: xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

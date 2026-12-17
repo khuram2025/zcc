@@ -211,13 +211,21 @@ check_report() {
   c=$(http admin GET "/tenants/$T/access-report")
   caps=$(jq -c --arg d "$DOM" '[.people[] | select(.email | endswith($d)) | [(.email | split(".")[0]), (.can | length), .mfa_enabled]] | sort' "$WORK/out")
   local ncap; ncap=$(jq '.capabilities | length' "$WORK/out")
+  # Counts per role come from the report's own capability table (routes/access.ts CAPABILITIES), so a capability
+  # added for a role (e.g. quality_reviews for supervisors, 116) does not break the check.
+  local nsup nag ndev
+  read -r nsup nag ndev < <(jq -r '[("supervisor", "agent", "developer") as $r | [.capabilities[] | select(.roles | index($r))] | length] | @tsv' "$WORK/out")
+  # The supervisor's own list must name every supervisor capability of the table, quality_reviews included.
+  local supok; supok=$(jq -r --arg d "$DOM" '([.capabilities[] | select(.roles | index("supervisor")) | .key] | sort) as $want
+    | [.people[] | select(.email | startswith("sup.") and endswith($d)) | (.can | sort) == $want and (.can | index("quality_reviews") != null)] == [true]' "$WORK/out")
   local csv; csv=$(http admin GET "/tenants/$T/access-report.csv")
   rows=$(tr -d '\r' < "$WORK/out" | grep -c "@$DOM")
   info "supervisor $sp; report $c: $ncap capabilities; people [name, capabilities, two-step] $caps; CSV $csv with $rows people"
   [ "$sp" = 403 ] && [ "$c" = 200 ] && [ "$csv" = 200 ] && [ "$rows" = 5 ] &&
-    [ "$caps" = "[[\"admin\",$ncap,true],[\"admin2\",$ncap,false],[\"agent\",3,false],[\"dev\",2,false],[\"sup\",6,false]]" ] &&
-    pass report "who can do what: administrators all $ncap capabilities, supervisor 6, agent 3, developer 2, with two-step state; CSV too; supervisors get 403" ||
-    fail report "sup $sp, report $c, caps $caps, csv $csv/$rows"
+    [ "$caps" = "[[\"admin\",$ncap,true],[\"admin2\",$ncap,false],[\"agent\",$nag,false],[\"dev\",$ndev,false],[\"sup\",$nsup,false]]" ] &&
+    [ "$nag $ndev" = "3 2" ] && [ "$supok" = true ] &&
+    pass report "who can do what: administrators all $ncap capabilities, supervisor $nsup, agent $nag, developer $ndev, with two-step state; CSV too; supervisors get 403" ||
+    fail report "sup $sp, report $c, caps $caps (table: supervisor $nsup, agent $nag, developer $ndev; supervisor list matches $supok), csv $csv/$rows"
 }
 
 check_audit() {

@@ -107,6 +107,12 @@ export class LiveHub {
            FROM acd_queues WHERE enabled AND 'voice' = ANY (channels) ORDER BY number`))).rows
       : [];
     const queues = rows.map((x) => x.display_name);
+    // Another viewer may have started it while this one read the database.
+    if (this.sim.has(tid)) return;
+    // Real ACD and phone events that arrived before the simulation started (after a restart, before
+    // anyone opened a live view) are keyed by ACD queue id; the simulation keys queues by name, so the
+    // wallboard would show every queue twice. The simulated company starts from a clean state.
+    this.tenants.set(tid, new TenantLive());
     // Simulated queues are judged against the company's own targets (P1-10), as the ACD does for real ones.
     for (const x of rows) this.tenant(tid).setTargets(x.display_name, x.goal, x.lim);
     // A demo company runs a little below the dev load, so its wallboard shows a well-staffed floor.

@@ -361,6 +361,36 @@ describe("live projection", () => {
   });
 });
 
+describe("demo company wallboard after a restart (live/hub.ts)", () => {
+  it("shows each simulated queue once, even when ACD events arrived before the first live view", async () => {
+    const bus = await Bus.create(null);
+    const db = {
+      tenant: async (_tid: string, fn: (c: any) => Promise<any>) =>
+        fn({
+          query: async (sql: string) =>
+            sql.includes("FROM tenants") ? { rows: [{ demo: true }] }
+            : sql.includes("FROM acd_queues") ? { rows: [{ display_name: "Billing", goal: 80, lim: 5 }, { display_name: "Sales", goal: null, lim: null }] }
+            : { rows: [{ ext: "1001", name: "Ann" }, { ext: "1002", name: "Ben" }] },
+        }),
+    } as unknown as Db;
+    const hub = new LiveHub(bus, db, { simulate: "demo" });
+    try {
+      // The ACD reports its queues (keyed by queue id) before anyone opens the demo wallboard.
+      for (const [id, name] of [["0b0c9f60-5a59-4a4e-9a51-2c1f3f0b0a01", "Billing"], ["0b0c9f60-5a59-4a4e-9a51-2c1f3f0b0a02", "Sales"]]) {
+        bus.publishLocal(`zc.${T}.queue.stats_updated`, { specversion: "1.0", id: name, type: "zc.queue.stats_updated", source: "service/acd", time: new Date().toISOString(),
+          tenantid: T, datacontenttype: "application/json", data: { queue_id: id, display_name: name, waiting: 0, today: {} } } as any);
+      }
+      expect((await hub.snapshot(T)).simulated).toBe(true);
+      const names = (await hub.snapshot(T)).queues.map((q: any) => q.name).sort();
+      expect(names).toEqual([...new Set(names)]);
+      expect(names).toEqual(["Billing", "Sales"]);
+      expect((await hub.snapshot(T)).queues.find((q: any) => q.name === "Billing")).toMatchObject({ service_level_goal_pct: 80, abandon_limit_pct: 5 });
+    } finally {
+      hub.stop();
+    }
+  });
+});
+
 describe("voicemail file paths from pbx-control (routes/phone.ts)", () => {
   it("accepts only a message file in this extension's own box", async () => {
     const { ownVoicemailPath } = await import("../src/routes/phone.js");

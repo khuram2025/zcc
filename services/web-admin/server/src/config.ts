@@ -45,6 +45,12 @@ export interface Config {
    * mfa.encryptionKey: optional AES-256 key for stored secrets (MFA_ENCRYPTION_KEY).
    */
   mfa: { requirePlatformAdmin: boolean; encryptionKey: Buffer | null; issuer: string };
+  /**
+   * The appliance's certificate authority (PEM), whose SHA-256 fingerprint goes into phone app set-up QR codes
+   * (MOBILE_CA_CERT_FILE, migration 125) so the app can trust the on-site certificate without asking. null = the
+   * app shows the fingerprint and asks the person to compare it.
+   */
+  mobileCaCertFile: string | null;
 }
 
 function int(v: string | undefined, d: number): number {
@@ -116,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       encryptionKey: parseKey(env.MFA_ENCRYPTION_KEY),
       issuer: (env.MFA_ISSUER || "ZenConnect").slice(0, 60),
     },
+    mobileCaCertFile: env.MOBILE_CA_CERT_FILE || null,
   };
   if (env.ZC_DEPLOYMENT && env.ZC_DEPLOYMENT !== "multi" && env.ZC_DEPLOYMENT !== "appliance") {
     throw new Error('ZC_DEPLOYMENT must be "appliance" or "multi"');

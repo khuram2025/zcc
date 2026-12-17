@@ -32,6 +32,10 @@ export function LoginPage() {
   const company = site.data?.deployment === "appliance" ? site.data.company : null;
   const [method, setMethod] = useState<Method>(() => remembered().method);
   const [tenant, setTenant] = useState(() => remembered().tenant);
+  // On an appliance the extension is looked up in its company; a lab or migrated box can hold other companies too,
+  // so the company code can still be typed ("Extension in another company?").
+  const [otherCompany, setOtherCompany] = useState(() => !!remembered().tenant);
+  const askCompany = !company || otherCompany;
   const [extension, setExtension] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -57,10 +61,10 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const body = method === "extension" ? { ...(company ? {} : { tenant: tenant.trim() }), extension: extension.trim(), password } : { email, password };
+      const body = method === "extension" ? { ...(askCompany ? { tenant: tenant.trim() } : {}), extension: extension.trim(), password } : { email, password };
       const r = await api<{ ok: boolean; mfa?: "verify" | "setup"; mfa_token?: string }>("/auth/login", { method: "POST", body });
       try {
-        localStorage.setItem(REMEMBER, JSON.stringify({ method, tenant: method === "extension" ? tenant.trim() : remembered().tenant }));
+        localStorage.setItem(REMEMBER, JSON.stringify({ method, tenant: method === "extension" ? (askCompany ? tenant.trim() : "") : remembered().tenant }));
       } catch {
         /* private mode */
       }
@@ -143,10 +147,13 @@ export function LoginPage() {
                 <Input id="email" type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" className="h-10" />
               </Field>
             ) : (
-              company ? (
-                <Field label="Extension" htmlFor="extension" hint="Your phone extension, e.g. 1001">
-                  <Input id="extension" inputMode="numeric" autoComplete="username" autoFocus required pattern="[0-9]{3,6}" maxLength={6} value={extension} onChange={(e) => setExtension(e.target.value.replace(/\D/g, ""))} placeholder="1001" className="h-10 font-mono" />
-                </Field>
+              !askCompany ? (
+                <div>
+                  <Field label="Extension" htmlFor="extension" hint={`Your phone extension at ${company!.name}, e.g. 1001`}>
+                    <Input id="extension" inputMode="numeric" autoComplete="username" autoFocus required pattern="[0-9]{3,6}" maxLength={6} value={extension} onChange={(e) => setExtension(e.target.value.replace(/\D/g, ""))} placeholder="1001" className="h-10 font-mono" />
+                  </Field>
+                  <button type="button" className="mt-1.5 text-[12.5px] font-medium text-primary hover:underline" onClick={() => setOtherCompany(true)}>Extension in another company?</button>
+                </div>
               ) : (
                 <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
                   <Field label="Company" htmlFor="tenant" hint="Code or phone domain, e.g. acme">
@@ -155,6 +162,9 @@ export function LoginPage() {
                   <Field label="Extension" htmlFor="extension">
                     <Input id="extension" inputMode="numeric" autoComplete="username" autoFocus={!!tenant} required pattern="[0-9]{3,6}" maxLength={6} value={extension} onChange={(e) => setExtension(e.target.value.replace(/\D/g, ""))} placeholder="1001" className="h-10 font-mono" />
                   </Field>
+                  {company && (
+                    <button type="button" className="col-span-2 -mt-1.5 justify-self-start text-[12.5px] font-medium text-primary hover:underline" onClick={() => { setOtherCompany(false); setTenant(""); }}>Extension at {company.name}</button>
+                  )}
                 </div>
               )
             )}
@@ -166,7 +176,7 @@ export function LoginPage() {
                 </button>
               </div>
             </Field>
-            <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!password || (method === "email" ? !email : (!company && !tenant.trim()) || extension.length < 3)}>
+            <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!password || (method === "email" ? !email : (askCompany && !tenant.trim()) || extension.length < 3)}>
               Sign in <ArrowRight size={17}/>
             </Button>
           </form>

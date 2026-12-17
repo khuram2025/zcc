@@ -17,14 +17,17 @@ For supervisors running the floor: watching queues live, helping agents on calls
 ## Watch queues and agents live
 
 1. Open Contact center > Live wallboard.
-2. The top row shows "Waiting now", "Answered today", "Abandoned", "Service level" and "Agents available"; red means a goal is missed.
-3. "Definitions" explains how each number is counted.
-4. "AI alerts" lists calls that need attention (an angry customer, a risk of escalation, a missed compliance line).
+2. The top row shows "Waiting now", "Service level", "Answered today", "Resolved by AI agents", "Abandoned" and "Agents available"; red means a goal is missed.
+3. "All queues", "Voice", "Messaging" and "AI agents" choose what the page counts.
+4. "Queues" shows who is waiting, each queue's service level against its goal, and its "AI share". "Customer sentiment · live conversations" lists every conversation in progress, those at risk first.
+5. The chart shows today by the hour; the grey columns are the forecast for the hours to come.
+6. "Definitions" explains how each number is counted. "Full screen" is for a wall display.
+7. "AI alerts" appears when a call needs attention (an angry customer, a risk of escalation, a missed compliance line).
 
 <a id="listen-whisper-barge"></a>
 ## Listen to a call, coach the agent or join it
 
-1. On the Live wallboard, find the agent's call under "Agents".
+1. On the Live wallboard, click the agent's call under "Customer sentiment · live conversations", or the agent's initials under "Agents on shift".
 2. "Listen": hear the call without being heard. "Whisper": speak to the agent only. "Barge": join so everyone hears you.
 3. The "Live transcript" shows what is being said as it happens.
 

@@ -29,12 +29,16 @@ export interface SessionData {
   epoch?: number;
   /** How the session was signed in, when not by password. */
   via?: "sso";
+  /** The phone app's own record (mobile_devices, migration 125), for phone app sessions. */
+  device_id?: string;
 }
 
 export interface SessionStore {
   create(data: SessionData): Promise<string>;
   get(token: string): Promise<SessionData | null>;
   destroy(token: string): Promise<void>;
+  /** Ends the session whose token has this sessionHash() (one phone signed out from the console). */
+  destroyHash(hash: string): Promise<void>;
   /** Reads and removes in one step: of two concurrent uses of a one-time token only one gets it. */
   take(token: string): Promise<SessionData | null>;
   ready(): Promise<boolean>;
@@ -42,7 +46,9 @@ export interface SessionStore {
 }
 
 // Only a hash of the cookie value is stored, so a leaked store cannot be replayed as cookies.
-const keyOf = (token: string) => `zc:sess:${createHash("sha256").update(token).digest("hex")}`;
+/** SHA-256 (hex) of a session token: what the store keys on, and what mobile_devices keeps. */
+export const sessionHash = (token: string) => createHash("sha256").update(token).digest("hex");
+const keyOf = (token: string) => `zc:sess:${sessionHash(token)}`;
 const newToken = () => randomBytes(32).toString("base64url");
 
 /** Valkey-backed sessions with sliding expiry. */
@@ -66,6 +72,9 @@ export class ValkeySessions implements SessionStore {
   }
   async destroy(token: string) {
     await this.r.del(keyOf(token));
+  }
+  async destroyHash(hash: string) {
+    if (/^[0-9a-f]{64}$/.test(hash)) await this.r.del(`zc:sess:${hash}`);
   }
   async take(token: string) {
     const v = await this.r.getdel(keyOf(token));
@@ -104,6 +113,9 @@ export class MemorySessions implements SessionStore {
   }
   async destroy(token: string) {
     this.m.delete(keyOf(token));
+  }
+  async destroyHash(hash: string) {
+    this.m.delete(`zc:sess:${hash}`);
   }
   async take(token: string) {
     const k = keyOf(token);

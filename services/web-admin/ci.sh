@@ -54,7 +54,9 @@ npx tsx e2e/test-call.e2e.ts
 # event, the stream never carries the brief, axe. Stubbed live stream.
 npx tsx e2e/handover-brief.e2e.ts
 
-# Live wallboard (P1-04, P1-10): tiles, hourly chart, definitions, target banner and flags with live clear, axe.
+# Live wallboard (P1-04, P1-10; the deck's supervisor screen): tiles, queues with AI share, hourly chart with
+# forecast, live conversations by mood, agents on shift, the four views, AI alerts, definitions, full screen,
+# target banner and flags with live clear, the page without its board, approvals, axe. Stubbed stream and board.
 npx tsx e2e/wallboard.e2e.ts
 
 # Audit log (P3-05): chain card, Check now (pass and fail), AI action rows, search/category/date filters

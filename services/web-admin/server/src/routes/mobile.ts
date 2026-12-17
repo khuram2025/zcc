@@ -20,6 +20,7 @@ import { parse, z } from "../lib/validate.js";
  *   GET    /tenants/:tid/users/:id/mobile-devices        the person's phones
  *   POST   /tenants/:tid/users/:id/mobile-devices/:did/sign-out
  *   POST   /me/mobile-device/test                        the phone app reports its call-quality test
+ *   PATCH  /me/mobile-device                             the phone app renames itself (set-up "Name for this phone")
  *   GET    /mobile/ca.pem                                the install's CA certificate (public), which the app
  *                                                        trusts once its SHA-256 matches the QR code's
  *
@@ -253,6 +254,19 @@ export async function mobileRoutes(api: FastifyInstance, ctx: Ctx) {
   });
 
   // The phone app reports the result of its call-quality test (echo line); the console shows it beside the phone.
+  // The set-up screen lets the person name the phone after the code is used ("Sara's Galaxy S24").
+  api.patch("/me/mobile-device", async (req, reply) => {
+    const p = requireUser(req);
+    const s = req.sessionToken ? await ctx.sessions.get(req.sessionToken) : null;
+    if (!s?.device_id || !p.tenant_id) throw new Problem(409, "not_a_phone", "Not a phone", "Only the ZenConnect phone app has a phone name");
+    const b = parse(z.object({ device_name: DeviceInfo.device_name }), req.body);
+    const r = await ctx.db.tenant(p.tenant_id, (c) =>
+      c.query("UPDATE mobile_devices SET name = $2, last_seen_at = now() WHERE id = $1 AND user_id = $3 AND signed_out_at IS NULL RETURNING id", [s.device_id, b.device_name, p.id]),
+    );
+    if (!r.rowCount) throw badRequest("This phone is signed out");
+    return reply.status(204).send();
+  });
+
   api.post("/me/mobile-device/test", async (req, reply) => {
     const p = requireUser(req);
     const s = req.sessionToken ? await ctx.sessions.get(req.sessionToken) : null;

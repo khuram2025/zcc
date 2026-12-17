@@ -88,13 +88,14 @@ export function printSheets(codes: SetupCode[], company: string) {
     const svg = q ? `<svg viewBox="-2 -2 ${q.size + 4} ${q.size + 4}" shape-rendering="crispEdges" width="260" height="260"><path d="${q.d}" fill="#000"/></svg>` : "";
     return `<section><p class="co">${esc(company)}</p><h1>${esc(c.display_name)}</h1><p class="sub">${c.extension ? `Extension ${esc(c.extension)} · ` : ""}${esc(c.email)}</p>
       <div class="qr">${svg}</div><p class="code">${esc(c.code)}</p>
+      ${c.server ? `<p class="srv">Server ${esc(c.server.replace(/^https:\/\//, ""))}${c.ca_fingerprint ? ` · certificate ${esc(c.ca_fingerprint.slice(0, 8).toUpperCase())}…${esc(c.ca_fingerprint.slice(-8).toUpperCase())}` : ""}</p>` : ""}
       <ol><li>Install the ZenConnect app on your phone.</li><li>Open it and tap <b>Scan QR code</b>, then point the camera at the code above. Or tap <b>Type the code</b>.</li><li>Make the test call when the app offers it.</li></ol>
       <p class="end">This code works once and ends ${esc(new Date(c.expires_at).toLocaleString())}. Keep this sheet private: anyone with it can set up a phone as you until then.</p></section>`;
   });
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>ZenConnect phone app set-up</title><style>
     body{font-family:system-ui,sans-serif;color:#101728;margin:0}section{page-break-after:always;padding:48px 56px;max-width:640px}
     .co{color:#56617a;margin:0}h1{margin:8px 0 2px;font-size:28px}.sub{color:#56617a;margin:0 0 24px}.qr{border:1px solid #d9e0ec;border-radius:12px;padding:16px;display:inline-block}
-    .code{font:600 22px ui-monospace,Menlo,monospace;letter-spacing:2px}ol{line-height:1.7}.end{color:#56617a;font-size:13px;margin-top:24px}</style></head><body>${pages.join("")}</body></html>`);
+    .code{font:600 22px ui-monospace,Menlo,monospace;letter-spacing:2px}ol{line-height:1.7}.end{color:#56617a;font-size:13px;margin-top:24px}.srv{color:#56617a;font:13px ui-monospace,Menlo,monospace}</style></head><body>${pages.join("")}</body></html>`);
   w.document.close();
   w.focus();
   w.print();

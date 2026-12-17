@@ -71,7 +71,7 @@ suite("Phone app set-up by QR code (migration 125)", () => {
   const phone = { device_name: "Sara's Galaxy S24", platform: "android", app_version: "1.0.0", os_version: "Android 15" };
 
   /** A call with the phone app's bearer token. */
-  const bearer = async (token: string, method: "GET" | "POST", url: string, body?: unknown) => {
+  const bearer = async (token: string, method: "GET" | "POST" | "PATCH", url: string, body?: unknown) => {
     const res = await h.app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${token}` }, ...(body !== undefined ? { payload: body as object } : {}) });
     return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
   };
@@ -235,6 +235,16 @@ suite("Phone app set-up by QR code (migration 125)", () => {
     const d = (await agent.get(`/tenants/${acme}/users/${ids["sara@acme.test"]}/mobile-devices`)).body.devices.find((x: { id: string }) => x.id === t.device_id);
     expect(d.last_test).toEqual(res);
     expect(d.last_test_at).toBeTruthy();
+  });
+
+  it("lets the phone rename itself, and only a phone", async () => {
+    const code = (await agent.post(`/tenants/${acme}/users/${ids["sara@acme.test"]}/mobile-setup`, {})).body.code;
+    const t = (await redeem(code, { device_name: "Phone" })).body;
+    expect((await bearer(t.access_token, "PATCH", "/me/mobile-device", { device_name: "Sara's Galaxy S24" })).status).toBe(204);
+    expect((await bearer(t.access_token, "PATCH", "/me/mobile-device", { device_name: "" })).status).toBe(422);
+    expect((await agent.patch("/me/mobile-device", { device_name: "x" })).status).toBe(409);
+    const d = (await agent.get(`/tenants/${acme}/users/${ids["sara@acme.test"]}/mobile-devices`)).body.devices.find((x: { id: string }) => x.id === t.device_id);
+    expect(d.name).toBe("Sara's Galaxy S24");
   });
 
   it("keeps the phone listed when a password change gives it a new token", async () => {

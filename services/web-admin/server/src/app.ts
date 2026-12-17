@@ -29,6 +29,7 @@ import { userRoutes } from "./routes/users.js";
 import { mobileRoutes } from "./routes/mobile.js";
 import { serviceRoutes } from "./routes/services.js";
 import { recordingRoutes } from "./routes/recordings.js";
+import { recordingLibraryRoutes } from "./routes/recording-library.js";
 import { coachingRoutes } from "./routes/coaching.js";
 import { askRoutes } from "./routes/ask.js";
 import { privacyRoutes } from "./routes/privacy.js";
@@ -220,6 +221,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     await aiEvalRoutes(api, ctx);
     await serviceRoutes(api, ctx);
     await recordingRoutes(api, ctx);
+    await recordingLibraryRoutes(api, ctx);
     await phoneRoutes(api, ctx);
     await callHistoryRoutes(api, ctx);
     await analyticsCallRoutes(api, ctx);

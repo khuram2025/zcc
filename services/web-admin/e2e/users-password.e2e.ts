@@ -6,7 +6,9 @@
  *     and shows the generated one with the extension the person can also sign in with;
  *   - Set password (row menu, and the button on the person's page): "Type my own" posts the password and toasts where they sign in; a refused password
  *     shows the server's reason on the field; "Generate a strong one" posts no password and shows it once;
- *   - axe (WCAG 2.1 A/AA) light and dark at 320/768/1440 px on both dialogs, no sideways scroll.
+ *   - sign-in by extension on an appliance: the extension alone goes to the site company; "Extension in another
+ *     company?" adds the company code (a lab box with several companies, e.g. 1001 in acme);
+ *   - axe (WCAG 2.1 A/AA) light and dark at 320/768/1440 px on both dialogs and the sign-in page, no sideways scroll.
  *
  *   npm run build && npx tsx e2e/users-password.e2e.ts
  */
@@ -36,6 +38,7 @@ const users = [
   { id: session.user.id, email: session.user.email, display_name: "Nadia Admin", roles: ["tenant_admin"], disabled: false, last_login_at: null, created_at: "2026-12-01T09:00:00Z", sip_subscriber_id: null, extension: "2001" },
   { id: SAM, email: "sam@northwind.demo", display_name: "Sam Agent", roles: ["agent"], disabled: false, last_login_at: null, created_at: "2026-12-01T09:00:00Z", sip_subscriber_id: "s2", extension: "2101" },
 ];
+let signedIn = true;
 const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
 
 function serve(): Promise<{ url: string; close: () => void }> {
@@ -51,7 +54,12 @@ function serve(): Promise<{ url: string; close: () => void }> {
       if (req.method !== "GET") { let raw = ""; for await (const c of req) raw += c; body = raw ? JSON.parse(raw) : {}; posted.push({ path, body }); }
       const p = path.replace("/api/v1", "");
       if (p === "/site") return json(200, { deployment: "appliance", company: { name: "Northwind Demo", slug: "northwind" }, setup_needed: false });
-      if (p === "/auth/session" || p === "/auth/me") return json(200, session);
+      if (p === "/auth/session") return signedIn ? json(200, session) : res.writeHead(204).end();
+      if (p === "/auth/me") return signedIn ? json(200, session) : json(401, { type: "about:blank", title: "Sign in required", status: 401, code: "unauthenticated" });
+      if (p === "/auth/login") {
+        if (body.extension === "1001" && body.tenant === "acme") { signedIn = true; return json(200, { ok: true }); }
+        return json(401, { type: "about:blank", title: "Sign-in failed", status: 401, code: "invalid_credentials", detail: "The company, extension or password is not correct" });
+      }
       if (p === `/tenants/${TID}/users` && req.method === "POST") {
         if (typeof body.password === "string" && body.password.length < 8) return tooShort();
         const ext = body.sip_subscriber_id === EXT_ID ? "2102" : null;
@@ -172,6 +180,32 @@ try {
     await dialog(page).getByRole("button", { name: "Set password" }).click();
     await page.getByText("Password set for Sam Agent. They sign in with sam@northwind.demo or extension 2101.").waitFor();
     check(lastPost("/reset_password")?.body.password === "Sam-page-2026", "person's page: Set password posts the typed password", lastPost("/reset_password")?.body);
+
+    // Sign-in by extension on an appliance with other companies on it.
+    signedIn = false;
+    await ctx.clearCookies();
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(url + "/login");
+    await page.getByTestId("login-extension").click();
+    await page.getByLabel("Extension").fill("1001");
+    await page.getByLabel("Password", { exact: true }).fill("abcde");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByText("The company, extension or password is not correct").waitFor();
+    check(!("tenant" in (lastPost("/auth/login")?.body ?? {})), "extension alone is looked up in the site company (no company code sent)", lastPost("/auth/login")?.body);
+    await page.getByRole("button", { name: "Extension in another company?" }).click();
+    await page.getByLabel("Company").fill("acme");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+    const sent = lastPost("/auth/login")?.body ?? {};
+    check(sent.tenant === "acme" && sent.extension === "1001", "Extension in another company? sends the company code with the extension and signs in", sent);
+    signedIn = false;
+    await ctx.clearCookies();
+    await page.goto(url + "/login");
+    await page.getByLabel("Company").waitFor();
+    check(await page.getByLabel("Company").inputValue() === "acme", "the other company is remembered for next time");
+    await page.getByRole("button", { name: "Extension at Northwind Demo" }).click();
+    check(await page.getByLabel("Company").count() === 0, "\"Extension at Northwind Demo\" goes back to the site company");
+    signedIn = true;
     check(errors.length === 0, "no page errors", errors);
     await ctx.close();
   }
@@ -197,6 +231,19 @@ try {
         await dialog(page).getByRole("button", { name: "Cancel" }).click();
         await dialog(page).waitFor({ state: "detached" });
       }
+      // Sign-in page with the company field open.
+      signedIn = false;
+      await page.goto(url + "/login");
+      await page.getByTestId("login-extension").click();
+      await page.getByRole("button", { name: "Extension in another company?" }).click();
+      await page.getByLabel("Company").waitFor();
+      await page.waitForTimeout(200);
+      const v = await axe(page);
+      check(v.length === 0, `axe ${theme} ${width}px sign-in, extension in another company: no violations`, v);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      check(overflow <= 0, `${theme} ${width}px sign-in: no sideways scroll`, overflow);
+      if (process.env.SHOT && width === 1440) await page.screenshot({ path: process.env.SHOT.replace(".png", `-login-${theme}.png`) });
+      signedIn = true;
       await ctx.close();
     }
   }

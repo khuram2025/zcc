@@ -17,6 +17,7 @@ import {
 } from "@/lib/recordingLibrary";
 import type { Cdr } from "@/lib/types";
 import { CallDetail } from "@/components/CallDetail";
+import { CallRecord } from "@/components/intel/CallRecord";
 import { ExampleReviews } from "@/components/AiCallReview";
 import { DeleteRecordingDialog } from "@/components/DeleteRecordingDialog";
 import { AvatarChip, KpiTile, SegmentedControl, StatusPill } from "@/components/ds";
@@ -407,6 +408,8 @@ function ScorePill({ v }: { v: number }) {
 
 // ---- the open call ----
 
+type PaneView = "record" | "waveform";
+
 function RecordingPane({ tid, item: i, find, canPlay, privileged, admin, canDelete, onDelete, onClose }: {
   tid: string; find?: string; item: LibraryItem; canPlay: boolean; privileged: boolean; admin: boolean; canDelete: boolean; onDelete: () => void; onClose: () => void;
 }) {
@@ -418,8 +421,43 @@ function RecordingPane({ tid, item: i, find, canPlay, privileged, admin, canDele
     url.search = new URLSearchParams({ view: "recordings", call: i.cdr_id, period: "custom", from: localDay(when), to: localDay(when) }).toString();
     void navigator.clipboard?.writeText(url.toString()).then(() => toast.success("Link copied. It opens for people allowed to hear this call."), () => toast.error("Your browser did not allow copying."));
   };
+  // Two views of the open call. "Call record" is the shared call record of Call intelligence (summary, quality
+  // with evidence, customer, journey). "Waveform and search" is the recording view: waveform, speaker lanes and
+  // the transcript with find, opened first when the list was searched by words said.
+  const [view, setView] = useState<PaneView>(find ? "waveform" : "record");
+  const actions = (
+    <div className="flex shrink-0 items-center gap-1">
+      <Button size="iconSm" variant="ghost" aria-label="Copy a link to this recording" title="Copy link" onClick={copyLink}><Link2 className="h-4 w-4" /></Button>
+      {canDelete && i.recording.playable && <Button size="iconSm" variant="ghost" aria-label="Delete recording" title="Delete recording" onClick={onDelete}><Trash2 className="h-4 w-4 text-danger" /></Button>}
+      <Button size="iconSm" variant="ghost" aria-label="Close" title="Close" onClick={onClose} className="lg:hidden"><X className="h-4 w-4" /></Button>
+    </div>
+  );
+  const recordingPills = (
+    <>
+      {i.recording.legal_hold && <StatusPill tone="warning" icon={<Gavel />}>Legal hold</StatusPill>}
+      {i.recording.stereo && <StatusPill tone="neutral" title="Customer and agent on separate channels">Stereo</StatusPill>}
+      {left && <StatusPill tone="neutral" title={`Retention deletes the file on ${new Date(i.recording.delete_after!).toLocaleDateString()}`}>Deleted automatically {left}</StatusPill>}
+    </>
+  );
+  const switcher = canPlay && (
+    <SegmentedControl<PaneView> label="Show" size="sm" value={view} onChange={setView}
+      options={[{ value: "record", label: "Call record", title: "Summary, quality, customer and journey" },
+        { value: "waveform", label: "Waveform and search", title: "Waveform, speaker lanes and transcript search" }]} />
+  );
+  if (canPlay && view === "record") {
+    return (
+      <Card className="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:scroll-thin" data-testid="recording-pane">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+          {switcher}
+          <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">{recordingPills}{actions}</div>
+        </div>
+        <div className="p-3 sm:p-4"><CallRecord tid={tid} callId={i.call_id} embedded /></div>
+      </Card>
+    );
+  }
   return (
     <Card className="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:scroll-thin" data-testid="recording-pane">
+      {switcher && <div className="border-b border-border px-4 py-2.5">{switcher}</div>}
       <div className="border-b border-border p-4">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
@@ -438,11 +476,7 @@ function RecordingPane({ tid, item: i, find, canPlay, privileged, admin, canDele
               {i.language && <><span aria-hidden>·</span><span className="uppercase">{i.language}</span></>}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button size="iconSm" variant="ghost" aria-label="Copy a link to this recording" title="Copy link" onClick={copyLink}><Link2 className="h-4 w-4" /></Button>
-            {canDelete && i.recording.playable && <Button size="iconSm" variant="ghost" aria-label="Delete recording" title="Delete recording" onClick={onDelete}><Trash2 className="h-4 w-4 text-danger" /></Button>}
-            <Button size="iconSm" variant="ghost" aria-label="Close" title="Close" onClick={onClose} className="lg:hidden"><X className="h-4 w-4" /></Button>
-          </div>
+          {actions}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           {i.agent && <AvatarChip name={i.agent.name ?? `Extension ${i.agent.extension}`} sub={`Agent · ext ${i.agent.extension}`} size={26} />}
@@ -450,9 +484,7 @@ function RecordingPane({ tid, item: i, find, canPlay, privileged, admin, canDele
             {i.mood && <MoodPill mood={i.mood} />}
             {i.score_pct != null && <ScorePill v={i.score_pct} />}
             {i.needs_review && <StatusPill tone="warning">Needs review</StatusPill>}
-            {i.recording.legal_hold && <StatusPill tone="warning" icon={<Gavel />}>Legal hold</StatusPill>}
-            {i.recording.stereo && <StatusPill tone="neutral" title="Customer and agent on separate channels">Stereo</StatusPill>}
-            {left && <StatusPill tone="neutral" title={`Retention deletes the file on ${new Date(i.recording.delete_after!).toLocaleDateString()}`}>Deleted automatically {left}</StatusPill>}
+            {recordingPills}
           </div>
         </div>
         <Glance i={i} />

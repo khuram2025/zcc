@@ -386,7 +386,7 @@ export const PAGES: PageHelp[] = [
     summary: "Every call with its path, outcome and recording; open a call to hear it and read its transcript and summary.",
     tips: [
       "Contact center > Recordings lists only recorded calls. Search by caller or agent, or by \"Words said\" on the call; filter by agent, queue, mood, AI score, why they called, or \"Needs review\" and \"Follow-ups promised\" (press those tiles).",
-      "Pick a recording to hear it with its waveform, who spoke when, the transcript (press a line to jump there, \"Find in transcript\" to search it), the AI summary, insights and quality score. Keys in the player: Space play or pause, J and L ten seconds back or forward.",
+      "Pick a recording to open its call record: the summary, quality score with evidence, the customer and the call's journey. Switch to \"Waveform and search\" for the waveform, who spoke when and the transcript with \"Find in transcript\" (it opens first after a \"Words said\" search). Keys in that player: Space play or pause, J and L ten seconds back or forward.",
       "The link button copies a link to the open recording; it only opens for people allowed to hear the call.",
     ] },
   { path: "quality", title: "Quality", menu: "Contact center > Quality", audience: ["supervisor", "agent"], tasks: ["review-quality"],

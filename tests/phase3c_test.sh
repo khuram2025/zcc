@@ -81,7 +81,10 @@ facts_ok() {  # json of a lookup or screen-pop -> 0 when the sandbox match carri
     and ($m.profile.recent_orders | length) == 2' <<<"$1" >/dev/null 2>&1
 }
 pops() { body "$(api GET "$INT/overview" "$SUP")" | jq -r '.today.screen_pops'; }
+# Counters are written every 10 s: a screen-pop from the previous script (e.g. phase2u's calls) can land after
+# the first read. Start from a count that held still for one write interval.
 P0=$(pops)
+for _ in 1 2 3; do sleep 11; p=$(pops); [ "$p" = "$P0" ] && break; P0=$p; done
 CALL_KNOWN="p3c-$(python3 -c 'import uuid; print(uuid.uuid4())')"
 
 check_ringing() {

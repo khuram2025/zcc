@@ -273,6 +273,17 @@ try {
     check(Math.abs(d30 - 30) < 0.01 && lastAsk("calls?").includes("q=majid"), "period 30D asks for 30 days and keeps the search", d30);
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByRole("radio", { name: "7D" }).click();
+    // A period picked while the search box is still waiting is kept when the search lands.
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has("period") && !new URL(location.href).searchParams.has("q"));
+    await page.getByRole("searchbox", { name: "Search calls" }).fill("maj");
+    await page.getByRole("radio", { name: "30D" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("q") === "maj", undefined, { timeout: 10_000 }).catch(() => undefined);
+    await page.waitForTimeout(100);
+    const both = new URL(page.url()).searchParams;
+    check(both.get("q") === "maj" && both.get("period") === "30", "a period picked while the search waits is kept", page.url());
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await page.getByRole("radio", { name: "7D" }).click();
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has("period") && !new URL(location.href).searchParams.has("q"));
 
     // Trends is the other view, in the address.
     await page.getByRole("radio", { name: "Trends" }).click();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, keepPreviousData } from "@tanstack/react-query";
 import {
@@ -48,6 +48,10 @@ export function CallsView({ viewSwitch }: { viewSwitch?: ReactNode }) {
   const [sp, setSp] = useSearchParams();
   const f = useMemo(() => filtersFromSearch(sp), [sp]);
   const set = (patch: Partial<CallFilters>) => setSp(filtersToSearch({ ...f, ...patch }, sp), { replace: true });
+  // The search box's delayed change goes through the latest render's set, so it does not undo a filter or
+  // period picked while it was waiting.
+  const latestSet = useRef(set);
+  latestSet.current = set;
   const toggle = <K extends keyof CallFilters>(k: K, v: CallFilters[K]) => set({ [k]: f[k] === v ? "" : v } as Partial<CallFilters>);
 
   // The search box waits for a pause in typing before it asks.
@@ -55,7 +59,7 @@ export function CallsView({ viewSwitch }: { viewSwitch?: ReactNode }) {
   useEffect(() => { setText(f.q); }, [f.q]);
   useEffect(() => {
     if (text.trim() === f.q) return;
-    const t = setTimeout(() => set({ q: text.trim() }), 350);
+    const t = setTimeout(() => latestSet.current({ q: text.trim() }), 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);

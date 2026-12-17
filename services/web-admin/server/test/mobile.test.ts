@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ADMIN_URL, bootstrapAdmin, client, freshDatabase, makeApp } from "./helpers.js";
-import { caFingerprint, newSetupCode, normaliseSetupCode, setupLink } from "../src/routes/mobile.js";
+import { caFingerprint, caPem, newSetupCode, normaliseSetupCode, setupLink } from "../src/routes/mobile.js";
 
 describe("set-up codes", () => {
   it("are 12 unambiguous characters in three groups", () => {
@@ -43,6 +43,8 @@ describe("set-up codes", () => {
     }
     const pem = readFileSync(join(dir, "ca.pem"));
     expect(caFingerprint(join(dir, "ca.pem"))).toBe(createHash("sha256").update(new X509Certificate(pem).raw).digest("hex"));
+    expect(caPem(join(dir, "ca.pem"))).toContain("BEGIN CERTIFICATE");
+    expect(caPem(join(dir, "k.pem"))).toBeNull(); // a key is not a certificate
     expect(caFingerprint(join(dir, "missing.pem"))).toBeNull();
     expect(caFingerprint(null)).toBeNull();
     rmSync(dir, { recursive: true, force: true });
@@ -217,6 +219,10 @@ suite("Phone app set-up by QR code (migration 125)", () => {
     expect((await bearer(pw.body.access_token, "POST", "/auth/token/revoke")).status).toBe(204);
     expect((await admin.get(`/tenants/${acme}/users/${omar}/mobile-devices`)).body.devices.find((d: { id: string }) => d.id === pw.body.device_id).signed_in).toBe(false);
     expect((await otherAdmin.post(`/tenants/${globex}/users/${omar}/mobile-devices/${a.device_id}/sign-out`)).status).toBe(404);
+  });
+
+  it("serves no CA when none is configured", async () => {
+    expect((await client(h.app).get("/mobile/ca.pem")).status).toBe(404);
   });
 
   it("stores the phone's call-quality test for the console", async () => {

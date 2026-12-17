@@ -20,6 +20,8 @@ import { parse, z } from "../lib/validate.js";
  *   GET    /tenants/:tid/users/:id/mobile-devices        the person's phones
  *   POST   /tenants/:tid/users/:id/mobile-devices/:did/sign-out
  *   POST   /me/mobile-device/test                        the phone app reports its call-quality test
+ *   GET    /mobile/ca.pem                                the install's CA certificate (public), which the app
+ *                                                        trusts once its SHA-256 matches the QR code's
  *
  * Administrators manage anyone in their company; everyone else only themselves. The code is shown once, when it is
  * made: the database keeps only its SHA-256. Redeeming it is POST /auth/mobile-setup (routes/auth.ts).
@@ -47,20 +49,31 @@ export function normaliseSetupCode(raw: string): string | null {
 }
 export const setupCodeHash = (normalised: string) => createHash("sha256").update(`zc-mobile-setup/v1|${normalised}`).digest("hex");
 
-let caCache: { file: string; fp: string | null } | null = null;
+let caCache: { file: string; fp: string | null; pem: string | null } | null = null;
 /** SHA-256 of the appliance CA's DER, as 64 lower-case hex digits, or null when not configured or unreadable. */
 export function caFingerprint(file: string | null): string | null {
   if (!file) return null;
-  if (caCache?.file === file) return caCache.fp;
+  return loadCa(file).fp;
+}
+/** The CA certificate as PEM (only the certificate, whatever else the file holds), or null. */
+export function caPem(file: string | null): string | null {
+  return file ? loadCa(file).pem : null;
+}
+function loadCa(file: string) {
+  if (caCache?.file === file) return caCache;
   let fp: string | null = null;
+  let pem: string | null = null;
   try {
     const cert = new X509Certificate(readFileSync(file));
+    if (!cert.ca) throw new Error("not a CA certificate");
     fp = createHash("sha256").update(cert.raw).digest("hex");
+    pem = cert.toString();
   } catch {
     fp = null;
+    pem = null;
   }
-  caCache = { file, fp };
-  return fp;
+  caCache = { file, fp, pem };
+  return caCache;
 }
 
 /** The console address the phone should use: PUBLIC_URL, else the address this request came to. */
@@ -228,6 +241,15 @@ export async function mobileRoutes(api: FastifyInstance, ctx: Ctx) {
     });
     if (hash) await ctx.sessions.destroyHash(hash);
     return reply.status(204).send();
+  });
+
+  // Public: the CA that signed this install's certificates. The app downloads it before it can trust the server, and
+  // uses it only when its SHA-256 matches the fingerprint from the QR code (or the person compared it by eye).
+  api.get("/mobile/ca.pem", async (_req, reply) => {
+    const pem = caPem(ctx.cfg.mobileCaCertFile);
+    if (!pem) throw notFound("Certificate authority");
+    reply.header("Cache-Control", "no-cache");
+    return reply.type("application/x-pem-file").send(pem);
   });
 
   // The phone app reports the result of its call-quality test (echo line); the console shows it beside the phone.

@@ -125,7 +125,7 @@ try {
     const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(url + "/intelligence");
+    await page.goto(url + "/intelligence?view=trends");
     await page.getByRole("heading", { name: /Call intelligence/ }).waitFor();
     const nav = await page.locator("aside.zc-sidebar").innerText();
     check(/Analytics\s*Call intelligence/.test(nav), "menu: Call intelligence right after Analytics", nav.slice(0, 400));
@@ -189,7 +189,7 @@ try {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", colorScheme: theme, bypassCSP: true });
       await ctx.addInitScript((t) => { try { localStorage.setItem("zc.theme", t); localStorage.setItem("zc.softphone.enabled", "0"); } catch { /* */ } }, theme);
       const page = await ctx.newPage();
-      await page.goto(url + "/intelligence");
+      await page.goto(url + "/intelligence?view=trends");
       await page.getByText("Aisha Rahman").first().waitFor();
       await page.waitForTimeout(300);
       if (process.env.SHOT && theme === "light" && width === 1440) await page.screenshot({ path: process.env.SHOT, fullPage: true });

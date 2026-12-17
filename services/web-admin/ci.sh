@@ -93,6 +93,10 @@ npx tsx e2e/inbox.e2e.ts
 # Call intelligence (P2-15): menu item, five tiles, topic signals, mood chart, scorecard per agent with
 # coaching, language and period filters reach the API, CSV export, axe. Stubbed conv-intel.
 npx tsx e2e/call-intelligence.e2e.ts
+# Call intelligence calls and call record: tiles that filter, search and filters kept in the address, paging,
+# the record (player and transcript replay on one clock, evidence jumps, AI and person parts, customer,
+# journey, download), 403 and 404 states, axe on both. Stubbed API.
+npx tsx e2e/call-intelligence-calls.e2e.ts
 # Ask your contact center (P2-16): why answers with sources that open (topics, conversations, query), the
 # prefilled follow-up campaign, what answers from the reports in Analytics > Ask AI, refusals, axe.
 npx tsx e2e/ask.e2e.ts

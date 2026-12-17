@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bot, ClipboardCheck, Download, Gauge, Languages, MessagesSquare, ShieldCheck, Smile, Sparkles, Users } from "lucide-react";
 import { api, errorText } from "@/lib/api";
@@ -18,6 +19,7 @@ import { Select } from "@/components/ui/select";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
 import { cn } from "@/lib/cn";
 import { AskContactCenter } from "@/components/AskContactCenter";
+import { CallsView } from "@/components/intel/CallsView";
 
 const ci = (tid: string, path: string) => `tenants/${tid}/${path}`;
 type Period = "7" | "30" | "90";
@@ -34,12 +36,32 @@ function Score({ v }: { v: number | null }) {
     : <StatusPill tone={tone} className={cn("min-w-[42px] justify-center tabular", scoreCls[tone])}>{Math.round(v)}</StatusPill>;
 }
 
+type View = "calls" | "trends";
+
 /**
- * Call intelligence (build plan P2-15): why customers call, how their mood moves and how every agent
+ * Call intelligence has two views of the same conversations. Calls: every call with its reason, summary,
+ * mood and score, opening into the call's record (transcript, AI summary, quality answers, the customer).
+ * Trends: the period as a whole (why customers call, mood over time, scores per agent). The view is kept in
+ * the page address (?view=trends), so links and the Back button keep it.
+ */
+export function CallIntelligence() {
+  const [sp, setSp] = useSearchParams();
+  const view: View = sp.get("view") === "trends" ? "trends" : "calls";
+  const viewSwitch = (
+    <SegmentedControl<View> label="View" value={view}
+      onChange={(v) => setSp(v === "trends" ? { view: "trends" } : {}, { replace: true })}
+      options={[{ value: "calls", label: "Calls", title: "Every call with its transcript and AI summary" },
+        { value: "trends", label: "Trends", title: "Topics, mood and scores for the period" }]} />
+  );
+  return view === "trends" ? <Trends viewSwitch={viewSwitch} /> : <CallsView viewSwitch={viewSwitch} />;
+}
+
+/**
+ * Trends (build plan P2-15): why customers call, how their mood moves and how every agent
  * scores, for a period and a language. Topics and mood come from conv-intel's insights; the scorecard
  * per agent is the Quality page's own endpoint, so the figures match it.
  */
-export function CallIntelligence() {
+function Trends({ viewSwitch }: { viewSwitch: ReactNode }) {
   const tid = useTenantId();
   const [days, setDays] = useState<Period>("30");
   const [lang, setLang] = useState("all");
@@ -157,6 +179,7 @@ export function CallIntelligence() {
         description="Why customers call, how their mood moves and how every agent scores."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {viewSwitch}
             <SegmentedControl label="Period" value={days} onChange={setDays} options={PERIOD_DAYS.map((d) => ({ value: String(d) as Period, label: `${d}D`, title: `Last ${d} days` }))} />
             <label htmlFor="ci-language" className="sr-only">Language</label>
             <Select id="ci-language" value={lang} onValueChange={setLang} options={LANGUAGES.map((l) => ({ value: l.value, label: <span className="inline-flex items-center gap-1.5"><Languages className="h-3.5 w-3.5" aria-hidden />{l.label}</span> }))} className="w-44" />

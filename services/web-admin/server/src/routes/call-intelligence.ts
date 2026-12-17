@@ -440,6 +440,29 @@ export async function callIntelligenceRoutes(api: FastifyInstance, ctx: Ctx) {
     return { items: rows.map((x) => toItem(x)), next_cursor: r.rows.length > limit && last ? encodeKey(last.sk, String(last.id)) : null };
   });
 
+  // What the list can be narrowed to: this reviewer's queues, the people who answer calls and the AI agents.
+  api.get<P>("/tenants/:tid/call-intelligence/filters", async (req) => {
+    const { tid } = req.params;
+    const { principal } = await requireTenant(req, ctx.db, tid, REVIEWERS);
+    const scope = await supervisorScope(ctx.db, tid, principal);
+    return ctx.db.tenant(tid, async (c) => {
+      const queues = await c.query<{ id: string; name: string }>(
+        "SELECT id, coalesce(nullif(display_name, ''), name) AS name FROM acd_queues ORDER BY 2");
+      const agents = await c.query<{ extension: string; name: string }>(
+        `SELECT s.username AS extension, coalesce(u.display_name, a.display_name, s.display_name, s.username) AS name
+           FROM acd_agents a JOIN sip_subscribers s ON s.id = a.sip_subscriber_id
+           LEFT JOIN web_users u ON u.sip_subscriber_id = s.id AND NOT u.disabled ORDER BY 2`);
+      const ai = await c.query<{ id: string; name: string }>(
+        `SELECT agent_id AS id, max(agent_name) AS name FROM rpt_ai_sessions
+          WHERE started_at >= now() - interval '90 days' AND agent_id IS NOT NULL GROUP BY 1 ORDER BY 2`);
+      return {
+        queues: queues.rows.filter((q) => !scope || scope.queueIds.has(q.id)),
+        agents: agents.rows.filter((a) => !scope || scope.extensions.has(a.extension)),
+        ai_agents: scope ? [] : ai.rows,
+      };
+    });
+  });
+
   // Totals for the same filters (the tiles above the list) and the reasons people called most.
   api.get<P & Q>("/tenants/:tid/call-intelligence/calls/summary", async (req) => {
     const { tid } = req.params;

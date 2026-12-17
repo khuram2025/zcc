@@ -162,7 +162,7 @@ try {
     const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(url + "/intelligence");
+    await page.goto(url + "/intelligence?view=trends");
     const box = page.getByTestId("ask-contact-center");
     await box.waitFor();
     check(await box.getByRole("heading", { name: "Ask your contact center" }).isVisible(), "Call intelligence has the Ask your contact center box");
@@ -259,7 +259,7 @@ try {
       const ctx = await browser.newContext({ ...ctxOpts, viewport: { width, height: 900 }, colorScheme: theme });
       await ctx.addInitScript((t) => { try { localStorage.setItem("zc.theme", t); localStorage.setItem("zc.softphone.enabled", "0"); } catch { /* */ } }, theme);
       const page = await ctx.newPage();
-      await page.goto(url + "/intelligence");
+      await page.goto(url + "/intelligence?view=trends");
       await page.locator("#ask-cc").fill("What are customers complaining about this month?");
       await page.keyboard.press("Enter");
       await page.getByTestId("ask-answer").waitFor();

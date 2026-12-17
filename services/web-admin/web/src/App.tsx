@@ -30,6 +30,7 @@ const IntegrationsPage = named(() => import("@/pages/admin/IntegrationsPage"), "
 const ReportsPage = named(() => import("@/pages/live/ReportsPage"), "ReportsPage");
 const AnalyticsPage = named(() => import("@/pages/live/AnalyticsPage"), "AnalyticsPage");
 const IntelligencePage = named(() => import("@/pages/live/IntelligencePage"), "IntelligencePage");
+const CallRecordPage = named(() => import("@/pages/live/CallRecordPage"), "CallRecordPage");
 const InboxPage = named(() => import("@/pages/live/InboxPage"), "InboxPage");
 const CampaignsPage = named(() => import("@/pages/live/CampaignsPage"), "CampaignsPage");
 const TrunksPage = named(() => import("@/pages/admin/TrunksPage"), "TrunksPage");
@@ -111,6 +112,7 @@ function companyPages() {
     <Route key="reports" path="reports" element={<ReportsPage />} />,
     <Route key="analytics" path="analytics" element={<AnalyticsPage />} />,
     <Route key="intelligence" path="intelligence" element={<IntelligencePage />} />,
+    <Route key="intelligence-call" path="intelligence/calls/:callId" element={<CallRecordPage />} />,
     <Route key="inbox" path="inbox" element={<InboxPage />} />,
     <Route key="campaigns" path="campaigns" element={<CampaignsPage />} />,
     <Route key="channels" path="channels" element={<ChannelsPage />} />,

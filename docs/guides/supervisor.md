@@ -70,7 +70,7 @@ For supervisors running the floor: watching queues live, helping agents on calls
 - **Knowledge** (AI agents > Knowledge base): The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience.
 - **Reports** (Contact center > Reports): Standard and scheduled reports with exports.
 - **Analytics** (Contact center > Analytics): Calls, queues, agents and conversations over any period, and Ask AI for questions in plain words.
-- **Call intelligence** (Contact center > Call intelligence): What customers call about and why it changes: topics, trends, AI-handled calls and questions to your data.
+- **Call intelligence** (Contact center > Call intelligence): Every call with its transcript, AI summary, quality score and customer, and what customers call about: topics, trends, AI-handled calls and questions to your data.
 - **Inbox** (Collaborate > Inbox): Chats, WhatsApp, SMS and e-mails from your queues, with AI summaries and drafts.
 - **Campaigns** (Contact center > Campaigns): Outbound calling campaigns run by agents or AI agents, with lists, calling hours, retries and results.
 - **Team chat** (Collaborate > Team chat): Chat with colleagues and groups; see who is available.

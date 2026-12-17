@@ -198,6 +198,12 @@ async function axe(page: Page): Promise<string[]> {
   });
 }
 const lastAsk = (part: string) => asked.filter((u) => u.includes(part)).at(-1) ?? "";
+/** Waits until a condition on the test's own side holds (a request seen, an address changed). */
+async function until(ok: () => boolean | Promise<boolean>, ms = 8000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await ok()) return true; await new Promise((r) => setTimeout(r, 50)); }
+  return false;
+}
 const secs = (clock: string) => { const m = /(\d+):(\d\d)/.exec(clock); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; };
 
 let session: unknown = me(["agent", "supervisor"], "Sara Supervisor");
@@ -256,12 +262,15 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="ci-row"]').length === 1);
     check(lastAsk("calls?").includes("mood=negative"), "the mood select reaches the API");
     await page.getByRole("button", { name: "Clear filters" }).click();
+    await until(() => !new URL(page.url()).search.includes("mood"));
     await page.getByRole("searchbox", { name: "Search calls" }).fill("majid");
+    await until(() => lastAsk("calls?").includes("q=majid") && new URL(page.url()).searchParams.get("q") === "majid");
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="ci-row"]').length === 1);
     check(lastAsk("calls?").includes("q=majid") && new URL(page.url()).searchParams.get("q") === "majid", "search waits for a pause, then asks", page.url());
     await page.getByRole("radio", { name: "30D" }).click();
-    await page.waitForTimeout(300);
-    const d30 = (Date.now() - Date.parse(new URLSearchParams(lastAsk("calls?").split("?")[1]).get("from") ?? "")) / 86_400_000;
+    const spanDays = () => (Date.now() - Date.parse(new URLSearchParams(lastAsk("calls?").split("?")[1]).get("from") ?? "")) / 86_400_000;
+    await until(() => Math.abs(spanDays() - 30) < 0.01);
+    const d30 = spanDays();
     check(Math.abs(d30 - 30) < 0.01 && lastAsk("calls?").includes("q=majid"), "period 30D asks for 30 days and keeps the search", d30);
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByRole("radio", { name: "7D" }).click();
@@ -357,8 +366,9 @@ try {
     check(await page.getByRole("button", { name: "Newer call" }).isDisabled(), "the newest call has no newer neighbour");
     await page.getByRole("button", { name: "Older call" }).click();
     await page.waitForURL(new RegExp(AI_ONLY.call_id));
-    await page.getByTestId("ci-title").waitFor();
+    await page.getByTestId("ci-title").filter({ hasText: "Majid Al Falasi" }).waitFor().catch(() => undefined);
     check((await text(page, '[data-testid="ci-title"]')).includes("Majid Al Falasi"), "the arrows step to the next call of the list");
+    await page.getByTestId("ci-conversation").filter({ hasText: "No transcript for this call" }).waitFor().catch(() => undefined);
     check((await text(page, '[data-testid="ci-conversation"]')).includes("No transcript for this call"), "a call without a transcript says so");
     await page.getByRole("link", { name: "All calls" }).click();
     await page.getByTestId("ci-row").first().waitFor();

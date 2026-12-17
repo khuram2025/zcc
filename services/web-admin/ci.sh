@@ -121,6 +121,11 @@ npx tsx e2e/ai-platform.e2e.ts
 # Sign-in and access page (rule, reset, who can do what), axe light/dark at 320/768/1440. Stubbed API.
 npx tsx e2e/two-step.e2e.ts
 
+# Admin-set sign-in passwords on the Users page: typed on Add user and Set password (row menu and the person's
+# page), generated and shown once with the e-mail and extension, the company rule's refusal on the field, axe
+# light/dark at 320/768/1440. Stubbed API.
+npx tsx e2e/users-password.e2e.ts
+
 # Browser end-to-end tests (real app + Chromium with fake cameras); they need the database above.
 if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   if [ "${CI:-}" = "true" ] && [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then

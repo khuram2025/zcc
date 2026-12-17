@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, Download, KeyRound, LockOpen, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, UserX, Users } from "lucide-react";
+import { Check, Download, KeyRound, LockOpen, LogOut, MoreHorizontal, Pencil, Plus, QrCode, RotateCcw, Search, ShieldCheck, Smartphone, Trash2, Upload, UserX, Users } from "lucide-react";
 import { api, ApiError, del, errorText, patch, post } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { MIN_PASSWORD, ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
@@ -17,6 +17,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/compo
 import { Avatar, CopyField, EmptyState, PageHeader, Skeleton, Table, Td, Th } from "@/components/ui/misc";
 import { cn } from "@/lib/cn";
 import { BulkUsersDialog } from "@/components/BulkUsersDialog";
+import { SetupSheetsDialog } from "@/components/MobileSetup";
 import { SetPasswordDialog } from "@/components/SetPasswordDialog";
 import { relative } from "@/lib/format";
 
@@ -47,6 +48,7 @@ export function UsersPage() {
   const [creating, setCreating] = useState(params.get("new") === "1");
   const [deleting, setDeleting] = useState<WebUser | null>(null);
   const [importing, setImporting] = useState(false);
+  const [sheets, setSheets] = useState(false);
   const [secret, setSecret] = useState<{ email: string; extension?: string | null; password: string; title: string } | null>(null);
   const [settingPw, setSettingPw] = useState<WebUser | null>(null);
 
@@ -118,6 +120,7 @@ export function UsersPage() {
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={() => window.location.assign(`/api/v1/tenants/${tid}/users/export.csv`)}><Download className="h-4 w-4" />Export</Button>
             <Button variant="secondary" onClick={() => setImporting(true)}><Upload className="h-4 w-4" />Import</Button>
+            <Button variant="secondary" onClick={() => setSheets(true)}><Smartphone className="h-4 w-4" />Phone app sheets</Button>
             <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />Add user</Button>
           </div>
         )}
@@ -180,6 +183,7 @@ export function UsersPage() {
                         <MenuContent>
                           <MenuItem icon={<Pencil />} onSelect={() => open(u)}>Edit</MenuItem>
                           <MenuItem icon={<KeyRound />} onSelect={() => setSettingPw(u)}>Set password</MenuItem>
+                          {!u.disabled && <MenuItem icon={<QrCode />} onSelect={() => navigate(`${tenantPath(tid, `users/${u.id}`)}?tab=mobile`)}>Set up phone app</MenuItem>}
                           {u.mfa_enabled && u.id !== me?.user.id && <MenuItem icon={<RotateCcw />} onSelect={() => resetMfa(u)}>Reset two-step sign-in</MenuItem>}
                           {u.locked_until && <MenuItem icon={<LockOpen />} onSelect={() => unlock(u)}>Unlock</MenuItem>}
                           {u.id !== me?.user.id && !u.disabled && <MenuItem icon={<LogOut />} onSelect={() => signOut(u)}>Sign out everywhere</MenuItem>}
@@ -245,6 +249,7 @@ export function UsersPage() {
       <SetPasswordDialog user={settingPw} tid={tid} onClose={() => setSettingPw(null)} />
 
       <BulkUsersDialog tid={tid} open={importing} onClose={() => setImporting(false)} onApplied={refresh} />
+      <SetupSheetsDialog tid={tid} open={sheets} onClose={() => setSheets(false)} people={users.data?.items ?? []} company={me?.tenants.find((t) => t.id === tid)?.name ?? ""} />
 
       <Dialog
         open={!!secret}

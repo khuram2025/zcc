@@ -9,6 +9,7 @@ import { audit } from "../lib/audit.js";
 import { Problem, forbidden, notFound } from "../lib/problem.js";
 import { isMyCall } from "./call-history.js";
 import { supervisorScope } from "../auth/scope.js";
+import { wavPeaks } from "../lib/wav-peaks.js";
 
 /**
  * Call recording playback (ADR 0004 §7). FreeSWITCH writes recordings to the zc_recordings
@@ -93,7 +94,26 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
     return serve(req, reply, { uuid: req.params.id.toLowerCase() });
   });
 
-  async function serve(req: FastifyRequest<P>, reply: FastifyReply, by: { id: string } | { uuid: string }) {
+  /** Who may hear the call (see the comment at the top), and its file. Throws the problem to show. */
+  // Waveform of a recording for the player: loudness per slice of time, per channel. Same access rules as
+  // playback; it holds no words, so it is not written to the audit log as a playback.
+  api.get<{ Params: { tid: string; id: string }; Querystring: { n?: string } }>("/tenants/:tid/cdrs/:id/recording/peaks", async (req, reply) => {
+    if (!/^\d{1,18}$/.test(req.params.id)) throw notFound("Call");
+    const { file, size, row } = await authorize(req, { id: req.params.id });
+    const n = Math.min(2000, Math.max(100, Number(req.query.n) || 800));
+    let peaks;
+    try {
+      peaks = await wavPeaks(file, size, n);
+    } catch {
+      throw new Problem(422, "recording_unreadable", "Waveform unavailable", "This recording's file format can't be drawn as a waveform.");
+    }
+    const roles = await ctx.db.tenant(req.params.tid, (c) => c.query<{ channel_roles: string[] | null }>(
+      "SELECT channel_roles FROM rec_recordings WHERE call_id = $1 AND status <> 'deleted' ORDER BY started_at DESC LIMIT 1", [row.call_uuid]));
+    reply.header("Cache-Control", "private, max-age=3600");
+    return { ...peaks, channel_roles: roles.rows[0]?.channel_roles ?? null };
+  });
+
+  async function authorize(req: FastifyRequest<{ Params: { tid: string } }>, by: { id: string } | { uuid: string }) {
     const { tid } = req.params;
     const { principal, roles } = await requireTenant(req, ctx.db, tid, ["tenant_admin", "supervisor", "quality", "agent"]);
     // A supervisor limited to their own queues (migration 115) hears only those queues' calls and their agents'.
@@ -137,7 +157,12 @@ export async function recordingRoutes(api: FastifyInstance, ctx: Ctx) {
     if (!row.recording_path) throw new Problem(404, "not_recorded", "Not recorded", "This call was not recorded.");
 
     const { file, size } = await locateRecording(ctx, row.recording_path, row.sip_domain);
+    return { row, file, size, principal, recordingPath: row.recording_path };
+  }
 
+  async function serve(req: FastifyRequest<P>, reply: FastifyReply, by: { id: string } | { uuid: string }) {
+    const { tid } = req.params;
+    const { row, file, size, principal } = await authorize(req, by);
     const range = parseRange(req.headers.range, size);
     if (range === "invalid") {
       reply.header("Content-Range", `bytes */${size}`);

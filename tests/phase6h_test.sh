@@ -60,6 +60,14 @@ pace() {
   [ "$n" -eq 0 ] && t0=$(date +%s)
   echo "$((n + 1)) $t0" > "$PACE"
 }
+# A burst that must not meet the limit (the lock check: 11 sign-ins whose answers are checked one by one)
+# starts in a fresh minute: 62 s after this script's current window began, so neither our own sign-ins nor
+# those of the script before (same address, not in our count) are still counted. Seen in the 2026-12-17 sweep.
+fresh_window() {
+  local n t0; read -r n t0 < "$PACE"
+  local wait=$(( 62 - ($(date +%s) - t0) )); [ $wait -gt 0 ] && { info "(waiting ${wait}s for a fresh sign-in minute)"; sleep $wait; }
+  echo "0 $(date +%s)" > "$PACE"
+}
 http() {  # jar method path [json] -> body in $WORK/out, prints the status
   curl -s -m 60 -X "$2" -b "$WORK/$1.jar" -c "$WORK/$1.jar" ${4:+-H 'Content-Type: application/json'} -H 'X-Requested-With: zenconnect' \
     -o "$WORK/out" -w '%{http_code}' ${4:+--data-binary "$4"} "$WA$3"
@@ -152,6 +160,7 @@ check_reuse() {
 check_lock() {
   local put w1 w2 w3 right wrong until un ok again past
   put=$(http admin PUT "/tenants/$T/sign-in-policy" '{"lockout_attempts": 3, "lockout_minutes": 10}')
+  fresh_window
   w1=$(login x "$AG" "wrong-password-1"); w2=$(login x "$AG" "wrong-password-2"); w3=$(login x "$AG" "wrong-password-3")
   right=$(login x "$AG" "$PW"); local rd; rd=$(jq -r '.detail // ""' "$WORK/out")
   wrong=$(login x "$AG" "wrong-password-4")

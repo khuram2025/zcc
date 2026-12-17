@@ -157,6 +157,13 @@ func (e *Engine) Instance(c store.Connection) (*instance, error) {
 	return in, nil
 }
 
+// ForgetLookups drops a company's cached look-ups. Called when one of its
+// connections is added, changed or deleted, so the card and screen-pops never
+// show a record from a removed or switched-off system (they were cached 60 s).
+func (e *Engine) ForgetLookups(tenantID string) {
+	e.lookups.delPrefix(tenantID + "|")
+}
+
 // Forget drops a cached instance (after delete).
 func (e *Engine) Forget(connectionID string) {
 	e.mu.Lock()

@@ -440,6 +440,7 @@ func (s *Server) createConnection(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.Engine.ForgetLookups(created.TenantID)
 	s.audit(r, "integration.connection.created", created)
 	writeJSON(w, 201, toJSON(created))
 }
@@ -579,6 +580,7 @@ func (s *Server) patchConnection(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.Engine.ForgetLookups(updated.TenantID)
 	s.audit(r, "integration.connection.updated", updated)
 	writeJSON(w, 200, toJSON(updated))
 }
@@ -593,6 +595,7 @@ func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Engine.Forget(c.ID)
+	s.Engine.ForgetLookups(c.TenantID)
 	s.audit(r, "integration.connection.deleted", c)
 	w.WriteHeader(204)
 }

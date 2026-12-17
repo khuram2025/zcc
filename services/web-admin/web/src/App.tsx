@@ -7,6 +7,7 @@ import type { Me } from "@/lib/types";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { SetupPage } from "@/pages/SetupPage";
+import { AppSetupPage } from "@/pages/AppSetupPage";
 
 const AppShell = lazy(() => import("@/layout/AppShell").then(m=>({default:m.AppShell})));
 const AccountPage = lazy(() => import("@/pages/AccountPage").then(m=>({default:m.AccountPage})));
@@ -127,6 +128,8 @@ export function App() {
   const loc = useLocation();
   // The design-system gallery (P0-02) holds only demo data and needs no sign-in.
   if (loc.pathname === "/design-system") return <Suspense fallback={null}><DesignSystemPage /></Suspense>;
+  // A phone app set-up QR code opened by a phone's own camera (migration 125): no sign-in, nothing sent.
+  if (loc.pathname === "/app/setup") return <AppSetupPage />;
   return <SignedInApp />;
 }
 

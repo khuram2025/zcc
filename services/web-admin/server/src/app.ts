@@ -26,6 +26,7 @@ import { bulkUserRoutes } from "./routes/users-bulk.js";
 import { trunkRoutes } from "./routes/trunks.js";
 import { trunkHealthRoutes } from "./routes/trunk-health.js";
 import { userRoutes } from "./routes/users.js";
+import { mobileRoutes } from "./routes/mobile.js";
 import { serviceRoutes } from "./routes/services.js";
 import { recordingRoutes } from "./routes/recordings.js";
 import { coachingRoutes } from "./routes/coaching.js";
@@ -122,6 +123,14 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
   app.addHook("onRequest", (req, _reply, done) => {
     requestActor.run({ actor: () => req.principal?.id }, done);
   });
+  const lastTouch = new Map<string, number>();
+  const touchDevice = (deviceId: string, tid: string) => {
+    const now = Date.now();
+    if (now - (lastTouch.get(deviceId) ?? 0) < 300_000) return;
+    lastTouch.set(deviceId, now);
+    if (lastTouch.size > 10_000) lastTouch.clear();
+    ctx.db.tenant(tid, (c) => c.query("UPDATE mobile_devices SET last_seen_at = now() WHERE id = $1", [deviceId])).catch(() => lastTouch.delete(deviceId));
+  };
   app.addHook("onRequest", async (req) => {
     if (!req.url.startsWith("/api/")) return;
     // The public API (/api/public, ADR 0028) authenticates with API keys only, in its own plugin.
@@ -151,6 +160,8 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
       return;
     }
     req.sessionToken = token;
+    // The phone app's record shows when each phone was last used (migration 125), at most every 5 minutes.
+    if (s.device_id && u.tenant_id) touchDevice(s.device_id, u.tenant_id);
     req.principal = {
       id: u.id,
       tenant_id: u.tenant_id,
@@ -224,6 +235,7 @@ export async function buildApp(input: Omit<Ctx, "site"> & { site?: Site; apiKeys
     await gettingStartedRoutes(api, ctx);
     await askRoutes(api, ctx);
     await apiKeyRoutes(api, { ...ctx, apiKeys });
+    await mobileRoutes(api, ctx);
   }, { prefix: "/api/v1" });
 
   await app.register(async (pub) => publicApiRoutes(pub, { ...ctx, apiKeys }), { prefix: "/api/public" });

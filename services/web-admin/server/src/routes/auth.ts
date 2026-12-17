@@ -7,6 +7,7 @@ import { Mfa } from "../auth/mfa.js";
 import type { SessionData } from "../auth/sessions.js";
 import { Problem, badRequest } from "../lib/problem.js";
 import { parse, z } from "../lib/validate.js";
+import { addPasswordDevice, bindDeviceSession, deviceSignedOut, DeviceInfo, normaliseSetupCode, PLATFORMS, setupCodeHash } from "./mobile.js";
 
 export const SESSION_COOKIE = "zc_session";
 
@@ -28,7 +29,7 @@ const Login = z
   });
 export type LoginInput = z.infer<typeof Login>;
 /** Native clients that may ask for a bearer token. */
-export const TOKEN_CLIENTS = ["chrome-extension", "android", "desktop"] as const;
+export const TOKEN_CLIENTS = ["chrome-extension", "android", "desktop", "mobile"] as const;
 const Code = z.string().trim().regex(/^\d{3} ?\d{3}$/, "Enter the 6-digit code from your authenticator app");
 const RecoveryCode = z.string().trim().min(10).max(20);
 const TokenLogin = Login.and(
@@ -38,8 +39,14 @@ const TokenLogin = Login.and(
     // The second sign-in step for people who have one (ADR 0035): a code from the app or a recovery code.
     code: Code.optional(),
     recovery_code: RecoveryCode.optional(),
+    // The ZenConnect phone app (client "mobile", migration 125) says what it runs on, so the phone is listed.
+    platform: z.enum(PLATFORMS).optional(),
+    app_version: DeviceInfo.app_version,
+    os_version: DeviceInfo.os_version,
   }),
-);
+).refine((b) => b.client !== "mobile" || (!!b.platform && !!b.device_name), { path: ["platform"], message: "The phone app sends its platform and name" });
+/** Redeeming a set-up code from a QR code (or typed from a printed sheet). */
+const MobileSetup = z.object({ code: z.string().trim().min(12).max(20), via: z.enum(["qr", "code"]).default("qr"), ...DeviceInfo });
 const PendingToken = z.string().regex(/^[A-Za-z0-9_-]{20,200}$/, "Sign in again");
 const MfaLogin = z
   .object({ mfa_token: PendingToken, code: Code.optional(), recovery_code: RecoveryCode.optional() })
@@ -122,7 +129,8 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     if (req.sessionToken) await ctx.sessions.destroy(req.sessionToken);
     if (old?.client) {
       const epoch = (await rulesFor(ctx.db, p.id)).session_epoch;
-      const token = await ctx.sessions.create({ user_id: p.id, created_at: Date.now(), client: old.client, device_name: old.device_name, ttl: old.ttl, epoch });
+      const token = await ctx.sessions.create({ user_id: p.id, created_at: Date.now(), client: old.client, device_name: old.device_name, ttl: old.ttl, epoch, device_id: old.device_id });
+      if (old.device_id && p.tenant_id) await bindDeviceSession(ctx, p.tenant_id, old.device_id, token);
       reply.header("Cache-Control", "no-store");
       return { access_token: token, token_type: "Bearer", expires_in: old.ttl ?? ctx.cfg.clientTokenTtlSeconds };
     }
@@ -268,17 +276,56 @@ export async function authRoutes(api: FastifyInstance, ctx: Ctx) {
     await recordLogin(userId);
     const ttl = ctx.cfg.clientTokenTtlSeconds;
     const epoch = (await rulesFor(ctx.db, userId)).session_epoch;
-    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), client: body.client, device_name: body.device_name, ttl, epoch });
     const r = await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [userId]));
     const u = r.rows[0];
     const p: Principal = { id: u.id, tenant_id: u.tenant_id, email: u.email, display_name: u.display_name, roles: u.roles, sip_subscriber_id: u.sip_subscriber_id };
+    // The phone app is listed under the person's phones (migration 125); only company accounts have phones.
+    let deviceId: string | undefined;
+    if (body.client === "mobile") {
+      if (!p.tenant_id) throw new Problem(403, "no_company", "No company", "The phone app is for people in a company. Sign in to the web console instead.");
+      deviceId = await ctx.db.tenant(p.tenant_id, (c) =>
+        addPasswordDevice(c, p.tenant_id!, userId, { device_name: body.device_name!, platform: body.platform!, app_version: body.app_version, os_version: body.os_version }),
+      );
+    }
+    const token = await ctx.sessions.create({ user_id: userId, created_at: Date.now(), client: body.client, device_name: body.device_name, ttl, epoch, device_id: deviceId });
+    if (deviceId) await bindDeviceSession(ctx, p.tenant_id!, deviceId, token);
     req.log.info({ user: userId, client: body.client, by: body.extension ? "extension" : "email" }, "client token issued");
     reply.header("Cache-Control", "no-store");
-    return { access_token: token, token_type: "Bearer", expires_in: ttl, ...(await whoAmI(p)) };
+    return { access_token: token, token_type: "Bearer", expires_in: ttl, ...(deviceId ? { device_id: deviceId } : {}), ...(await whoAmI(p)) };
+  });
+
+  // The phone app's QR set-up (migration 125): a one-time code from the console stands in for the password and the
+  // second step, because an administrator (or the signed-in person) made it for this one person minutes ago. Any
+  // failure gets the same answer. Rate-limited like a password.
+  api.post("/auth/mobile-setup", loginLimit, async (req, reply) => {
+    const body = parse(MobileSetup, req.body);
+    const norm = normaliseSetupCode(body.code);
+    const notAccepted = () => new Problem(401, "setup_code_invalid", "Code not accepted", "This set-up code is wrong, used or out of date. Ask for a new one in the console.");
+    if (!norm) throw notAccepted();
+    const r = await ctx.db.platform((c) =>
+      c.query("SELECT * FROM mobile_setup_redeem($1, $2, $3, $4, $5, $6)", [
+        setupCodeHash(norm), body.device_name, body.platform, body.app_version ?? null, body.os_version ?? null, body.via,
+      ]),
+    );
+    const row = r.rows[0];
+    if (!row) throw notAccepted();
+    const ttl = ctx.cfg.clientTokenTtlSeconds;
+    const epoch = (await rulesFor(ctx.db, row.user_id)).session_epoch;
+    const token = await ctx.sessions.create({ user_id: row.user_id, created_at: Date.now(), client: "mobile", device_name: body.device_name, ttl, epoch, device_id: row.device_id });
+    await bindDeviceSession(ctx, row.tenant_id, row.device_id, token);
+    const lu = (await ctx.db.platform((c) => c.query("SELECT * FROM auth_load_user($1)", [row.user_id]))).rows[0];
+    const p: Principal = { id: lu.id, tenant_id: lu.tenant_id, email: lu.email, display_name: lu.display_name, roles: lu.roles, sip_subscriber_id: lu.sip_subscriber_id };
+    req.log.info({ user: row.user_id, client: "mobile", by: "setup_code" }, "client token issued");
+    reply.header("Cache-Control", "no-store");
+    return { access_token: token, token_type: "Bearer", expires_in: ttl, device_id: row.device_id, ...(await whoAmI(p)) };
   });
 
   // Ends the session of the bearer token (or cookie) the request carries.
   api.post("/auth/token/revoke", async (req, reply) => {
+    if (req.sessionToken) {
+      const s = await ctx.sessions.get(req.sessionToken);
+      if (s?.device_id && req.principal?.tenant_id) await deviceSignedOut(ctx, req.principal.tenant_id, s.device_id);
+    }
     if (req.sessionToken) await ctx.sessions.destroy(req.sessionToken);
     return reply.status(204).send();
   });

@@ -21,6 +21,7 @@ import { Avatar, CopyField, EmptyState, Skeleton } from "@/components/ui/misc";
 import { VoicemailGreetings } from "@/components/VoicemailGreetings";
 import { CallCenterTab } from "@/components/CallCenterTab";
 import { CopySettingsDialog } from "@/components/CopySettingsDialog";
+import { MobileAppTab } from "@/components/MobileSetup";
 import { OfficeHoursCard, TestRulesCard, type HoursSettings } from "@/components/CallRulesExtras";
 
 // ------------------------------------------------------------------ types (server: routes/extension-settings.ts)
@@ -69,7 +70,7 @@ const LANGUAGES = [
 ];
 const TENANT_ROLES: Role[] = COMPANY_ROLES;
 
-type Tab = "general" | "calls" | "voicemail" | "callcenter" | "phones" | "options";
+type Tab = "general" | "calls" | "voicemail" | "callcenter" | "phones" | "mobile" | "options";
 
 /** One page for everything about a person and their extension (replaces the small edit dialog). */
 export function UserEditorPage() {
@@ -79,7 +80,7 @@ export function UserEditorPage() {
   const qc = useQueryClient();
   const { data: me } = useMe();
   const canEdit = rolesIn(me).has("tenant_admin");
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") === "mobile" ? "mobile" : "general"));
 
   const user = useQuery({ queryKey: ["user", tid, userId], queryFn: () => api<WebUser>(`/tenants/${tid}/users/${userId}`) });
   const exts = useQuery({ queryKey: ["extensions", tid], queryFn: () => api<Page<Extension>>(`/tenants/${tid}/extensions`) });
@@ -147,6 +148,7 @@ export function UserEditorPage() {
     { id: "voicemail", label: "Voicemail" },
     { id: "callcenter", label: "Contact center" },
     { id: "phones", label: "Phones" },
+    { id: "mobile", label: "Mobile app" },
     { id: "options", label: "Options" },
   ];
   const fieldErr = (f: string) => err?.fieldError(f);
@@ -184,10 +186,14 @@ export function UserEditorPage() {
         {tab === "general" && (
           <GeneralTab u={u} setU={setU} exts={exts.data?.items ?? []} selfId={me?.user.id} fieldErr={fieldErr} tid={tid} />
         )}
-        {tab !== "general" && !extId && (
+        {tab === "mobile" && (
+          <MobileAppTab tid={tid} userId={userId} name={u.display_name} extension={user.data?.extension ?? null} appsAllowed={s?.apps_allowed ?? null}
+            canEdit={canEdit} company={me?.tenants.find((t) => t.id === tid)?.name ?? ""} />
+        )}
+        {tab !== "general" && tab !== "mobile" && !extId && (
           <Card><EmptyState icon={<PhoneForwarded />} title="No extension yet" description="Give this user an extension on the General tab to set call handling, voicemail and phones." action={<Button variant="secondary" onClick={() => setTab("general")}>Go to General</Button>} /></Card>
         )}
-        {tab !== "general" && extId && (!s ? <Skeleton className="h-96" /> : (
+        {tab !== "general" && tab !== "mobile" && extId && (!s ? <Skeleton className="h-96" /> : (
           <>
             {tab === "calls" && <CallsTab s={s} setS={setS} fieldErr={fieldErr} tid={tid} />}
             {tab === "voicemail" && <VoicemailTab s={s} setS={setS} tid={tid} canEdit={canEdit} fieldErr={fieldErr} />}

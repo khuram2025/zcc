@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, Copy, PhoneForwarded, Save } from "lucide-react";
+import { ArrowLeft, Copy, KeyRound, PhoneForwarded, Save } from "lucide-react";
 import { api, ApiError, errorText, patch } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
 import { COMPANY_ROLES, ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
@@ -22,6 +22,7 @@ import { VoicemailGreetings } from "@/components/VoicemailGreetings";
 import { CallCenterTab } from "@/components/CallCenterTab";
 import { CopySettingsDialog } from "@/components/CopySettingsDialog";
 import { MobileAppTab } from "@/components/MobileSetup";
+import { SetPasswordDialog } from "@/components/SetPasswordDialog";
 import { OfficeHoursCard, TestRulesCard, type HoursSettings } from "@/components/CallRulesExtras";
 
 // ------------------------------------------------------------------ types (server: routes/extension-settings.ts)
@@ -95,6 +96,7 @@ export function UserEditorPage() {
 
   // Working copies; saved together with one button.
   const [u, setU] = useState<WebUser | null>(null);
+  const [settingPw, setSettingPw] = useState(false);
   const [s, setS] = useState<ExtSettings | null>(null);
   const [record, setRecord] = useState<boolean | null>(null);
   const [err, setErr] = useState<ApiError | null>(null);
@@ -173,8 +175,10 @@ export function UserEditorPage() {
             <Copy className="h-4 w-4" />Copy to others
           </Button>
         )}
+        {canEdit && <Button variant="secondary" onClick={() => setSettingPw(true)}><KeyRound className="h-4 w-4" />Set password</Button>}
         {canEdit && <Button onClick={save} disabled={!dirty || busy}><Save className="h-4 w-4" />{busy ? "Saving…" : dirty ? "Save changes" : "Saved"}</Button>}
       </div>
+      {canEdit && <SetPasswordDialog user={settingPw ? { ...u, extension: user.data?.extension ?? null } : null} tid={tid} onClose={() => setSettingPw(false)} />}
       {canEdit && extId && (
         <CopySettingsDialog tid={tid} fromId={extId} fromLabel={`${u.display_name} (${user.data?.extension ?? ""})`}
           extensions={exts.data?.items ?? []} open={copying} onClose={() => setCopying(false)} />

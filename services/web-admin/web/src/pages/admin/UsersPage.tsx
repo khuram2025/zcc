@@ -5,12 +5,12 @@ import { toast } from "sonner";
 import { Check, Download, KeyRound, LockOpen, LogOut, MoreHorizontal, Pencil, Plus, QrCode, RotateCcw, Search, ShieldCheck, Smartphone, Trash2, Upload, UserX, Users } from "lucide-react";
 import { api, ApiError, del, errorText, patch, post } from "@/lib/api";
 import { rolesIn, tenantPath, useMe, useTenantId } from "@/lib/session";
-import { ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
+import { MIN_PASSWORD, ROLE_LABEL, type Extension, type Page, type Role, type WebUser } from "@/lib/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, PasswordInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
@@ -18,6 +18,7 @@ import { Avatar, CopyField, EmptyState, PageHeader, Skeleton, Table, Td, Th } fr
 import { cn } from "@/lib/cn";
 import { BulkUsersDialog } from "@/components/BulkUsersDialog";
 import { SetupSheetsDialog } from "@/components/MobileSetup";
+import { SetPasswordDialog } from "@/components/SetPasswordDialog";
 import { relative } from "@/lib/format";
 
 const ROLE_INFO: Array<{ role: Role; text: string }> = [
@@ -48,7 +49,8 @@ export function UsersPage() {
   const [deleting, setDeleting] = useState<WebUser | null>(null);
   const [importing, setImporting] = useState(false);
   const [sheets, setSheets] = useState(false);
-  const [secret, setSecret] = useState<{ email: string; password: string; title: string } | null>(null);
+  const [secret, setSecret] = useState<{ email: string; extension?: string | null; password: string; title: string } | null>(null);
+  const [settingPw, setSettingPw] = useState<WebUser | null>(null);
 
   useEffect(() => {
     if (params.get("new")) setParams({}, { replace: true });
@@ -67,15 +69,6 @@ export function UsersPage() {
       (u) => (roleFilter === "all" || u.roles.includes(roleFilter)) && (!s || u.display_name.toLowerCase().includes(s) || u.email.includes(s) || (u.extension ?? "").includes(s)),
     );
   }, [users.data, q, roleFilter]);
-
-  async function resetPassword(u: WebUser) {
-    try {
-      const r = await post<{ initial_password: string }>(`/tenants/${tid}/users/${u.id}/reset_password`);
-      setSecret({ email: u.email, password: r.initial_password, title: `New password for ${u.display_name}` });
-    } catch (e) {
-      toast.error(errorText(e));
-    }
-  }
 
   // Two-step sign-in (P6-05): remove it for someone who lost their phone; recorded in the audit log.
   async function resetMfa(u: WebUser) {
@@ -177,7 +170,7 @@ export function UsersPage() {
                       </div>
                     </div>
                   </Td>
-                  <Td><div className="flex flex-wrap gap-1">{u.roles.map((r) => <Badge key={r} tone={ROLE_TONE[r]}>{ROLE_LABEL[r]}</Badge>)}</div></Td>
+                  <Td><div className="flex flex-wrap gap-1">{u.roles.map((r) => <Badge key={r} tone={ROLE_TONE[r]} className={ROLE_TONE[r] === "success" ? "dark:text-emerald-300" : undefined}>{ROLE_LABEL[r]}</Badge>)}</div></Td>
                   <Td>{u.extension ? <span className="font-mono font-medium">{u.extension}</span> : <span className="text-muted-fg">None</span>}</Td>
                   <Td>
                     {u.disabled ? <Badge tone="neutral">Disabled</Badge> : u.locked_until ? <Badge tone="warning">Locked</Badge> : <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-success"><span className="h-1.5 w-1.5 rounded-full bg-success" />Active</span>}
@@ -189,7 +182,7 @@ export function UsersPage() {
                         <MenuTrigger asChild><Button variant="ghost" size="iconSm" aria-label={`Actions for ${u.display_name}`}><MoreHorizontal className="h-4 w-4" /></Button></MenuTrigger>
                         <MenuContent>
                           <MenuItem icon={<Pencil />} onSelect={() => open(u)}>Edit</MenuItem>
-                          <MenuItem icon={<KeyRound />} onSelect={() => resetPassword(u)}>Reset password</MenuItem>
+                          <MenuItem icon={<KeyRound />} onSelect={() => setSettingPw(u)}>Set password</MenuItem>
                           {!u.disabled && <MenuItem icon={<QrCode />} onSelect={() => navigate(`${tenantPath(tid, `users/${u.id}`)}?tab=mobile`)}>Set up phone app</MenuItem>}
                           {u.mfa_enabled && u.id !== me?.user.id && <MenuItem icon={<RotateCcw />} onSelect={() => resetMfa(u)}>Reset two-step sign-in</MenuItem>}
                           {u.locked_until && <MenuItem icon={<LockOpen />} onSelect={() => unlock(u)}>Unlock</MenuItem>}
@@ -221,8 +214,8 @@ export function UsersPage() {
         onClose={() => setCreating(false)}
         onSaved={(u) => {
           refresh();
-          if (u.initial_password) setSecret({ email: u.email, password: u.initial_password, title: `${u.display_name} can now sign in` });
-          else toast.success(`${u.display_name} saved`);
+          if (u.initial_password) setSecret({ email: u.email, extension: u.extension, password: u.initial_password, title: `${u.display_name} can now sign in` });
+          else toast.success(`${u.display_name} added. They sign in with their e-mail${u.extension ? ` or extension ${u.extension}` : ""} and the password you typed.`);
         }}
       />
 
@@ -253,6 +246,8 @@ export function UsersPage() {
         }
       />
 
+      <SetPasswordDialog user={settingPw} tid={tid} onClose={() => setSettingPw(null)} />
+
       <BulkUsersDialog tid={tid} open={importing} onClose={() => setImporting(false)} onApplied={refresh} />
       <SetupSheetsDialog tid={tid} open={sheets} onClose={() => setSheets(false)} people={users.data?.items ?? []} company={me?.tenants.find((t) => t.id === tid)?.name ?? ""} />
 
@@ -266,6 +261,7 @@ export function UsersPage() {
         {secret && (
           <div className="space-y-3">
             <CopyField label="Sign-in e-mail" value={secret.email} mono={false} />
+            {secret.extension && <CopyField label="Or sign in with extension" value={secret.extension} />}
             <CopyField label="Temporary password" value={secret.password} secret />
           </div>
         )}
@@ -288,6 +284,7 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
   const [roles, setRoles] = useState<Role[]>(["agent"]);
   const [ext, setExt] = useState("none");
   const [disabled, setDisabled] = useState(false);
+  const [password, setPassword] = useState("");
   const [err, setErr] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -299,6 +296,7 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
     setRoles(user?.roles ?? ["agent"]);
     setExt(user?.sip_subscriber_id ?? "none");
     setDisabled(user?.disabled ?? false);
+    setPassword("");
   }, [open, user]);
 
   const extOptions = [
@@ -316,7 +314,7 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
     try {
       const r = user
         ? await patch<WebUser>(`/tenants/${tid}/users/${user.id}`, { display_name: name, roles, sip_subscriber_id: sip, disabled })
-        : await post<WebUser>(`/tenants/${tid}/users`, { display_name: name, email, roles, sip_subscriber_id: sip });
+        : await post<WebUser>(`/tenants/${tid}/users`, { display_name: name, email, roles, sip_subscriber_id: sip, ...(password ? { password } : {}) });
       onSaved(r);
       onClose();
     } catch (e) {
@@ -333,12 +331,12 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
       open={open}
       onOpenChange={(v) => !v && onClose()}
       title={user ? `Edit ${user.display_name}` : "Add user"}
-      description={user ? undefined : "A temporary password is generated and shown once."}
+      description={user ? undefined : "Type a password for them, or leave it empty and a temporary one is generated and shown once."}
       wide
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="user-form" loading={busy} disabled={!name || (!user && !email) || roles.length === 0}>{user ? "Save changes" : "Add user"}</Button>
+          <Button type="submit" form="user-form" loading={busy} disabled={!name || (!user && !email) || roles.length === 0 || (!user && password.length > 0 && password.length < MIN_PASSWORD)}>{user ? "Save changes" : "Add user"}</Button>
         </>
       }
     >
@@ -378,9 +376,19 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
           </div>
           {err?.fieldError("roles") && <p className="mt-1.5 text-[12.5px] text-danger">{err.fieldError("roles")}</p>}
         </div>
-        <Field label="Extension" htmlFor="u-ext" hint="Agents take calls on this extension in the agent desktop.">
+        <Field label="Extension" htmlFor="u-ext" hint="Agents take calls on this extension in the agent desktop. They can also sign in with it.">
           <Select id="u-ext" value={ext} onValueChange={setExt} options={extOptions} />
         </Field>
+        {!user && (
+          <Field
+            label="Password (optional)"
+            htmlFor="u-pw"
+            error={err?.fieldError("password")}
+            hint={`Leave empty to generate one. At least ${MIN_PASSWORD} characters. They sign in with their e-mail or extension and this password.`}
+          >
+            <PasswordInput id="u-pw" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="font-mono" aria-invalid={!!err?.fieldError("password")} />
+          </Field>
+        )}
         {user && user.id !== selfId && (
           <label htmlFor="u-dis" className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border p-3.5">
             <span>
@@ -394,3 +402,4 @@ function UserDialog({ open, user, tid, selfId, extensions, onClose, onSaved }: {
     </Dialog>
   );
 }
+

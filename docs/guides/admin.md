@@ -216,6 +216,6 @@ For company admins setting up ZenConnect. These are the ten most common tasks in
 - **AI agents** (Contact center > AI agents): The AI agents that answer calls and chats: their instructions, versions, who they hand over to, and their live calls.
 - **Knowledge** (AI agents > Knowledge base): The articles and documents AI agents and the agent copilot answer from, in knowledge sets with their own audience.
 - **Messaging channels** (Services > Messaging channels): Web chat, WhatsApp, SMS and e-mail accounts, the queue each one feeds, and reminders.
-- **Team chat** (Collaborate > Team chat): Chat with colleagues and groups; see who is available.
+- **Team chat** (Collaborate > Team chat): Chats, teams and channels: posts with threads, mentions and Activity, and calls or meetings from any conversation.
 - **Phone & people** (Workspace > Phone & people): Your phone: call anyone, your call history, voicemail and the company directory with presence.
 - **Meet** (Collaborate > Meet): Video meetings inside ZenConnect: start one, share the link, and join from a phone by dialling in.

@@ -1,9 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { CircleHelp } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { helpFor, taskById, type HelpTask } from "@/help/content";
+
+// Pages that fill the screen with a composer at the bottom (Team chat) show Help in their own header instead of the
+// corner, where the button would cover the send button. They call useInlineHelp(); the ? key works the same.
+const inline = { n: 0, subs: new Set<() => void>() };
+const emitInline = () => inline.subs.forEach((f) => f());
+const subscribeInline = (f: () => void) => {
+  inline.subs.add(f);
+  return () => void inline.subs.delete(f);
+};
+const OPEN_EVENT = "zc:open-page-help";
+
+/** Hides the corner Help button while the calling page is shown; returns a function that opens the page's help. */
+export function useInlineHelp(): () => void {
+  useEffect(() => {
+    inline.n++;
+    emitInline();
+    return () => {
+      inline.n--;
+      emitInline();
+    };
+  }, []);
+  return () => window.dispatchEvent(new Event(OPEN_EVENT));
+}
 
 /**
  * Help on every page (build plan P6-14): a Help button in the corner and the ? key open the help for the page
@@ -28,14 +51,22 @@ export function PageHelp({ base }: { base: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => setOpen(false), [loc.pathname]);
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
+  const inlineShown = useSyncExternalStore(subscribeInline, () => inline.n > 0);
 
   const tasks = (help?.tasks ?? []).map(taskById).filter((t): t is HelpTask => !!t);
   return (
     <>
-      <button type="button" data-testid="help-button" onClick={() => setOpen(true)} aria-keyshortcuts="?"
-        className="fixed bottom-4 right-4 z-40 inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-fg shadow-pop hover:bg-muted print:hidden">
-        <CircleHelp className="h-4 w-4 text-primary" aria-hidden />Help
-      </button>
+      {!inlineShown && (
+        <button type="button" data-testid="help-button" onClick={() => setOpen(true)} aria-keyshortcuts="?"
+          className="fixed bottom-4 right-4 z-40 inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-fg shadow-pop hover:bg-muted print:hidden">
+          <CircleHelp className="h-4 w-4 text-primary" aria-hidden />Help
+        </button>
+      )}
       <Dialog open={open} onOpenChange={setOpen} wide
         title={help ? `${help.title}: help` : "Help"}
         description={help ? help.summary : "There is no help for this page yet. The guides cover every task."}

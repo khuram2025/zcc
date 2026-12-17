@@ -76,6 +76,6 @@ For supervisors running the floor: watching queues live, helping agents on calls
 - **Call intelligence** (Contact center > Call intelligence): Every call with its transcript, AI summary, quality score and customer, and what customers call about: topics, trends, AI-handled calls and questions to your data.
 - **Inbox** (Collaborate > Inbox): Chats, WhatsApp, SMS and e-mails from your queues, with AI summaries and drafts.
 - **Campaigns** (Contact center > Campaigns): Outbound calling campaigns run by agents or AI agents, with lists, calling hours, retries and results.
-- **Team chat** (Collaborate > Team chat): Chat with colleagues and groups; see who is available.
+- **Team chat** (Collaborate > Team chat): Chats, teams and channels: posts with threads, mentions and Activity, and calls or meetings from any conversation.
 - **Phone & people** (Workspace > Phone & people): Your phone: call anyone, your call history, voicemail and the company directory with presence.
 - **Meet** (Collaborate > Meet): Video meetings inside ZenConnect: start one, share the link, and join from a phone by dialling in.

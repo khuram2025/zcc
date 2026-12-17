@@ -10,6 +10,7 @@ For agents taking calls and messages: the agent desktop, AI assist, the Inbox an
 2. [Use AI assist during a call](#use-ai-assist)
 3. [Answer chats, WhatsApp and e-mails](#answer-messages)
 4. [Make calls, use voicemail and find colleagues](#phone-and-voicemail)
+5. [Chat with colleagues, teams and channels](#team-chat)
 
 <a id="take-calls"></a>
 ## Take calls on the agent desktop
@@ -42,11 +43,22 @@ For agents taking calls and messages: the agent desktop, AI assist, the Inbox an
 2. "My calls" lists your calls; "Voicemail" plays your messages.
 3. Team chat (Collaborate > Team chat) is for quick questions to colleagues during a call.
 
+<a id="team-chat"></a>
+## Chat with colleagues, teams and channels
+
+1. Open Collaborate > Team chat. The list on the left has your chats, then your teams with their channels; Unread, Chats and Channels narrow it.
+2. Start a chat with + > New chat. In a one-to-one chat, Video and Call reach the colleague; in a group or channel, Meet now starts a meeting and rings the people in it.
+3. Make a team with + > Create a team (public teams anyone can join with + > Join a team; private teams only by invitation). Every team has a General channel; add more from the team's ... menu.
+4. In a channel, Start a post opens a post with a subject and importance (Important or Urgent). Reply under a post to keep the conversation together, or open the thread to see every reply.
+5. Type @ and a name to mention someone. Activity lists mentions, replies to your posts and reactions; Save this message keeps a message under Activity > Saved.
+
+**Done when:** Your post shows in the channel, and a colleague you mentioned sees it under Activity.
+
 ## Pages
 
 - **Quality** (Contact center > Quality): Scores for every analysed call, topics and reasons for calling, transcript search and coaching. Agents see their own calls and coaching.
 - **Inbox** (Collaborate > Inbox): Chats, WhatsApp, SMS and e-mails from your queues, with AI summaries and drafts.
 - **Agent desktop** (Workspace > Agent desktop): Where agents take queue calls: the caller, the live transcript, AI assist and the wrap-up.
-- **Team chat** (Collaborate > Team chat): Chat with colleagues and groups; see who is available.
+- **Team chat** (Collaborate > Team chat): Chats, teams and channels: posts with threads, mentions and Activity, and calls or meetings from any conversation.
 - **Phone & people** (Workspace > Phone & people): Your phone: call anyone, your call history, voicemail and the company directory with presence.
 - **Meet** (Collaborate > Meet): Video meetings inside ZenConnect: start one, share the link, and join from a phone by dialling in.

@@ -326,6 +326,18 @@ export const TASKS: HelpTask[] = [
       "Team chat (Collaborate > Team chat) is for quick questions to colleagues during a call.",
     ],
   },
+  {
+    id: "team-chat",
+    title: "Chat with colleagues, teams and channels",
+    steps: [
+      "Open Collaborate > Team chat. The list on the left has your chats, then your teams with their channels; Unread, Chats and Channels narrow it.",
+      "Start a chat with + > New chat. In a one-to-one chat, Video and Call reach the colleague; in a group or channel, Meet now starts a meeting and rings the people in it.",
+      "Make a team with + > Create a team (public teams anyone can join with + > Join a team; private teams only by invitation). Every team has a General channel; add more from the team's ... menu.",
+      "In a channel, Start a post opens a post with a subject and importance (Important or Urgent). Reply under a post to keep the conversation together, or open the thread to see every reply.",
+      "Type @ and a name to mention someone. Activity lists mentions, replies to your posts and reactions; Save this message keeps a message under Activity > Saved.",
+    ],
+    check: "Your post shows in the channel, and a colleague you mentioned sees it under Activity.",
+  },
 ];
 
 export const GUIDES: Guide[] = [
@@ -345,7 +357,7 @@ export const GUIDES: Guide[] = [
     id: "agent",
     title: "Agent guide",
     intro: "For agents taking calls and messages: the agent desktop, AI assist, the Inbox and your phone.",
-    tasks: ["take-calls", "use-ai-assist", "answer-messages", "phone-and-voicemail"],
+    tasks: ["take-calls", "use-ai-assist", "answer-messages", "phone-and-voicemail", "team-chat"],
   },
 ];
 
@@ -426,8 +438,8 @@ export const PAGES: PageHelp[] = [
   { path: "agent", title: "Agent desktop", menu: "Workspace > Agent desktop", audience: ["agent"], tasks: ["take-calls", "use-ai-assist"],
     summary: "Where agents take queue calls: the caller, the live transcript, AI assist and the wrap-up.",
     tips: ["Shortcuts: A answer, H hold or resume, T transfer, E end, Ctrl+Enter (⌘+Enter) finish the wrap-up."] },
-  { path: "team", title: "Team chat", menu: "Collaborate > Team chat", audience: ["agent", "supervisor", "admin"], tasks: ["phone-and-voicemail"],
-    summary: "Chat with colleagues and groups; see who is available." },
+  { path: "team", title: "Team chat", menu: "Collaborate > Team chat", audience: ["agent", "supervisor", "admin"], tasks: ["team-chat"],
+    summary: "Chats, teams and channels: posts with threads, mentions and Activity, and calls or meetings from any conversation." },
   { path: "phone", title: "Phone & people", menu: "Workspace > Phone & people", audience: ["agent", "supervisor", "admin"], tasks: ["phone-and-voicemail"],
     summary: "Your phone: call anyone, your call history, voicemail and the company directory with presence." },
   { path: "meet", title: "Meet", menu: "Collaborate > Meet", audience: ["agent", "supervisor", "admin"], tasks: [],

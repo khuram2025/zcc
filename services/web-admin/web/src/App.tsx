@@ -120,6 +120,7 @@ function companyPages() {
     <Route key="agent" path="agent" element={<AgentDesktopPage />} />,
     <Route key="team" path="team" element={<TeamPage />} />,
     <Route key="team/:cid" path="team/:cid" element={<TeamPage />} />,
+    <Route key="team/:cid/:channel" path="team/:cid/:channel" element={<TeamPage />} />,
     <Route key="phone" path="phone" element={<PhonePage />} />,
     <Route key="meet" path="meet" element={<MeetPage />} />,
     <Route key="help" path="help" element={<HelpPage />} />,

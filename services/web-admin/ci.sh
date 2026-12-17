@@ -139,6 +139,13 @@ if [ -n "${TEST_PG_ADMIN_URL:-}" ]; then
   fi
   # one-to-one calls switching to video, browser to browser through a tiny SIP relay
   npx tsx e2e/video-call.e2e.ts
+  # Team page, Teams-style (chats, teams and channels, threaded posts, Activity) against the real collab service,
+  # built from services/collab; axe light/dark at 320/768/1440
+  if command -v go >/dev/null; then
+    npx tsx e2e/team.e2e.ts
+  else
+    echo "::warning::no Go toolchain; skipping the Team page end-to-end test (needs the collab service)"
+  fi
   # meetings against a real LiveKit server (Docker), when Docker is there
   if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
     npx tsx e2e/meet.e2e.ts

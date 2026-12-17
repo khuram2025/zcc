@@ -144,7 +144,7 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
           <button
             type="button"
             // The name starts with what the button shows ("Dial pad · 1001" and the badge's count), so voice control works.
-            aria-label={sp?.missed ? `Dial pad${sp.extension ? " · " + sp.extension : ""} ${sp.missed > 9 ? "9+" : sp.missed} missed ${sp.missed === 1 ? "call" : "calls"}` : "Dial pad"}
+            aria-label={sp?.missed ? `Dial pad${sp.extension ? " · " + sp.extension : ""} ${sp.missed > 9 ? "9+" : sp.missed} missed ${sp.missed === 1 ? "call" : "calls"}` : `Dial pad${sp?.extension ? " · " + sp.extension : ""}`}
             data-testid="phone-dock"
             className={cn(
               "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors",

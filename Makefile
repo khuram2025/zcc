@@ -246,6 +246,11 @@ test-phase9a:
 test-phase9c:
 	bash tests/phase9c_test.sh $(CHECKS)
 
+# Team page, Teams-style: teams, channels, threads, Activity, Saved (migrations 133-134; throwaway companies)
+.PHONY: test-phase9g
+test-phase9g:
+	bash tests/phase9g_test.sh $(CHECKS)
+
 # Calls > Recordings library, filters, totals and waveform (throwaway company)
 .PHONY: test-phase9e
 test-phase9e:

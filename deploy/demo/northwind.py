@@ -286,6 +286,7 @@ class Seed:
         for i, (name, langs) in enumerate(D.SUPERVISORS):
             people.append((name, str(2101 + i), ["supervisor", "agent"], langs, None))
         self.agents = []
+        self.user_ids: dict[str, str] = {}
         sip_id = int(psql(self.env, "SELECT coalesce(max(id), 0) FROM sip_subscribers;")) + 1000
         for name, ext, roles, langs, ag in people:
             pw = kept.get(f"sip_{ext}") or password(16)
@@ -293,6 +294,7 @@ class Seed:
             ha1 = md5(f"{ext}:{D.SIP_DOMAIN}:{pw}")
             ha1b = md5(f"{ext}@{D.SIP_DOMAIN}:{D.SIP_DOMAIN}:{pw}")
             uid = r.uuid()
+            self.user_ids[name] = uid
             first, last = name.split(" ", 1)
             s.append(f"INSERT INTO sip_subscribers (id, tenant_id, username, domain, ha1, ha1b, display_name, record_calls) OVERRIDING SYSTEM VALUE VALUES "
                      f"({sip_id}, {q(TID)}, {q(ext)}, {q(D.SIP_DOMAIN)}, {q(ha1)}, {q(ha1b)}, {q(name)}, true);")
@@ -324,8 +326,9 @@ class Seed:
             sip_id += 1
         self.people = people
         # The admin: no extension.
+        self.admin_id = r.uuid()
         s.append(f"INSERT INTO web_users (id, tenant_id, email, display_name, password_hash, roles, language, time_zone) VALUES "
-                 f"({q(r.uuid())}, {q(TID)}, {q('admin@' + D.MAIL_DOMAIN)}, {q(D.ADMIN[0])}, {q(pw_hash)}, "
+                 f"({q(self.admin_id)}, {q(TID)}, {q('admin@' + D.MAIL_DOMAIN)}, {q(D.ADMIN[0])}, {q(pw_hash)}, "
                  f"ARRAY['tenant_admin','supervisor']::text[], 'en', {q(D.TIME_ZONE)});")
 
     # -- knowledge base -----------------------------------------------------------------------------
@@ -1077,6 +1080,167 @@ class Seed:
         self.copies += [conv, msg]
 
     # -- writing -------------------------------------------------------------------------------------
+    # -- Team page (Teams-style chat, migrations 133-134) ------------------------------------------------
+    def team_chat(self):
+        """Three teams with channels, posts with threads, mentions and reactions, and a few one-to-one chats, from the
+        last three days. Ids come from uuid5 and nothing is drawn from the seed's generators, so nothing else moves.
+        Team descriptions say "demo data"; the console marks every page of the demo company "Demo data" as well."""
+        s = self.sql
+        ns = uuid.UUID(D.TENANT_ID)
+        uid = lambda key: str(uuid.uuid5(ns, f"collab/{key}"))  # noqa: E731
+        U = self.user_ids
+        sup = [n for n, _ in D.SUPERVISORS]
+        reem, james, mona = (U[n] for n in sup)
+        admin = self.admin_id
+        agents = [a["name"] for a in self.agents]
+        ar_agents = [a["name"] for a in self.agents if "ar" in a["langs"]]
+        now = self.now
+
+        def at(days_ago: float, hh: int, mm: int) -> datetime:
+            local = (now.astimezone(LOCAL) - timedelta(days=days_ago)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+            return min(local.astimezone(timezone.utc), now - timedelta(minutes=3))
+
+        convs: dict[str, dict] = {}
+
+        def conv(key, kind, title, created_by, members, owners=(), team=None, general=False, topic=None, created=None):
+            cid = uid(f"conv/{key}")
+            direct_key = ":".join(sorted(members)) if kind == "direct" else None
+            created = created or now - timedelta(days=30)
+            s.append("INSERT INTO collab_conversations (id, tenant_id, kind, title, topic, direct_key, created_by, created_at, updated_at, team_id, is_general) "
+                     f"VALUES ({q(cid)}, {q(TID)}, {q(kind)}, {q(title) if title else 'NULL'}, {q(topic) if topic else 'NULL'}, "
+                     f"{q(direct_key) if direct_key else 'NULL'}, {q(created_by)}, {q(created.isoformat())}, {q(created.isoformat())}, "
+                     f"{q(team) if team else 'NULL'}, {'true' if general else 'false'});")
+            convs[key] = dict(id=cid, seq=0, last=None, members=list(members), owners=set(owners), created=created)
+            return key
+
+        msgs: list[tuple] = []  # (conv key, id, seq, sender, body, mentions, created, thread_root, subject, priority, kind, meta)
+        bumped: dict[str, int] = {}
+        reactions: list[str] = []  # written after the messages they point at
+
+        def post(key, sender, when, body, subject=None, priority="normal", thread=None, kind="text", meta=None, react=()):
+            c = convs[key]
+            c["seq"] += 1
+            mid = uid(f"msg/{key}/{c['seq']}")
+            mentions = sorted({m for m in U.values() if f"<@{m}>" in body} | ({admin} if f"<@{admin}>" in body else set()))
+            msgs.append((key, mid, c["seq"], sender, body, mentions, when, thread, subject, priority, kind, meta or {}))
+            if thread:
+                bumped[thread] = c["seq"]
+            c["last"] = max(c["last"] or when, when)
+            for i, (who, emoji) in enumerate(react):
+                reactions.append(f"INSERT INTO collab_reactions (tenant_id, message_id, user_id, emoji, created_at) VALUES "
+                         f"({q(TID)}, {q(mid)}, {q(who)}, {q(emoji)}, {q((when + timedelta(minutes=2 + i)).isoformat())});")
+            return mid
+
+        def team(key, name, desc, vis, color, owner, members):
+            tid = uid(f"team/{key}")
+            created = now - timedelta(days=45)
+            s.append("INSERT INTO collab_teams (id, tenant_id, name, description, visibility, color, created_by, created_at, updated_at) VALUES "
+                     f"({q(tid)}, {q(TID)}, {q(name)}, {q(desc)}, {q(vis)}, {q(color)}, {q(owner)}, {q(created.isoformat())}, {q(created.isoformat())});")
+            everyone = [owner] + [m for m in dict.fromkeys(members) if m != owner]
+            for m in everyone:
+                s.append(f"INSERT INTO collab_team_members (tenant_id, team_id, user_id, role, joined_at) VALUES "
+                         f"({q(TID)}, {q(tid)}, {q(m)}, {q('owner' if m == owner else 'member')}, {q(created.isoformat())});")
+            return tid, everyone, created
+
+        def channel(key, team_id, everyone, owner, title, topic=None, general=False, created=None):
+            k = conv(key, "channel", title, owner, everyone, owners={owner}, team=team_id, general=general, topic=topic, created=created)
+            if general:
+                post(k, owner, convs[k]["created"], "", kind="system", meta={"action": "team_created", "title": title})
+            return k
+
+        # Customer care: everyone on the floor.
+        care_id, care_all, care_at = team("care", "Customer care", "Front line for calls, chat, WhatsApp and e-mail. Northwind demo data.",
+                                          "public", "teal", reem, [james, mona, admin] + [U[n] for n in agents])
+        g = channel("care/general", care_id, care_all, reem, "General", general=True, created=care_at)
+        esc = channel("care/escalations", care_id, care_all, reem, "Escalations", "Calls and chats that need a supervisor", created=care_at)
+        hand = channel("care/handover", care_id, care_all, reem, "Shift handover", "What the next shift needs to know", created=care_at)
+        # Arabic desk: Arabic speakers.
+        ar_id, ar_all, ar_at = team("arabic", "Arabic desk", "Arabic-language callers and translations. Northwind demo data.",
+                                    "public", "emerald", mona, [reem, admin] + [U[n] for n in ar_agents])
+        ag = channel("arabic/general", ar_id, ar_all, mona, "General", general=True, created=ar_at)
+        tr = channel("arabic/translations", ar_id, ar_all, mona, "Translations", "Wording for replies and templates", created=ar_at)
+        # Supervisors: private.
+        sv_id, sv_all, sv_at = team("supervisors", "Supervisors", "Staffing, targets and coaching. Private. Northwind demo data.",
+                                    "private", "violet", reem, [james, mona, admin])
+        sg = channel("supervisors/general", sv_id, sv_all, reem, "General", general=True, created=sv_at)
+        st = channel("supervisors/staffing", sv_id, sv_all, reem, "Staffing", "Shifts, breaks and cover", created=sv_at)
+
+        a = lambda i: U[agents[i % len(agents)]]  # noqa: E731
+        m = lambda x: f"<@{x}>"  # noqa: E731
+        # General
+        p = post(g, reem, at(2, 8, 5), "Good morning team. Billing is expected to be busy until 11 because of the new invoices. "
+                 "Please keep wrap-up under 30 seconds where you can.", subject="Busy morning on Billing", priority="important",
+                 react=[(a(0), "👍"), (a(3), "👍"), (james, "👍"), (a(5), "🙏")])
+        post(g, a(3), at(2, 8, 12), "Noted. I'll stay on Billing until the queue is under a minute.", thread=p)
+        post(g, james, at(2, 8, 20), f"Thanks {m(a(3))}. I've moved two people from Sales to cover.", thread=p)
+        post(g, a(0), at(2, 13, 40), "The new refund script is live in the knowledge base. Read it before your next call, please.",
+             react=[(reem, "❤️"), (a(2), "👍")])
+        p2 = post(g, mona, at(1, 9, 0), "Customer satisfaction last week was 4.4 out of 5. **Thank you all.**\n"
+                  "- Fastest replies on WhatsApp so far\n- Two customers named Aisha in their survey\n- Order tracking calls are down 12%",
+                  subject="Last week in numbers", react=[(a(0), "🎉"), (a(1), "🎉"), (a(2), "👍"), (reem, "❤️"), (admin, "👏")])
+        post(g, a(0), at(1, 9, 14), "That's lovely to hear, thank you!", thread=p2)
+        post(g, a(6), at(1, 9, 20), "Order tracking is down because the AI agent answers most of them now.", thread=p2)
+        post(g, admin, at(0, 8, 2), f"Reminder: the fire drill is at 15:00 today. {m(reem)} and {m(james)} will lead the floor.",
+             subject="Fire drill at 15:00", priority="important", react=[(reem, "👍"), (james, "👍")])
+        # Escalations
+        e1 = post(esc, a(4), at(1, 11, 25), f"{m(james)} a caller on order 5521 wants a manager. Delivery is 6 days late and they asked for a refund.",
+                  priority="urgent")
+        post(esc, james, at(1, 11, 27), "Transfer to 2102, I'll take it.", thread=e1)
+        post(esc, james, at(1, 11, 52), "Done: refund approved and a voucher sent. Case CS-7001 is closed.", thread=e1, react=[(a(4), "🙏")])
+        e2 = post(esc, a(7), at(0, 10, 10), f"{m(reem)} WhatsApp customer is upset about a double charge on invoice INV-2207. Can you look?")
+        post(esc, reem, at(0, 10, 15), "Looking now. Keep them on the chat, please.", thread=e2)
+        # Shift handover
+        h1 = post(hand, a(1), at(1, 15, 55), "For the evening shift:\n1. Callback list has 7 customers, all in the CRM\n"
+                  "2. Billing queue is back to normal\n3. VIP desk had one complaint, case CS-7012", subject="Afternoon handover")
+        post(hand, a(5), at(1, 16, 5), "Got it, I'll start with the callbacks.", thread=h1)
+        post(hand, a(2), at(0, 7, 58), "Morning shift is in. Nothing open from the night.", subject="Morning handover", react=[(reem, "👍")])
+        # Arabic desk
+        post(ag, mona, at(2, 9, 30), "New WhatsApp templates in Arabic are approved. They're in the template list now.",
+             subject="Arabic templates approved", react=[(U[ar_agents[0]], "👍"), (U[ar_agents[1]], "🎉")])
+        t1 = post(tr, U[ar_agents[1]], at(1, 14, 5), "What's the best Arabic wording for \"your refund is on its way\"?")
+        post(tr, mona, at(1, 14, 12), "استردادك في الطريق إليك. Short and friendly.", thread=t1)
+        post(tr, U[ar_agents[2 % len(ar_agents)]], at(1, 14, 20), "We use the same line in the e-mail template too.", thread=t1)
+        # Supervisors
+        s1 = post(sg, reem, at(1, 17, 0), "Service level on Billing dropped to 71% this morning. I'd like to add one more person to the "
+                  "morning shift next week.", subject="Billing service level", priority="important")
+        post(sg, james, at(1, 17, 10), "Agreed. Daniel can move from Sales on Monday and Tuesday.", thread=s1)
+        post(sg, admin, at(1, 17, 25), "Approved. Please update the shift plan.", thread=s1, react=[(reem, "👍")])
+        post(st, mona, at(0, 9, 5), f"{m(admin)} two people are off sick today, so the Arabic queue is short until 13:00.", priority="important")
+        # One-to-one chats and a meeting card
+        d1 = conv("dm/admin-reem", "direct", None, reem, [admin, reem])
+        post(d1, reem, at(0, 9, 40), "Do you have 10 minutes after lunch to look at next month's targets?")
+        post(d1, admin, at(0, 9, 44), "Yes, 13:30 works.")
+        post(d1, reem, at(0, 9, 46), "Great, I'll start a meeting from here at 13:30.")
+        d2 = conv("dm/reem-aisha", "direct", None, a(0), [reem, a(0)])
+        post(d2, a(0), at(0, 10, 2), "Can you listen in on my next VIP call? I'd like feedback on the opening.")
+        post(d2, reem, at(0, 10, 4), "Sure, start it when you're ready and I'll join.")
+        d3 = conv("dm/james-admin", "direct", None, james, [admin, james])
+        post(d3, james, at(0, 11, 15), "The Sales campaign report is ready. I've put the summary in the Supervisors team.")
+
+        # Members: everyone has read everything except the latest few, so badges show for the people who sign in.
+        for key, c in convs.items():
+            last = c["seq"]
+            for mem in c["members"]:
+                unread = 2 if mem in (admin, reem) and key in ("care/general", "care/escalations", "dm/admin-reem", "supervisors/staffing") else 0
+                read = max(0, last - unread)
+                role = "owner" if mem in c["owners"] else "member"
+                s.append(f"INSERT INTO collab_members (tenant_id, conversation_id, user_id, role, joined_at, last_read_seq) VALUES "
+                         f"({q(TID)}, {q(c['id'])}, {q(mem)}, {q(role)}, {q(c['created'].isoformat())}, {read});")
+            if c["last"]:
+                s.append(f"UPDATE collab_conversations SET last_seq = {last}, last_message_at = {q(c['last'].isoformat())}, "
+                         f"updated_at = {q(c['last'].isoformat())} WHERE id = {q(c['id'])};")
+        rows = []
+        for key, mid, seq, sender, body, mentions, when, thread, subject, priority, kind, meta in msgs:
+            ment = "ARRAY[" + ",".join(q(x) for x in mentions) + "]::uuid[]" if mentions else "'{}'::uuid[]"
+            rows.append(f"({q(mid)}, {q(TID)}, {q(convs[key]['id'])}, {seq}, {q(sender)}, {q(kind)}, {q(body)}, {ment}, "
+                        f"{q(json.dumps(meta))}::jsonb, {q(when.isoformat())}, {q(thread) if thread else 'NULL'}, "
+                        f"{q(subject) if subject else 'NULL'}, {q(priority)})")
+        s.append("INSERT INTO collab_messages (id, tenant_id, conversation_id, seq, sender_id, kind, body, mentions, meta, created_at, "
+                 "thread_root, subject, priority) VALUES\n" + ",\n".join(rows) + ";")
+        for root, seq in bumped.items():
+            s.append(f"UPDATE collab_messages SET bumped_seq = {seq} WHERE id = {q(root)};")
+        s.extend(reactions)
+
     def run(self):
         t0 = time.time()
         self.org()
@@ -1084,6 +1248,7 @@ class Seed:
         self.customers()
         self.history()
         self.digital()
+        self.team_chat()
         gen = time.time() - t0
         script = io.StringIO()
         script.write("BEGIN;\n")

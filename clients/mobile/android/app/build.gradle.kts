@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.zenconnect.zenconnect_mobile"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android needs API 37 to compile against (targetSdk stays Flutter's).
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

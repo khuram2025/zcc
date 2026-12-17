@@ -230,16 +230,19 @@ export const TASKS: HelpTask[] = [
     title: "Watch queues and agents live",
     steps: [
       "Open Contact center > Live wallboard.",
-      "The top row shows \"Waiting now\", \"Answered today\", \"Abandoned\", \"Service level\" and \"Agents available\"; red means a goal is missed.",
-      "\"Definitions\" explains how each number is counted.",
-      "\"AI alerts\" lists calls that need attention (an angry customer, a risk of escalation, a missed compliance line).",
+      "The top row shows \"Waiting now\", \"Service level\", \"Answered today\", \"Resolved by AI agents\", \"Abandoned\" and \"Agents available\"; red means a goal is missed.",
+      "\"All queues\", \"Voice\", \"Messaging\" and \"AI agents\" choose what the page counts.",
+      "\"Queues\" shows who is waiting, each queue's service level against its goal, and its \"AI share\". \"Customer sentiment · live conversations\" lists every conversation in progress, those at risk first.",
+      "The chart shows today by the hour; the grey columns are the forecast for the hours to come.",
+      "\"Definitions\" explains how each number is counted. \"Full screen\" is for a wall display.",
+      "\"AI alerts\" appears when a call needs attention (an angry customer, a risk of escalation, a missed compliance line).",
     ],
   },
   {
     id: "listen-whisper-barge",
     title: "Listen to a call, coach the agent or join it",
     steps: [
-      "On the Live wallboard, find the agent's call under \"Agents\".",
+      "On the Live wallboard, click the agent's call under \"Customer sentiment · live conversations\", or the agent's initials under \"Agents on shift\".",
       "\"Listen\": hear the call without being heard. \"Whisper\": speak to the agent only. \"Barge\": join so everyone hears you.",
       "The \"Live transcript\" shows what is being said as it happens.",
     ],

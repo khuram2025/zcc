@@ -143,7 +143,8 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
         <Popover.Trigger asChild>
           <button
             type="button"
-            aria-label={sp?.missed ? `Dial pad${sp.extension ? " · " + sp.extension : ""}, ${sp.missed} missed ${sp.missed === 1 ? "call" : "calls"}` : "Dial pad"}
+            // The name starts with what the button shows ("Dial pad · 1001" and the badge's count), so voice control works.
+            aria-label={sp?.missed ? `Dial pad${sp.extension ? " · " + sp.extension : ""} ${sp.missed > 9 ? "9+" : sp.missed} missed ${sp.missed === 1 ? "call" : "calls"}` : "Dial pad"}
             data-testid="phone-dock"
             className={cn(
               "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors",
@@ -158,6 +159,7 @@ export function PhoneDock({ tid }: { tid: string | undefined }) {
               </span>
             )}
             {!c && <span className={cn("absolute bottom-1.5 left-[25px] h-2 w-2 rounded-full ring-2 ring-card", dot)} />}
+            {!!sp?.missed && !c && " "}
             {!!sp?.missed && !c && (
               <span className="absolute -right-0.5 -top-0.5 min-w-[17px] rounded-full bg-danger px-1 text-center text-[10.5px] font-semibold leading-[17px] text-white tabular" data-testid="missed-badge">
                 {sp.missed > 9 ? "9+" : sp.missed}

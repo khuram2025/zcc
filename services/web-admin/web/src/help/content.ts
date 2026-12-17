@@ -380,7 +380,12 @@ export const PAGES: PageHelp[] = [
   { path: "phones", title: "Desk phones", menu: "Administration > Desk phones", audience: ["admin"], tasks: [],
     summary: "Desk phones that set themselves up from the system: add a phone by its MAC address and assign it to an extension." },
   { path: "calls", title: "Team call history", menu: "Contact center > Team call history", audience: ["admin", "supervisor"], tasks: ["turn-on-recording"],
-    summary: "Every call with its path, outcome and recording; open a call to hear it and read its transcript and summary." },
+    summary: "Every call with its path, outcome and recording; open a call to hear it and read its transcript and summary.",
+    tips: [
+      "Contact center > Recordings lists only recorded calls. Search by caller or agent, or by \"Words said\" on the call; filter by agent, queue, mood, AI score, why they called, or \"Needs review\" and \"Follow-ups promised\" (press those tiles).",
+      "Pick a recording to hear it with its waveform, who spoke when, the transcript (press a line to jump there, \"Find in transcript\" to search it), the AI summary, insights and quality score. Keys in the player: Space play or pause, J and L ten seconds back or forward.",
+      "The link button copies a link to the open recording; it only opens for people allowed to hear the call.",
+    ] },
   { path: "quality", title: "Quality", menu: "Contact center > Quality", audience: ["supervisor", "agent"], tasks: ["review-quality"],
     summary: "Scores for every analysed call, topics and reasons for calling, transcript search and coaching. Agents see their own calls and coaching." },
   { path: "recording", title: "Recording and AI", menu: "Services > Recording and AI", audience: ["admin"], tasks: ["turn-on-recording"],

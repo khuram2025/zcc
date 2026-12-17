@@ -22,7 +22,7 @@ import { recordedSql } from "../lib/recording-status.js";
 type P = { Params: { tid: string } };
 export type LibraryQuery = {
   from?: string; to?: string; q?: string; text?: string; agent?: string; queue?: string; direction?: string;
-  sentiment?: string; score?: string; flag?: string; topic?: string; status?: string; sort?: string;
+  sentiment?: string; score?: string; flag?: string; topic?: string; status?: string; sort?: string; cdr?: string;
   cursor?: string; limit?: string;
 };
 
@@ -63,7 +63,12 @@ export function libraryFilters(q: LibraryQuery, scope: { queues: string[]; exten
   if (to.getTime() - from.getTime() > 400 * 86_400_000) throw badRequest("Choose at most 400 days", [{ field: "from", message: "At most 400 days" }]);
   where.push(`x.start_stamp >= ${arg(from.toISOString())}::timestamptz`, `x.start_stamp < ${arg(to.toISOString())}::timestamptz`);
 
-  const status = oneOf(q.status, STATUSES, "status") ?? "available";
+  if (q.cdr) {
+    // One call (a shared link to an open recording); the period still applies.
+    if (!/^\d{1,18}$/.test(q.cdr)) throw badRequest("Unknown call", [{ field: "cdr", message: "A call record id" }]);
+    where.push(`x.id = ${arg(q.cdr)}::bigint`);
+  }
+  const status = oneOf(q.status, STATUSES, "status") ?? (q.cdr ? "all" : "available");
   if (status === "available") where.push("x.playable");
   if (status === "deleted") where.push("NOT x.playable");
 

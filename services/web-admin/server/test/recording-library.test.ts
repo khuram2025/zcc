@@ -203,6 +203,7 @@ suite("recordings library", () => {
     expect(await ids("sort=longest")).toEqual([calls.setup!.uuid, calls.plain!.uuid, calls.refund!.uuid]);
     expect(await ids("sort=score_low")).toEqual([calls.refund!.uuid, calls.setup!.uuid, calls.plain!.uuid]);
     expect(await ids(`from=${encodeURIComponent(new Date(Date.now() - 150 * 60_000).toISOString())}`)).toEqual([calls.plain!.uuid, calls.setup!.uuid]);
+    expect(await ids(`cdr=${calls.gone!.cdr}`)).toEqual([calls.gone!.uuid]);
     expect((await qa.get(lib(acme, "direction=sideways"))).status).toBe(422);
     expect((await qa.get(lib(acme, "queue=not-a-queue"))).status).toBe(422);
   });

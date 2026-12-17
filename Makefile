@@ -238,6 +238,11 @@ test-phase7a:
 test-phase7b:
 	bash tests/phase7b_test.sh $(CHECKS)
 
+# Calls > Recordings library, filters, totals and waveform (throwaway company)
+.PHONY: test-phase9e
+test-phase9e:
+	bash tests/phase9e_test.sh $(CHECKS)
+
 # P7-01: the 12 acceptance journeys (JOURNEYS="1 9" for some); report in $$JOURNEY_OUT or /tmp/zen_journeys.*
 test-journeys:
 	bash tests/journeys_test.sh $(JOURNEYS)

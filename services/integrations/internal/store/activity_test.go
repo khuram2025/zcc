@@ -38,8 +38,15 @@ func TestActivityCountersUnderRLS(t *testing.T) {
 	if err := st.AddActivity(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddActivity(ctx, map[store.ActivityKey]int{k(tA, store.ActRead, store.ActorAI, now): 2}); err != nil {
-		t.Fatal(err)
+	if len(batch) != 0 {
+		t.Fatalf("written counters stay in the batch: %v", batch)
+	}
+	// A company deleted since its counters were gathered: its counters are dropped (they can never be
+	// written), the others are written, and nothing is reported as failed, so nothing is retried twice.
+	gone := "0b0c9f60-5a59-4a4e-9a51-2c1f3f0b0bad"
+	mixed := map[store.ActivityKey]int{k(gone, store.ActScreenPop, store.ActorSystem, now): 5, k(tA, store.ActRead, store.ActorAI, now): 2}
+	if err := st.AddActivity(ctx, mixed); err != nil || len(mixed) != 0 {
+		t.Fatalf("deleted company: %v, left %v", err, mixed)
 	}
 	rows, err := st.ActivitySince(ctx, tA, h.Add(-3*time.Hour))
 	if err != nil {

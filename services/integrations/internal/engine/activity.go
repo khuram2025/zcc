@@ -29,7 +29,9 @@ func (e *Engine) Count(tenantID, connectionID, kind, actor string) {
 }
 
 // FlushActivity writes the counters gathered since the last flush. On a
-// store error they are kept for the next flush.
+// store error only what was not written is kept for the next flush (the
+// store drains the batch), so a company that fails never makes the others
+// count twice.
 func (e *Engine) FlushActivity(ctx context.Context) {
 	e.actMu.Lock()
 	batch := e.act

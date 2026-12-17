@@ -1,11 +1,14 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Activity kinds and actors (migration 077).
@@ -44,7 +47,9 @@ type ActivityRow struct {
 
 // Activity is the hourly activity store. Postgres and Memory implement it.
 type Activity interface {
-	// AddActivity adds the deltas (several companies at once).
+	// AddActivity adds the deltas (several companies at once). It drains deltas: what was written,
+	// and what can never be written (a company deleted since), is removed, so on an error deltas
+	// holds exactly what is still to be written. Retrying only that never counts anything twice.
 	AddActivity(ctx context.Context, deltas map[ActivityKey]int) error
 	// ActivitySince lists a company's counters from the hour of since on.
 	ActivitySince(ctx context.Context, tenantID string, since time.Time) ([]ActivityRow, error)
@@ -54,6 +59,7 @@ type Activity interface {
 // ---- Postgres ---------------------------------------------------------------------------
 
 func (p *Postgres) AddActivity(ctx context.Context, deltas map[ActivityKey]int) error {
+	var firstErr error
 	byTenant := map[string][]ActivityKey{}
 	for k := range deltas {
 		byTenant[k.TenantID] = append(byTenant[k.TenantID], k)
@@ -71,11 +77,17 @@ func (p *Postgres) AddActivity(ctx context.Context, deltas map[ActivityKey]int) 
 			}
 			return tx.SendBatch(ctx, b).Close()
 		})
-		if err != nil {
-			return err
+		var pe *pgconn.PgError
+		if err != nil && !(errors.As(err, &pe) && pe.Code == "23503") {
+			firstErr = cmp.Or(firstErr, err)
+			continue // kept in deltas for the next flush; other companies are still written
+		}
+		// Written, or the company is gone (foreign key): either way never to be sent again.
+		for _, k := range keys {
+			delete(deltas, k)
 		}
 	}
-	return nil
+	return firstErr
 }
 
 func keyLess(a, b ActivityKey) bool {
@@ -134,6 +146,7 @@ func (m *Memory) AddActivity(_ context.Context, deltas map[ActivityKey]int) erro
 	defer m.mu.Unlock()
 	a := m.activity()
 	for k, n := range deltas {
+		delete(deltas, k)
 		k.Hour = k.Hour.UTC().Truncate(time.Hour)
 		a[k] += n
 	}
